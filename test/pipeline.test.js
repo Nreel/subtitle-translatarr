@@ -1,0 +1,845 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { resolveTools, probeSubtitles, extractStream } = require('../src/core/ffmpeg');
+const { ScanService } = require('../src/core/scan');
+const { runTranslation, embedIntoVideo } = require('../src/core/pipeline');
+const { fromTag } = require('../src/core/lang');
+const subtitle = require('../src/core/subtitle');
+const { formatTime } = require('../src/core/subtitle/time');
+const { makeVideoFixtures, writeSidecar, streamMd5 } = require('./helpers/fixtures');
+
+const tools = resolveTools();
+
+/** Cue times as the container stores them; ffmpeg builds may offset them. */
+async function cueTimes(scan, track, separator = ',') {
+  const loaded = await scan.loadTrack(track, {});
+  return loaded.subtitle.events.map((event) => `${formatTime(event.start, separator)} --> ${formatTime(event.end, separator)}`);
+}
+
+function fakeClient({ script = [], translateDelayMs = 0, translate = (text) => `DE:${text}` } = {}) {
+  const requests = [];
+  let scriptIndex = 0;
+  return {
+    client: {
+      label: 'Fake LLM',
+      engine: 'llm',
+      contextMode: 'system',
+      sequential: false,
+      async translate(request) {
+        if (translateDelayMs > 0) {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(resolve, translateDelayMs);
+            if (request.signal?.aborted) {
+              clearTimeout(timer);
+              reject(new Error('cancelled'));
+              return;
+            }
+            request.signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              reject(new Error('cancelled'));
+            }, { once: true });
+          });
+        }
+        requests.push({ ...request, texts: request.texts.slice() });
+        const scripted = script[scriptIndex];
+        scriptIndex += 1;
+        if (scripted) throw new Error(scripted.message || 'translate failed');
+        return { texts: request.texts.map(translate), billed: 0, tokens: 1 };
+      },
+    },
+    mock: { requests, close: async () => {} },
+  };
+}
+
+async function setup(options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-run-'));
+  const { video } = await makeVideoFixtures(dir);
+  writeSidecar(dir, 'video.it.srt');
+
+  const scan = new ScanService({ tools, cacheDir: path.join(dir, '.cache') });
+  const { files } = await scan.scan({ folder: dir });
+  const tracks = files[0].tracks;
+  const { client, mock } = fakeClient(options);
+
+  return { dir, video, tracks, scan, client, mock, events: [] };
+}
+
+function jobs(tracks, overrides = {}) {
+  return tracks.map((track) => ({ id: track.id, track, sourceLang: overrides[track.id] ?? track.language?.code ?? null }));
+}
+
+test('sidecar output uses mpv naming, keeps timing, translates every line', async () => {
+  const ctx = await setup();
+  const result = await runTranslation({
+    jobs: jobs(ctx.tracks),
+    targetLang: 'DE',
+    context: 'student council anime',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client: ctx.client,
+    tools,
+    emit: (event) => ctx.events.push(event),
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(result.results.length, 3);
+
+  const names = result.results.map((entry) => path.basename(entry.target));
+  assert.deepEqual(names.sort(), ['video.de.2.srt', 'video.de.3.srt', 'video.de.srt']);
+
+  const translated = fs.readFileSync(result.results[0].target, 'utf8');
+  assert.match(translated, /DE:Hello, world/);
+  const expected = await cueTimes(ctx.scan, ctx.tracks[0]);
+  for (const cue of expected) assert.ok(translated.includes(cue), `timing preserved: ${cue}`);
+  assert.ok(!translated.includes('{\\c'), 'ASS colour tags are gone');
+
+  // Two lines of one cue stay together.
+  assert.match(translated, /DE:Line one\nDE:Line two/);
+
+  assert.ok(ctx.mock.requests.length > 0);
+  assert.ok(ctx.mock.requests.every((request) => request.context === 'student council anime'));
+
+  assert.ok(ctx.events.some((event) => event.type === 'translate' && event.done > 0));
+  assert.ok(ctx.events.some((event) => event.type === 'step' && event.step === 'output' && event.done === 3));
+  await ctx.mock.close();
+});
+
+test('ASS output carries styles and translated text', async () => {
+  const ctx = await setup();
+  const result = await runTranslation({
+    jobs: jobs(ctx.tracks),
+    targetLang: 'DE',
+    outputMode: 'folder',
+    outputFolder: path.join(ctx.dir, 'out'),
+    format: 'ass',
+    scan: ctx.scan,
+    client: ctx.client,
+    tools: tools,
+  });
+
+  assert.equal(result.errors.length, 0);
+  const written = fs.readdirSync(path.join(ctx.dir, 'out')).sort();
+  assert.deepEqual(written, ['video.de.2.ass', 'video.de.3.ass', 'video.de.ass']);
+
+  const ass = fs.readFileSync(path.join(ctx.dir, 'out', 'video.de.ass'), 'utf8');
+  assert.match(ass, /\[V4\+ Styles\]/);
+  assert.match(ass, /PlayResX: 1280/);
+  const [firstCue] = await cueTimes(ctx.scan, ctx.tracks[0], '.');
+  const [start, end] = firstCue.split(' --> ');
+  assert.match(ass, new RegExp(`Dialogue: 0,${start},${end},Default,,0,0,0,,DE:Hello, world`), 'timing preserved');
+  await ctx.mock.close();
+});
+
+test('embedding muxes subtitles without re-rendering video or audio', async () => {
+  const ctx = await setup();
+  const beforeVideo = await streamMd5(ctx.video, '0:v');
+  const beforeAudio = await streamMd5(ctx.video, '0:a');
+
+  const embedded = ctx.tracks.filter((track) => track.source === 'embedded');
+  const result = await runTranslation({
+    jobs: jobs(embedded),
+    targetLang: 'DE',
+    outputMode: 'embed',
+    format: 'ass',
+    scan: ctx.scan,
+    client: ctx.client,
+    tools: tools,
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(result.results.length, 2);
+
+  const afterVideo = await streamMd5(ctx.video, '0:v');
+  const afterAudio = await streamMd5(ctx.video, '0:a');
+  assert.equal(afterVideo, beforeVideo, 'video stream is byte-identical');
+  assert.equal(afterAudio, beforeAudio, 'audio stream is byte-identical');
+
+  const streams = await probeSubtitles(ctx.video, tools);
+  assert.equal(streams.length, 4, 'two original tracks plus two translated ones');
+  // ffmpeg normalises Matroska language tags, so check the resolved language code.
+  const translated = streams.filter((stream) => fromTag(stream.languageTag)?.code === 'DE');
+  assert.equal(translated.length, 2);
+  assert.deepEqual(translated.map((stream) => stream.codec), ['subrip', 'subrip'], 'muxed tracks are subrip, which keeps cue times exact');
+
+  // The embedded track shows at the same times the original track did, even when
+  // the ffmpeg build shifts subtitle blocks while muxing.
+  const originalCues = await cueTimes(ctx.scan, embedded[0], '.');
+  const checkPath = path.join(ctx.dir, 'check-embedded.srt');
+  const embeddedText = await extractStream(ctx.video, { ordinal: translated[0].ordinal, format: 'srt' }, checkPath, tools);
+  const embeddedEvents = subtitle.parse(embeddedText, 'srt').events;
+  assert.deepEqual(
+    embeddedEvents.map((event) => `${formatTime(event.start, '.')},${formatTime(event.end, '.')}`),
+    originalCues.map((cue) => cue.replace(' --> ', ',')),
+    'embedded cue times match the original track',
+  );
+  fs.rmSync(checkPath, { force: true });
+
+  // No temp leftovers from the mux step.
+  const leftovers = fs.readdirSync(ctx.dir).filter((name) => name.includes('subtitle-translator-'));
+  assert.deepEqual(leftovers, []);
+  await ctx.mock.close();
+});
+
+test('mp4 embedding gets mov_text and reports the .srt fallback', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-mp4-'));
+  const { execFile } = require('../src/core/ffmpeg');
+  fs.writeFileSync(path.join(dir, 'subs.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHello there\n', 'utf8');
+  const mp4 = path.join(dir, 'clip.mp4');
+  await execFile(tools.ffmpeg, [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=black:s=128x96:d=10',
+    '-i',
+    path.join(dir, 'subs.srt'),
+    '-map',
+    '0:v',
+    '-map',
+    '1',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-c:s',
+    'mov_text',
+    '-metadata:s:s:0',
+    'language=eng',
+    mp4,
+  ]);
+
+  const scan = new ScanService({ tools, cacheDir: path.join(dir, '.cache') });
+  const { files } = await scan.scan({ folder: dir });
+  assert.equal(files[0].tracks[0].format, 'srt');
+  assert.equal(files[0].tracks[0].language.code, 'EN');
+
+  const beforeVideo = await streamMd5(mp4, '0:v');
+  const { client, mock } = fakeClient();
+  const result = await runTranslation({
+    jobs: jobs(files[0].tracks),
+    targetLang: 'DE',
+    outputMode: 'embed',
+    format: 'ass',
+    scan,
+    client,
+    tools,
+  });
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.match(result.results[0].note ?? '', /mov_text/);
+
+  assert.equal(await streamMd5(mp4, '0:v'), beforeVideo, 'video stream is byte-identical');
+  const streams = await probeSubtitles(mp4, tools);
+  assert.equal(streams.length, 2);
+  assert.equal(streams[1].codec, 'mov_text');
+  assert.equal(fromTag(streams[1].languageTag)?.code, 'DE', 'muxed track is tagged German');
+  await mock.close();
+});
+
+test('containers that cannot carry subtitles report a clear error', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-avi-'));
+  const { execFile } = require('../src/core/ffmpeg');
+  await execFile(tools.ffmpeg, [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=black:s=128x96:d=2',
+    path.join(dir, 'old.avi'),
+  ]);
+  fs.writeFileSync(path.join(dir, 'old.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHello\n', 'utf8');
+
+  const scan = new ScanService({ tools, cacheDir: path.join(dir, '.cache') });
+  const { files } = await scan.scan({ folder: dir });
+  assert.equal(files[0].tracks.length, 1, 'the sidecar is the only subtitle source');
+
+  const { client, mock } = fakeClient();
+  const result = await runTranslation({
+    jobs: jobs(files[0].tracks),
+    targetLang: 'DE',
+    outputMode: 'embed',
+    format: 'srt',
+    scan,
+    client,
+    tools,
+  });
+
+  assert.equal(result.results.length, 0);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0].message, /Embedding subtitles is not supported/);
+  await mock.close();
+});
+
+test('a failing batch aborts in-flight sibling batches but still reports the real error', async () => {
+  const ctx = await setup();
+  let siblingSignal = null;
+  let siblingAborted = false;
+  const client = {
+    label: 'Fake concurrent',
+    async translate({ texts, signal }) {
+      if (texts[0].includes('Ciao')) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        throw new Error('quota exceeded');
+      }
+      siblingSignal = signal;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 80);
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          siblingAborted = true;
+          reject(new Error('cancelled'));
+        }, { once: true });
+      });
+      return { texts: texts.map((text) => `X:${text}`), billed: 0, tokens: 0 };
+    },
+  };
+  const track = ctx.tracks.find((item) => item.source === 'sidecar');
+  const result = await runTranslation({
+    jobs: jobs([track]),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    batchLines: 1,
+    concurrency: 2,
+    emit: (event) => ctx.events.push(event),
+  });
+
+  assert.ok(siblingSignal instanceof AbortSignal, 'the worker received the mapLimit abort signal');
+  assert.equal(siblingAborted, true, 'the in-flight sibling was cancelled when its peer failed');
+  assert.equal(result.results.length, 0);
+  assert.equal(result.errors.length, 1);
+  assert.equal(result.errors[0].phase, 'translate');
+  assert.equal(result.errors[0].message, 'quota exceeded', 'the sibling failure is not misreported as a cancellation');
+  assert.ok(ctx.events.some((event) => event.type === 'track:error' && event.message === 'quota exceeded'));
+  await ctx.mock.close();
+});
+
+test('one technical failure does not sink the rest of the batch', async () => {
+  const ctx = await setup({ script: [{ message: 'service quota exceeded' }] });
+  const result = await runTranslation({
+    jobs: jobs(ctx.tracks),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client: ctx.client,
+    tools: tools,
+  });
+
+  assert.equal(result.results.length, 2);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0].message, /quota exceeded/);
+  assert.equal(result.errors[0].phase, 'translate');
+  await ctx.mock.close();
+});
+
+test('a cancelled run stops cleanly', async () => {
+  const ctx = await setup({ translateDelayMs: 400 });
+  const controller = new AbortController();
+  const run = runTranslation({
+    jobs: jobs(ctx.tracks),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client: ctx.client,
+    tools: tools,
+    signal: controller.signal,
+    emit: (event) => ctx.events.push(event),
+  });
+  setTimeout(() => controller.abort(), 120);
+
+  const result = await run;
+  assert.equal(result.cancelled, true);
+  assert.equal(result.results.length, 0);
+  assert.equal(result.errors.length, 0, 'cancellation is not a per-track error');
+  assert.ok(!ctx.events.some((event) => event.type === 'track:error'), 'no error event for cancellation');
+  assert.ok(ctx.events.some((event) => event.type === 'state' && event.state === 'stopped'));
+  await ctx.mock.close();
+});
+
+test('cancelling during track extraction stops cleanly without a track error', async () => {
+  const ctx = await setup();
+  const controller = new AbortController();
+  const scan = {
+    loadTrack: (_track, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+    }),
+  };
+  const run = runTranslation({
+    jobs: jobs(ctx.tracks.slice(0, 1)),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan,
+    client: ctx.client,
+    tools,
+    signal: controller.signal,
+    emit: (event) => ctx.events.push(event),
+  });
+  setTimeout(() => controller.abort(), 20);
+
+  const result = await run;
+  assert.equal(result.cancelled, true);
+  assert.equal(result.results.length, 0);
+  assert.equal(result.errors.length, 0);
+  assert.ok(!ctx.events.some((event) => event.type === 'track:error'));
+  assert.ok(ctx.events.some((event) => event.type === 'state' && event.state === 'stopped'));
+  await ctx.mock.close();
+});
+
+test('translate progress counts source characters rather than billed characters', async () => {
+  const ctx = await setup();
+  const client = {
+    label: 'Fake billed',
+    async translate(request) {
+      return { texts: request.texts.map((text) => `X:${text}`), billed: 999_999, tokens: 0 };
+    },
+  };
+  const result = await runTranslation({
+    jobs: jobs(ctx.tracks.slice(0, 1)),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    emit: (event) => ctx.events.push(event),
+  });
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  const progress = ctx.events.filter((event) => event.type === 'translate');
+  assert.ok(progress.length > 0);
+  assert.ok(progress.every((event) => event.done <= event.total));
+  assert.equal(progress.at(-1).done, progress.at(-1).total, 'progress ends at 100% of source characters');
+  await ctx.mock.close();
+});
+
+test('zero continuity history window never forwards previous batches', async () => {
+  const ctx = await setup();
+  const histories = [];
+  const client = {
+    label: 'Fake window',
+    contextMode: 'window',
+    sequential: true,
+    async translate(request) {
+      histories.push(request.history);
+      return { texts: request.texts.map((text) => `X:${text}`), billed: 0, tokens: 0 };
+    },
+  };
+  const result = await runTranslation({
+    jobs: jobs(ctx.tracks.slice(0, 1)),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    batchLines: 1,
+    historyLines: 0,
+  });
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.ok(histories.length > 1, 'the track was split across batches');
+  assert.ok(histories.every((history) => Array.isArray(history) && history.length === 0), 'no history is sent when the window is zero');
+  await ctx.mock.close();
+});
+
+test('non-positive concurrency still translates every track', async () => {
+  const ctx = await setup();
+  const result = await runTranslation({
+    jobs: jobs(ctx.tracks.slice(0, 1)),
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client: ctx.client,
+    tools,
+    concurrency: 0,
+  });
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(result.results.length, 1);
+  assert.match(fs.readFileSync(result.results[0].target, 'utf8'), /DE:Hello, world/);
+  await ctx.mock.close();
+});
+
+test('embed keeps a verified muxed file with a clear message and no temp leftovers when replacement fails', async () => {
+  const ctx = await setup();
+  const before = await streamMd5(ctx.video, '0:v');
+  const originalRename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (to === ctx.video) throw new Error('EPERM: file is locked');
+    return originalRename(from, to);
+  };
+  try {
+    await assert.rejects(
+      embedIntoVideo({ videoPath: ctx.video, ordinal: 0 }, '1\n00:00:01,000 --> 00:00:02,000\nHallo\n', 'DE', tools),
+      /EPERM: file is locked - muxed file kept as video\.translated\.mkv/,
+    );
+  } finally {
+    fs.renameSync = originalRename;
+  }
+
+  assert.equal(await streamMd5(ctx.video, '0:v'), before, 'original video is untouched');
+  assert.ok(fs.existsSync(path.join(ctx.dir, 'video.translated.mkv')), 'verified muxed output was kept');
+  const leftovers = fs.readdirSync(ctx.dir).filter((name) => name.includes('subtitle-translator-'));
+  assert.deepEqual(leftovers, []);
+  await ctx.mock.close();
+});
+
+test('empty tracks are reported instead of producing empty output files', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-emptytrack-'));
+  fs.writeFileSync(path.join(dir, 'blank.srt'), '\n\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'blank.mkv'), 'not a video', 'utf8');
+
+  const scan = new ScanService({ tools, cacheDir: path.join(dir, '.cache') });
+  const { client, mock } = fakeClient();
+  const result = await runTranslation({
+    jobs: [{ id: 'unused', track: { id: 'blank::fblank.srt', source: 'sidecar', fileName: 'blank.srt', path: path.join(dir, 'blank.srt'), format: 'srt', videoPath: path.join(dir, 'blank.mkv'), translatable: true } }],
+    targetLang: 'DE',
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan,
+    client,
+    tools,
+  });
+
+  assert.equal(result.results.length, 0);
+  assert.match(result.errors[0].message, /no readable subtitle lines/);
+  await mock.close();
+});
+
+test('run refuses to start without target language or output folder', async () => {
+  const ctx = await setup();
+  await assert.rejects(
+    runTranslation({ jobs: jobs(ctx.tracks), targetLang: '', outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client: ctx.client, tools }),
+    /no target language/,
+  );
+  await assert.rejects(
+    runTranslation({ jobs: jobs(ctx.tracks), targetLang: 'DE', outputMode: 'folder', outputFolder: null, format: 'srt', scan: ctx.scan, client: ctx.client, tools }),
+    /output folder not set/,
+  );
+  await assert.rejects(
+    runTranslation({ jobs: [], targetLang: 'DE', outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client: ctx.client, tools }),
+    /no subtitle tracks selected/,
+  );
+  await ctx.mock.close();
+});
+
+/* ---------- structured context profiles ---------- */
+
+const PROFILE_SRT = `1
+00:00:01,000 --> 00:00:02,000
+Yume arrives
+
+2
+00:00:02,500 --> 00:00:03,500
+Beta two
+
+3
+00:00:10,000 --> 00:00:11,000
+Gamma three
+
+4
+00:00:11,500 --> 00:00:12,500
+Delta four
+`;
+
+const ONE_LINE_SRT = `1
+00:00:01,000 --> 00:00:02,000
+Yume arrives
+`;
+
+function makeSyntheticTrack(srtText) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-profile-'));
+  const videoPath = path.join(dir, 'video.mkv');
+  const sourcePath = path.join(dir, 'video.srt');
+  fs.writeFileSync(sourcePath, srtText, 'utf8');
+  const parsed = subtitle.parse(srtText, 'srt');
+  const track = {
+    id: 'track-1',
+    kind: 'sidecar',
+    source: 'sidecar',
+    fileName: 'video.srt',
+    path: sourcePath,
+    videoPath,
+    translatable: true,
+    language: null,
+  };
+  const loaded = { empty: false, subtitle: parsed, chars: subtitle.estimateChars(parsed) };
+  const scan = { loadTrack: async () => loaded };
+  return { dir, videoPath, track, scan };
+}
+
+test('system-context LLM batches pack lines across scene gaps instead of splitting every scene', async () => {
+  const ctx = makeSyntheticTrack(PROFILE_SRT);
+  const requests = [];
+  const events = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    contextMode: 'system',
+    async translate(request) {
+      requests.push(request);
+      return { texts: request.texts.map((text) => text.replace(/Yume/g, 'Yūme')), billed: null, tokens: 4 };
+    },
+  };
+  const profile = {
+    synopsis: 'Club story',
+    genre: 'comedy',
+    characters: [{ source: 'Yume', target: 'Yūme' }],
+    glossary: [{ source: 'Yume', target: 'Yūme' }],
+    style: { formality: 'formal' },
+    window: { previousLines: 1, followingLines: 1, sceneGapSeconds: 3, maxChars: 4000 },
+  };
+  const result = await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'DE',
+    contextProfile: profile,
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    batchLines: 12,
+    emit: (event) => events.push(event),
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(result.warnings.length, 0);
+  assert.equal(requests.length, 1, 'a scene gap must not create a tiny request when no continuity reset is needed');
+  assert.deepEqual(requests[0].texts, ['Yume arrives', 'Beta two', 'Gamma three', 'Delta four']);
+  assert.match(requests[0].context, /Translation brief:\nSynopsis: Club story/);
+  assert.match(requests[0].context, /Characters:\n- Yume => Yūme/);
+  assert.match(requests[0].context, /Glossary:\n- Yume => Yūme/);
+  assert.match(requests[0].context, /Style:\n- Formality: formal/);
+
+  const starts = events.filter((event) => event.type === 'line:start');
+  const done = events.filter((event) => event.type === 'lines:done');
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].from, 1);
+  assert.equal(starts[0].to, 4);
+  assert.equal(starts[0].totalLines, 4);
+  assert.equal(starts[0].source, 'Yume arrives');
+  assert.equal(done.length, 1);
+  assert.deepEqual(done[0].results.map((entry) => entry.line), [1, 2, 3, 4]);
+  assert.equal(done[0].results[0].source, 'Yume arrives');
+  assert.equal(done[0].results[0].target, 'Yūme arrives');
+
+  const written = fs.readFileSync(result.results[0].target, 'utf8');
+  assert.match(written, /Yūme arrives/);
+});
+
+test('continuity window resets at scene breaks by default and can carry across scenes', async () => {
+  const runWindow = async (resetContinuityAtScene) => {
+    const ctx = makeSyntheticTrack(PROFILE_SRT);
+    const histories = [];
+    const client = {
+      engine: 'llm',
+      label: 'Fake LLM',
+      contextMode: 'window',
+      sequential: true,
+      async translate(request) {
+        histories.push((request.history ?? []).map((pair) => ({ ...pair })));
+        return { texts: request.texts.map((text) => `RU:${text}`), billed: null, tokens: 1 };
+      },
+    };
+    const result = await runTranslation({
+      jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+      targetLang: 'RU',
+      contextProfile: {
+        window: { previousLines: 1, followingLines: 1, maxChars: 4000, sceneGapSeconds: 3, resetContinuityAtScene },
+      },
+      outputMode: 'sidecar',
+      format: 'srt',
+      scan: ctx.scan,
+      client,
+      tools,
+      batchLines: 2,
+      historyLines: 12,
+    });
+    assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+    return histories;
+  };
+
+  const reset = await runWindow(undefined);
+  assert.equal(reset.length, 2, 'two scene-gap batches');
+  assert.deepEqual(reset[0], []);
+  assert.deepEqual(reset[1], [], 'scene boundary clears the prior scene history');
+
+  const carry = await runWindow(false);
+  assert.equal(carry.length, 2);
+  assert.deepEqual(carry[0], []);
+  assert.deepEqual(carry[1], [
+    { source: 'Yume arrives', target: 'RU:Yume arrives' },
+    { source: 'Beta two', target: 'RU:Beta two' },
+  ], 'explicitly disabling scene reset carries history across scenes');
+});
+
+test('ignore-context mode skips glossary validation and retry warnings', async () => {
+  const ctx = makeSyntheticTrack(ONE_LINE_SRT);
+  const requests = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    contextMode: 'none',
+    async translate(request) {
+      requests.push(request);
+      return { texts: ['Wrong name arrives'], billed: null, tokens: 1 };
+    },
+  };
+  const result = await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'RU',
+    contextProfile: { glossary: [{ source: 'Yume', target: 'Юмэ' }] },
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+  });
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(requests.length, 1, 'no correction retry when context is ignored');
+  assert.deepEqual(result.warnings, [], 'no glossary warning when context/glossary is not sent');
+});
+
+test('file context profile overrides the folder profile in the LLM brief', async () => {
+  const ctx = makeSyntheticTrack(ONE_LINE_SRT);
+  const requests = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    async translate(request) {
+      requests.push(request);
+      return { texts: request.texts.map((text) => text.replace(/Yume/g, 'Yūme')), billed: null, tokens: 1 };
+    },
+  };
+  await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'DE',
+    contextProfile: {
+      synopsis: 'Folder synopsis',
+      style: { formality: 'informal' },
+      glossary: [{ source: 'Yume', target: 'FolderTarget' }],
+    },
+    fileContextProfiles: {
+      [ctx.videoPath]: {
+        synopsis: 'File synopsis',
+        style: { formality: 'formal' },
+        glossary: [{ source: 'Yume', target: 'Yūme' }],
+      },
+    },
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+  });
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].context, /Synopsis: File synopsis/);
+  assert.doesNotMatch(requests[0].context, /Folder synopsis/);
+  assert.match(requests[0].context, /Glossary:\n- Yume => Yūme/);
+  assert.match(requests[0].context, /Formality: formal/);
+});
+
+test('LLM batches get the structured brief, style, glossary and neighbor lines', async () => {
+  const ctx = makeSyntheticTrack(PROFILE_SRT);
+  const requests = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    async translate(request) {
+      requests.push(request);
+      return { texts: request.texts.map((text) => text.replace(/Yume/g, 'Yūme')), billed: null, tokens: 4 };
+    },
+  };
+  const profile = {
+    synopsis: 'Club story',
+    genre: 'comedy',
+    characters: [{ source: 'Yume', target: 'Yūme' }],
+    glossary: [{ source: 'Student council', target: 'Schülerrat' }],
+    noTranslate: ['SOS Brigade'],
+    style: { formality: 'informal', register: 'casual', profanity: 'soften', maxLineChars: 42 },
+    window: { previousLines: 1, followingLines: 1, sceneGapSeconds: 30, maxChars: 4000 },
+  };
+  const result = await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'DE',
+    contextProfile: profile,
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    batchLines: 2,
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(result.warnings.length, 0);
+  assert.equal(requests.length, 2);
+  assert.equal(result.tokensUsed, 8);
+  assert.equal(requests[0].glossary, undefined, 'glossary instructions travel in the LLM prompt');
+  const first = requests[0].context;
+  assert.match(first, /Translation brief:/);
+  assert.match(first, /Synopsis: Club story/);
+  assert.match(first, /Characters:\n- Yume => Yūme/);
+  assert.match(first, /Glossary:\n- Student council => Schülerrat/);
+  assert.match(first, /Do not translate:\n- SOS Brigade/);
+  assert.match(first, /Style:\n- Formality: informal\n- Register: casual\n- Profanity: soften\n- Max line length: 42 characters/);
+  assert.match(first, /Source lines after this batch \(context only, do not translate yet\):\n1\. Gamma three/);
+  assert.match(requests[1].context, /Source lines before this batch \(context only, already translated\):\n1\. Beta two/);
+});
+
+test('unresolved terminology retries once, warns, and reports warnings in done and the result', async () => {
+  const ctx = makeSyntheticTrack(ONE_LINE_SRT);
+  const events = [];
+  const requests = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    async translate(request) {
+      requests.push(request);
+      return { texts: ['Girl arrives'], billed: null, tokens: 2 };
+    },
+  };
+  const result = await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'DE',
+    contextProfile: { glossary: [{ source: 'Yume', target: 'Yūme' }] },
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    emit: (event) => events.push(event),
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(requests.length, 2, 'one glossary correction retry is attempted');
+  assert.match(requests[1].context, /Terminology check/);
+  assert.equal(result.warnings.length, 1);
+  const [warning] = result.warnings;
+  assert.equal(warning.id, ctx.track.id);
+  assert.equal(warning.label, 'video.srt');
+  assert.equal(warning.phase, 'terms');
+  assert.match(warning.message, /Yume/);
+  assert.match(warning.message, /Yūme/);
+  assert.ok(events.some((event) => event.type === 'track:warning' && event.phase === 'terms'));
+  const done = events.find((event) => event.type === 'done');
+  assert.deepEqual(done.warnings, result.warnings);
+  assert.equal(result.results.length, 1);
+});
+

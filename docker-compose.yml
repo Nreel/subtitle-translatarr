@@ -1,0 +1,33 @@
+services:
+  subtitle-translator:
+    # Pull the published release image from GitHub Container Registry:
+    #   docker compose pull && docker compose up -d
+    # Or build locally from this checkout:
+    #   docker compose up -d --build
+    build: .
+    image: ghcr.io/nreel/subtitle-translatarr:${SUBTITLE_TRANSLATOR_TAG:-latest}
+    container_name: subtitle-translator
+    restart: unless-stopped
+    ports:
+      - "5760:5760"
+    environment:
+      PORT: 5760
+      DATA_DIR: /data
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      # Change the default password before exposing the UI.
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-admin}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data:/data
+      # Mount media with the same paths inside this container as inside Sonarr/Radarr.
+      # Alternatively, configure path mappings in Settings -> Connections.
+      # - ./media/tv:/tv
+      # - ./media/movies:/movies
+    # Join the same Docker network as Sonarr/Radarr so webhooks can reach
+    # http://subtitle-translator:5760 by service name.
+    # networks:
+    #   - arr-stack
+
+# networks:
+#   arr-stack:
+#     external: true

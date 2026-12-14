@@ -1,0 +1,698 @@
+// Settings → Backends (priority-ordered OpenAI-compatible endpoints, test & models).
+
+import { h, clear, makeSelect, parseOptionalNumber, parseOptionalInt, toast } from '../dom.js';
+import { api } from '../api.js';
+import { state } from '../store.js';
+import { fieldWrap, checkboxWrap, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
+
+const TASK_PRESETS = {
+  translation: {
+    temperature: 0.2,
+    topP: 0.95,
+    topK: null,
+    presencePenalty: null,
+    frequencyPenalty: null,
+    seed: null,
+    extraJson: '',
+  },
+  context: {
+    temperature: 0.2,
+    topP: 0.95,
+    topK: null,
+    presencePenalty: null,
+    frequencyPenalty: null,
+    seed: null,
+    extraJson: '',
+  },
+};
+
+const DEFAULT_CONTEXT_SAMPLING = {
+  temperature: 0.2,
+  topP: null,
+  topK: null,
+  presencePenalty: null,
+  frequencyPenalty: null,
+  seed: null,
+  extraJson: '',
+  reasoning: 'off',
+};
+
+const CONTEXT_MODE_INFO = 'How translation context reaches the model. system puts the title brief, glossary and style rules in the system prompt. window also carries recent source/translated line pairs between batches for continuity. none sends no context or continuity history.';
+const HISTORY_LINES_INFO = 'Number of recent source/translated line pairs kept for continuity when Context mode is window. Ignored in system and none modes.';
+const MAX_LINES_INFO = 'Maximum subtitle lines sent in one translation request. Smaller batches reduce dropped or renumbered lines and memory use; requests also split to fit the context budget.';
+const EXTRA_JSON_INFO = 'Extra fields merged into every chat-completions request body for provider-specific options such as min_p or repetition_penalty. Must be a JSON object; reserved fields (model, messages, stream, response_format, max_tokens, max_completion_tokens) are rejected.';
+
+const CONTEXT_TOKEN_OPTIONS = [
+  { value: '', label: "Model's default (auto)" },
+  { value: '4096', label: '4k tokens' },
+  { value: '8192', label: '8k tokens' },
+  { value: '16384', label: '16k tokens' },
+  { value: '32768', label: '32k tokens' },
+  { value: '65536', label: '64k tokens' },
+  { value: '128000', label: '128k tokens' },
+  { value: '200000', label: '200k tokens' },
+];
+
+function defaultContextSettings() {
+  const ctx = state.settingsDraft && state.settingsDraft.context && typeof state.settingsDraft.context === 'object'
+    ? state.settingsDraft.context
+    : {};
+  return {
+    temperature: ctx.temperature == null ? 0.2 : ctx.temperature,
+    topP: ctx.topP == null ? null : ctx.topP,
+    topK: ctx.topK == null ? null : ctx.topK,
+    presencePenalty: ctx.presencePenalty == null ? null : ctx.presencePenalty,
+    frequencyPenalty: ctx.frequencyPenalty == null ? null : ctx.frequencyPenalty,
+    seed: ctx.seed == null ? null : ctx.seed,
+    extraJson: typeof ctx.extraJson === 'string' ? ctx.extraJson : '',
+    reasoning: ctx.reasoning || 'off',
+  };
+}
+
+function ensureContextSettings(ui) {
+  const b = ui.backend;
+  const defaults = defaultContextSettings();
+  if (!b.contextSettings || typeof b.contextSettings !== 'object' || Array.isArray(b.contextSettings)) {
+    b.contextSettings = Object.assign({}, DEFAULT_CONTEXT_SAMPLING, defaults);
+  } else {
+    b.contextSettings = Object.assign({}, defaults, b.contextSettings);
+  }
+  return b.contextSettings;
+}
+
+function newBackendUi() {
+  return {
+    uid: ++state.backendUid,
+    activeModelTab: 'translation',
+    backend: {
+      name: '',
+      baseUrl: '',
+      model: '',
+      hasApiKey: false,
+      enabled: true,
+      contextMode: 'system',
+      historyLines: 12,
+      temperature: null,
+      topP: null,
+      topK: null,
+      presencePenalty: null,
+      frequencyPenalty: null,
+      seed: null,
+      extraJson: '',
+      reasoning: 'off',
+      contextTokens: null,
+      maxLines: 12,
+      contextSettings: Object.assign({}, DEFAULT_CONTEXT_SAMPLING, defaultContextSettings()),
+    },
+    apiKeyInput: '',
+    clearKey: false,
+    testResult: null,
+    models: [],
+  };
+}
+
+function samplingPayload(source) {
+  const value = source && typeof source === 'object' ? source : {};
+  return {
+    temperature: value.temperature == null ? null : value.temperature,
+    topP: value.topP == null ? null : value.topP,
+    topK: value.topK == null ? null : value.topK,
+    presencePenalty: value.presencePenalty == null ? null : value.presencePenalty,
+    frequencyPenalty: value.frequencyPenalty == null ? null : value.frequencyPenalty,
+    seed: value.seed == null ? null : value.seed,
+    extraJson: value.extraJson ?? '',
+    reasoning: value.reasoning || 'off',
+  };
+}
+
+function backendDraftPayload(ui) {
+  const b = ui.backend;
+  const payload = {
+    name: b.name ?? '',
+    baseUrl: b.baseUrl ?? '',
+    model: b.model ?? '',
+    enabled: b.enabled !== false,
+    contextMode: b.contextMode || 'system',
+    historyLines: b.historyLines == null ? 12 : b.historyLines,
+    temperature: b.temperature == null ? null : b.temperature,
+    topP: b.topP == null ? null : b.topP,
+    topK: b.topK == null ? null : b.topK,
+    presencePenalty: b.presencePenalty == null ? null : b.presencePenalty,
+    frequencyPenalty: b.frequencyPenalty == null ? null : b.frequencyPenalty,
+    seed: b.seed == null ? null : b.seed,
+    extraJson: b.extraJson ?? '',
+    reasoning: b.reasoning || 'off',
+    contextTokens: b.contextTokens == null ? null : b.contextTokens,
+    maxLines: b.maxLines == null ? 12 : b.maxLines,
+    contextSettings: samplingPayload(b.contextSettings),
+  };
+  if (b.id) payload.id = b.id;
+  if (ui.apiKeyInput) payload.apiKey = ui.apiKeyInput;
+  else if (ui.clearKey) payload.apiKey = '';
+  return payload;
+}
+
+function temperatureOptions(current) {
+  const options = [
+    { value: '', label: "Model's default" },
+    { value: '0', label: '0 — same wording every run' },
+    { value: '0.2', label: '0.2 — low' },
+    { value: '0.4', label: '0.4 — looser phrasing' },
+    { value: '0.7', label: '0.7 — creative' },
+    { value: '1', label: '1 — maximum variation' },
+  ];
+  const currentText = current == null ? '' : String(current);
+  if (currentText !== '' && !options.some((option) => option.value === currentText)) {
+    options.push({ value: currentText, label: `${currentText} — custom` });
+  }
+  return options;
+}
+
+function contextTokenOptions(current) {
+  const options = CONTEXT_TOKEN_OPTIONS.slice();
+  const currentText = current == null ? '' : String(current);
+  if (currentText !== '' && !options.some((option) => option.value === currentText)) {
+    options.push({ value: currentText, label: `${currentText} tokens (saved)` });
+  }
+  return options;
+}
+
+function modelPresetFor(model) {
+  const label = String(model || '').trim();
+  if (!label) return null;
+  const serverPresets = state.settingsServer && Array.isArray(state.settingsServer.modelPresets)
+    ? state.settingsServer.modelPresets
+    : (state.settingsDraft && Array.isArray(state.settingsDraft.modelPresets) ? state.settingsDraft.modelPresets : []);
+  for (const preset of serverPresets) {
+    if (!preset || typeof preset.pattern !== 'string') continue;
+    try {
+      const pattern = new RegExp(preset.pattern, preset.flags || '');
+      if (pattern.test(label)) return preset;
+    } catch {
+      // Ignore malformed server presets; they are developer-defined only.
+    }
+  }
+  return null;
+}
+
+function setTemperatureSelect(select, value) {
+  const text = value == null ? '' : String(value);
+  if (!Array.from(select.options).some((option) => option.value === text)) {
+    select.appendChild(h('option', { value: text }, `${text} — custom`));
+  }
+  select.value = text;
+}
+
+function setNumberInput(input, value) {
+  input.value = value == null ? '' : String(value);
+}
+
+function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
+  const b = ui.backend;
+  const settings = tab === 'translation' ? b : ensureContextSettings(ui);
+  const prefix = `backend-${ui.uid}-${tab}`;
+  const fieldId = (name) => `${prefix}-${name}`;
+
+  const temperatureSelect = makeSelect(
+    temperatureOptions(settings.temperature),
+    settings.temperature == null ? '' : String(settings.temperature),
+    { id: fieldId('temperature'), class: 'input', 'data-field': 'temperature' },
+  );
+  const reasoningSelect = makeSelect([
+    { value: 'off', label: 'Off — default (fastest)' },
+    { value: 'low', label: 'Low — some deliberation' },
+    { value: 'default', label: 'Provider default' },
+  ], settings.reasoning || 'off', { id: fieldId('reasoning'), class: 'input', 'data-field': 'reasoning' });
+
+  const topPInput = h('input', {
+    type: 'number', id: fieldId('topP'), class: 'input', 'data-field': 'topP',
+    min: 0, max: 1, step: '0.01', placeholder: "Model's default",
+    value: settings.topP == null ? '' : settings.topP,
+  });
+  const topKInput = h('input', {
+    type: 'number', id: fieldId('topK'), class: 'input', 'data-field': 'topK',
+    min: 0, max: 1000, step: 1, placeholder: "Model's default",
+    value: settings.topK == null ? '' : settings.topK,
+  });
+  const presencePenaltyInput = h('input', {
+    type: 'number', id: fieldId('presencePenalty'), class: 'input', 'data-field': 'presencePenalty',
+    min: -2, max: 2, step: '0.01', placeholder: "Model's default",
+    value: settings.presencePenalty == null ? '' : settings.presencePenalty,
+  });
+  const frequencyPenaltyInput = h('input', {
+    type: 'number', id: fieldId('frequencyPenalty'), class: 'input', 'data-field': 'frequencyPenalty',
+    min: -2, max: 2, step: '0.01', placeholder: "Model's default",
+    value: settings.frequencyPenalty == null ? '' : settings.frequencyPenalty,
+  });
+  const seedInput = h('input', {
+    type: 'number', id: fieldId('seed'), class: 'input', 'data-field': 'seed',
+    min: 0, max: 2147483647, step: 1, placeholder: "Model's default",
+    value: settings.seed == null ? '' : settings.seed,
+  });
+  const extraJsonInput = h('textarea', {
+    id: fieldId('extraJson'), class: 'input', 'data-field': 'extraJson',
+    rows: 2, maxlength: 4000, spellcheck: 'false',
+    placeholder: '{"top_k":40,"min_p":0.05,"repetition_penalty":1.05}',
+  });
+  extraJsonInput.value = settings.extraJson || '';
+
+  const noteEl = h('span', { class: 'hint', hidden: true });
+  const setNote = (text) => {
+    noteEl.textContent = text || '';
+    noteEl.hidden = !text;
+  };
+
+  const applyValues = (values) => {
+    const v = values || {};
+    setTemperatureSelect(temperatureSelect, v.temperature);
+    setNumberInput(topPInput, v.topP);
+    setNumberInput(topKInput, v.topK);
+    setNumberInput(presencePenaltyInput, v.presencePenalty);
+    setNumberInput(frequencyPenaltyInput, v.frequencyPenalty);
+    setNumberInput(seedInput, v.seed);
+    if (v.extraJson !== undefined) extraJsonInput.value = v.extraJson ?? '';
+  };
+
+  const presetLabel = tab === 'translation' ? 'Translation preset' : 'Context/glossary preset';
+  const applyTaskPreset = () => {
+    const preset = modelPresetFor(getModelValue()) || TASK_PRESETS[tab];
+    applyValues(preset);
+    const modelPreset = modelPresetFor(getModelValue());
+    setNote(modelPreset ? modelPreset.note : '');
+  };
+
+  const applyModelPreset = () => {
+    const preset = modelPresetFor(getModelValue());
+    if (!preset) {
+      toast('No built-in sampling preset for this model.', 'error');
+      return;
+    }
+    applyValues(preset);
+    setNote(preset.note);
+  };
+
+  const resetToDefaults = () => {
+    applyValues({
+      temperature: null, topP: null, topK: null,
+      presencePenalty: null, frequencyPenalty: null, seed: null, extraJson: '',
+    });
+    const preset = modelPresetFor(getModelValue());
+    setNote(preset ? preset.note : '');
+  };
+
+  const taskPresetBtn = h('button', {
+    type: 'button', class: 'btn btn-sm', id: fieldId('taskPreset'), 'data-action': 'task-preset',
+  }, presetLabel);
+  taskPresetBtn.addEventListener('click', applyTaskPreset);
+  const modelPresetBtn = h('button', {
+    type: 'button', class: 'btn btn-sm', id: fieldId('modelPreset'), 'data-action': 'model-preset',
+  }, 'Apply model preset');
+  modelPresetBtn.addEventListener('click', applyModelPreset);
+  const resetBtn = h('button', {
+    type: 'button', class: 'btn btn-sm', id: fieldId('resetSampling'), 'data-action': 'reset-sampling',
+  }, 'Reset to model defaults');
+  resetBtn.addEventListener('click', resetToDefaults);
+
+  const panel = h('div', {
+    class: 'model-panel',
+    id: panelId,
+    role: 'tabpanel',
+    'aria-labelledby': tabId,
+    dataset: { modelPanel: tab },
+  },
+  h('div', { class: 'form-grid' },
+    fieldWrap('Sampling', temperatureSelect, {
+      hint: "Model's default lets the provider use its own preset; a value overrides it per request.",
+    }),
+    fieldWrap('Thinking', reasoningSelect, {
+      hint: 'Thinking roughly doubles tokens per batch and does not fix dropped lines.',
+    })),
+  h('details', { class: 'sampling-details', open: true },
+    h('summary', null, 'Advanced sampling'),
+    h('div', { class: 'form-grid sampling-grid' },
+      fieldWrap('Top P', topPInput),
+      fieldWrap('Top K', topKInput),
+      fieldWrap('Presence penalty', presencePenaltyInput),
+      fieldWrap('Frequency penalty', frequencyPenaltyInput),
+      fieldWrap('Seed', seedInput),
+      fieldWrap('Extra JSON', extraJsonInput, {
+        className: 'span-2',
+        info: EXTRA_JSON_INFO,
+        hint: 'Extra request-body fields merged into chat completions requests.',
+      })),
+    h('div', { class: 'sampling-actions' },
+      taskPresetBtn,
+      modelPresetBtn,
+      resetBtn,
+      noteEl,
+      h('span', { class: 'hint' },
+        'Top K is sent as a provider extension and dropped automatically if a server rejects it; standard OpenAI supports temperature, top_p, presence_penalty, frequency_penalty and seed. min_p and repetition_penalty stay in Extra JSON (e.g. {"min_p":0.05,"repetition_penalty":1.05}).'))));
+
+  return { panel, applyValues, setNote, taskPresetBtn, modelPresetBtn, resetBtn };
+}
+
+function buildModelSettingsTabs(ui, getModelValue) {
+  const tabList = h('div', { class: 'model-tabs', role: 'tablist', 'aria-label': 'Model settings scope' });
+  const panelsHost = h('div', { class: 'model-panels' });
+  const order = ['translation', 'context'];
+  const labels = { translation: 'Translation', context: 'Context / glossary' };
+  const refs = {};
+
+  const switchTab = (tab) => {
+    if (!refs[tab]) return;
+    ui.activeModelTab = tab;
+    for (const name of order) {
+      const active = name === tab;
+      refs[name].button.classList.toggle('active', active);
+      refs[name].button.setAttribute('aria-selected', active ? 'true' : 'false');
+      refs[name].button.tabIndex = active ? 0 : -1;
+      refs[name].panel.hidden = !active;
+    }
+  };
+
+  for (const tab of order) {
+    const panelId = `backend-${ui.uid}-panel-${tab}`;
+    const tabId = `backend-${ui.uid}-tab-${tab}`;
+    const built = buildSamplingPanel(ui, tab, panelId, tabId, getModelValue);
+    const button = h('button', {
+      type: 'button', class: 'model-tab', role: 'tab', id: tabId,
+      'aria-controls': panelId, 'aria-selected': 'false', tabindex: '-1',
+    }, labels[tab]);
+    button.addEventListener('click', () => switchTab(tab));
+    refs[tab] = { button, panel: built.panel, ...built };
+    tabList.appendChild(button);
+    panelsHost.appendChild(built.panel);
+  }
+
+  tabList.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const current = order.indexOf(ui.activeModelTab || 'translation');
+    let next = current;
+    if (event.key === 'ArrowRight') next = (current + 1) % order.length;
+    else if (event.key === 'ArrowLeft') next = (current - 1 + order.length) % order.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = order.length - 1;
+    switchTab(order[next]);
+    refs[order[next]].button.focus();
+  });
+
+  const updateModelNotes = () => {
+    const preset = modelPresetFor(getModelValue());
+    for (const name of order) refs[name].setNote(preset ? preset.note : '');
+  };
+
+  switchTab(ui.activeModelTab || 'translation');
+  return {
+    node: h('div', { class: 'model-settings' },
+      tabList,
+      h('p', { class: 'hint model-tabs-hint' }, 'Translation and Context / glossary sampling are saved independently.'),
+      panelsHost),
+    updateModelNotes,
+  };
+}
+
+export function renderBackendsSettings(host, sctx) {
+  const refs = state.settingsRefs;
+  ensureDraftShape();
+  refs.section = 'backends';
+  const cardsHost = h('div', { class: 'backend-cards', id: 'backend-cards' });
+  const addBtn = h('button', { type: 'button', class: 'btn', id: 'add-backend-btn' }, 'Add backend');
+  addBtn.addEventListener('click', () => {
+    collectBackends();
+    const ui = newBackendUi();
+    state.backendUi.push(ui);
+    renderBackendCards();
+    const card = cardsHost.querySelector(`[data-uid="${ui.uid}"]`);
+    const nameInput = card ? card.querySelector('[data-field="name"]') : null;
+    if (nameInput) nameInput.focus();
+  });
+  refs.backends = { cardsHost, addBtn };
+
+  host.appendChild(h('div', { class: 'settings-panel' },
+    sectionHead('Backends',
+      'OpenAI-compatible backends are tried in priority order. When all are unreachable, queued jobs wait without failing and start when one comes online.'),
+    cardsHost,
+    h('div', { class: 'form-actions' }, addBtn),
+    h('div', { class: 'settings-save-row' },
+      saveButton('Save backends', () => saveBackendsSettings(sctx)))));
+  renderBackendCards();
+}
+
+function renderBackendCards() {
+  const refs = state.settingsRefs;
+  if (!refs || !refs.backends) return;
+  const cardsHost = refs.backends.cardsHost;
+  clear(cardsHost);
+  const list = state.backendUi;
+  if (list.length === 0) {
+    cardsHost.appendChild(h('div', { class: 'card empty-state' },
+      h('p', null, 'No backends configured. Add an OpenAI-compatible endpoint such as LM Studio, Ollama, or a hosted API.')));
+    return;
+  }
+
+  list.forEach((ui, index) => {
+    const b = ui.backend;
+    ensureContextSettings(ui);
+    const uid = ui.uid;
+    const inputId = (name) => `backend-${uid}-${name}`;
+
+    const enabledBox = checkboxWrap(inputId('enabled'), 'Enabled', b.enabled !== false, { 'data-field': 'enabled' });
+    const nameInput = h('input', {
+      type: 'text', id: inputId('name'), class: 'input', 'data-field': 'name',
+      value: b.name || '', placeholder: 'LM Studio',
+    });
+    const baseUrlInput = h('input', {
+      type: 'text', id: inputId('baseUrl'), class: 'input', 'data-field': 'baseUrl',
+      value: b.baseUrl || '', placeholder: 'http://localhost:1234/v1', autocomplete: 'off', spellcheck: 'false',
+    });
+    const keyInput = h('input', {
+      type: 'password', id: inputId('apiKey'), class: 'input', 'data-field': 'apiKey',
+      value: ui.apiKeyInput || '', autocomplete: 'new-password',
+      placeholder: b.hasApiKey ? 'Saved — leave blank to keep' : 'optional',
+    });
+    const clearKeyBox = checkboxWrap(inputId('clearKey'), 'Clear stored key', ui.clearKey, {
+      disabled: !b.hasApiKey, 'data-field': 'clearKey',
+    });
+    keyInput.addEventListener('input', () => {
+      if (keyInput.value) clearKeyBox.input.checked = false;
+    });
+    clearKeyBox.input.addEventListener('change', () => {
+      if (clearKeyBox.input.checked) keyInput.value = '';
+    });
+
+    const listId = `backend-models-${uid}`;
+    const datalist = h('datalist', { id: listId });
+    const fillDatalist = () => {
+      clear(datalist);
+      for (const model of ui.models || []) {
+        const id = typeof model === 'string' ? model : model.id;
+        if (id) datalist.appendChild(h('option', { value: id }));
+      }
+    };
+    fillDatalist();
+    const modelInput = h('input', {
+      type: 'text', id: inputId('model'), class: 'input', 'data-field': 'model',
+      value: b.model || '', list: listId, placeholder: 'Model identifier', autocomplete: 'off', spellcheck: 'false',
+    });
+
+    const contextModeSelect = makeSelect([
+      { value: 'system', label: 'system' }, { value: 'window', label: 'window' }, { value: 'none', label: 'none' },
+    ], b.contextMode || 'system', { id: inputId('contextMode'), class: 'input', 'data-field': 'contextMode' });
+    const historyInput = h('input', {
+      type: 'number', id: inputId('historyLines'), class: 'input', 'data-field': 'historyLines',
+      min: 0, step: 1, value: b.historyLines ?? 12,
+    });
+    const contextTokensSelect = makeSelect(
+      contextTokenOptions(b.contextTokens),
+      b.contextTokens == null ? '' : String(b.contextTokens),
+      { id: inputId('contextTokens'), class: 'input', 'data-field': 'contextTokens' },
+    );
+    const maxLinesInput = h('input', {
+      type: 'number', id: inputId('maxLines'), class: 'input', 'data-field': 'maxLines',
+      min: 1, max: 50, step: 1, value: b.maxLines ?? 12,
+    });
+
+    const modelTabs = buildModelSettingsTabs(ui, () => modelInput.value.trim());
+    modelInput.addEventListener('input', () => modelTabs.updateModelNotes());
+    modelTabs.updateModelNotes();
+
+    const testResultEl = h('span', { class: 'test-result', role: 'status' });
+    const updateTestResult = () => {
+      const result = ui.testResult;
+      if (!result) {
+        testResultEl.className = 'test-result';
+        testResultEl.textContent = '';
+      } else if (result.pending) {
+        testResultEl.className = 'test-result pending';
+        testResultEl.textContent = 'Testing…';
+      } else if (result.ok) {
+        testResultEl.className = 'test-result ok';
+        const modelName = result.model || ui.backend.model || 'model';
+        const latency = typeof result.latencyMs === 'number' ? ` · ${Math.round(result.latencyMs)} ms` : '';
+        const count = Array.isArray(result.models) && result.models.length ? ` · ${result.models.length} model(s)` : '';
+        testResultEl.textContent = `OK · ${modelName}${latency}${count}`;
+      } else {
+        testResultEl.className = 'test-result error';
+        testResultEl.textContent = result.error || 'Connection failed';
+      }
+    };
+    updateTestResult();
+
+    const card = h('article', { class: 'card backend-card', dataset: { uid: String(uid) } });
+    const testBtn = h('button', { type: 'button', class: 'btn btn-sm', id: inputId('test') }, 'Test');
+    testBtn.addEventListener('click', async () => {
+      collectBackendCard(card, ui);
+      const draft = backendDraftPayload(ui);
+      ui.testResult = { pending: true };
+      updateTestResult();
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing…';
+      try {
+        const result = await api('/api/backends/test', { method: 'POST', body: { backend: draft } });
+        ui.testResult = result && typeof result === 'object' ? result : { ok: false, error: 'Empty response' };
+        if (ui.testResult.ok && Array.isArray(ui.testResult.models)) {
+          ui.models = ui.testResult.models;
+          fillDatalist();
+        }
+      } catch (err) {
+        ui.testResult = { ok: false, error: err.message };
+      } finally {
+        updateTestResult();
+        if (testBtn.isConnected) { testBtn.disabled = false; testBtn.textContent = 'Test'; }
+      }
+    });
+
+    const upBtn = h('button', {
+      type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': 'Move backend up', title: 'Move up',
+      disabled: index === 0,
+      onclick: () => {
+        collectBackends();
+        if (index > 0) {
+          const tmp = state.backendUi[index - 1];
+          state.backendUi[index - 1] = state.backendUi[index];
+          state.backendUi[index] = tmp;
+          renderBackendCards();
+        }
+      },
+    }, '↑');
+    const downBtn = h('button', {
+      type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': 'Move backend down', title: 'Move down',
+      disabled: index === list.length - 1,
+      onclick: () => {
+        collectBackends();
+        if (index < state.backendUi.length - 1) {
+          const tmp = state.backendUi[index + 1];
+          state.backendUi[index + 1] = state.backendUi[index];
+          state.backendUi[index] = tmp;
+          renderBackendCards();
+        }
+      },
+    }, '↓');
+    const deleteBtn = h('button', {
+      type: 'button', class: 'btn btn-sm btn-danger', 'aria-label': 'Delete backend', title: 'Delete backend',
+      onclick: () => {
+        collectBackends();
+        state.backendUi.splice(index, 1);
+        renderBackendCards();
+      },
+    }, 'Delete');
+
+    appendBackendCardContent(card, {
+      index, uid, listLength: list.length, enabledBox, nameInput, baseUrlInput, keyInput, clearKeyBox,
+      modelInput, contextModeSelect, historyInput, contextTokensSelect, maxLinesInput,
+      modelTabs, datalist, testBtn, testResultEl, upBtn, downBtn, deleteBtn,
+    });
+    cardsHost.appendChild(card);
+  });
+}
+
+function appendBackendCardContent(card, parts) {
+  appendChildrenSafe(card, [
+    h('div', { class: 'backend-head' },
+      h('div', { class: 'backend-head-left' },
+        h('span', { class: 'priority-badge' }, `Priority ${parts.index + 1}`),
+        parts.enabledBox.label),
+      h('div', { class: 'actions' }, parts.upBtn, parts.downBtn, parts.deleteBtn)),
+    h('div', { class: 'form-grid' },
+      fieldWrap('Name', parts.nameInput),
+      fieldWrap('Base URL', parts.baseUrlInput, { hint: 'OpenAI-compatible API root, for example http://localhost:1234/v1.' }),
+      fieldWrap('API key', parts.keyInput, { className: 'span-2' }),
+      h('div', { class: 'field span-2' }, parts.clearKeyBox.label),
+      fieldWrap('Model', parts.modelInput, { hint: 'Type a model ID or use Test to load the backend’s model list.' })),
+    h('div', { class: 'form-grid cols-4' },
+      fieldWrap('Context mode', parts.contextModeSelect, { info: CONTEXT_MODE_INFO }),
+      fieldWrap('History lines', parts.historyInput, { info: HISTORY_LINES_INFO }),
+      fieldWrap('Max lines per request', parts.maxLinesInput, { info: MAX_LINES_INFO }),
+      fieldWrap('Context budget', parts.contextTokensSelect, {
+        hint: "Model's default uses the model-reported context window; pick a value to cap batching.",
+      })),
+    parts.modelTabs.node,
+    parts.datalist,
+    h('div', { class: 'backend-test-row' }, parts.testBtn, parts.testResultEl),
+  ]);
+}
+
+function appendChildrenSafe(node, children) {
+  for (const child of children) {
+    if (child) node.appendChild(child);
+  }
+}
+
+function collectSamplingPanel(root) {
+  const get = (name) => root.querySelector(`[data-field="${name}"]`);
+  return samplingPayload({
+    temperature: parseOptionalNumber(get('temperature').value),
+    topP: parseOptionalNumber(get('topP').value),
+    topK: parseOptionalInt(get('topK').value),
+    presencePenalty: parseOptionalNumber(get('presencePenalty').value),
+    frequencyPenalty: parseOptionalNumber(get('frequencyPenalty').value),
+    seed: parseOptionalInt(get('seed').value),
+    extraJson: get('extraJson').value,
+    reasoning: get('reasoning').value,
+  });
+}
+
+function collectBackendCard(card, ui) {
+  const get = (name) => card.querySelector(`[data-field="${name}"]`);
+  const b = ui.backend;
+  b.name = get('name').value.trim();
+  b.baseUrl = get('baseUrl').value.trim();
+  b.model = get('model').value.trim();
+  b.enabled = get('enabled').checked;
+  b.contextMode = get('contextMode').value;
+  const history = parseOptionalInt(get('historyLines').value);
+  b.historyLines = history === null ? 12 : history;
+  b.contextTokens = parseOptionalInt(get('contextTokens').value);
+  const maxLines = parseOptionalInt(get('maxLines').value);
+  b.maxLines = maxLines === null ? 12 : maxLines;
+
+  const translationPanel = card.querySelector('[data-model-panel="translation"]');
+  if (translationPanel) {
+    Object.assign(b, collectSamplingPanel(translationPanel));
+  }
+  const contextPanel = card.querySelector('[data-model-panel="context"]');
+  if (contextPanel) {
+    b.contextSettings = collectSamplingPanel(contextPanel);
+  }
+
+  ui.apiKeyInput = get('apiKey').value;
+  ui.clearKey = get('clearKey').checked;
+}
+
+export function collectBackends() {
+  const refs = state.settingsRefs;
+  if (!refs || refs.section !== 'backends' || !refs.backends || !state.settingsDraft) return;
+  const cards = refs.backends.cardsHost.querySelectorAll('.backend-card[data-uid]');
+  for (const card of cards) {
+    const uid = Number(card.getAttribute('data-uid'));
+    const ui = state.backendUi.find((item) => item.uid === uid);
+    if (ui) collectBackendCard(card, ui);
+  }
+}
+
+async function saveBackendsSettings(sctx) {
+  collectBackends();
+  const payload = state.backendUi.map((ui) => backendDraftPayload(ui));
+  await sctx.saveSettingsPayload({ backends: payload }, 'Backends saved');
+}

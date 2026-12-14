@@ -1,0 +1,94 @@
+'use strict';
+
+/**
+ * Language profile rules shared by the settings store and the renderer:
+ * ordered source languages (priority list) and automatic per-file track
+ * selection. Pure functions, no DOM or Node globals assumed.
+ */
+(function registerLanguageProfile(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.LanguageProfile = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createLanguageProfile() {
+  const MAX_SOURCE_LANGUAGES = 20;
+
+  function normalizeCode(value) {
+    return typeof value === 'string' ? value.trim().toUpperCase() : '';
+  }
+
+  /**
+   * Comparison key for a language code: regional and script variants map to
+   * their base language so a profile entry EN matches tracks tagged EN-US/EN-GB,
+   * and JA matches JA. Unknown/empty input yields ''.
+   */
+  function languageProfileKey(code) {
+    const upper = normalizeCode(code);
+    if (!upper) return '';
+    if (upper === 'EN-US' || upper === 'EN-GB') return 'EN';
+    if (upper === 'PT-BR' || upper === 'PT-PT') return 'PT';
+    if (upper === 'ZH-HANS' || upper === 'ZH-HANT') return 'ZH';
+    return upper;
+  }
+
+  /** Ordered, unique, uppercase source language codes (priority preserved). */
+  function normalizeSourceLanguages(value) {
+    const out = [];
+    const seen = new Set();
+    if (!Array.isArray(value)) return out;
+    for (const item of value) {
+      const code = normalizeCode(item);
+      const key = languageProfileKey(code);
+      if (!code || !key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(code);
+      if (out.length >= MAX_SOURCE_LANGUAGES) break;
+    }
+    return out;
+  }
+
+  /**
+   * Pick tracks for a language profile. For each file, only tracks in the
+   * highest-priority source language present in that file are selected; lower
+   * priorities act as fallbacks for files lacking the higher-priority language.
+   *
+   * @param {Array<{tracks?: Array<{id?: string, translatable?: boolean, language?: {code?: string|null}}>}>} files
+   * @param {string[]} sourceLanguages ordered priority list
+   * @param {(track: object) => string|null} [languageCodeOf] resolved track language
+   * @returns {{selected: Set<string>, priority: string[], matchedFiles: number, active: boolean}}
+   */
+  function selectProfileTracks(files, sourceLanguages, languageCodeOf) {
+    const priority = normalizeSourceLanguages(sourceLanguages);
+    const selected = new Set();
+    let matchedFiles = 0;
+    if (priority.length === 0 || !Array.isArray(files)) {
+      return { selected, priority, matchedFiles, active: priority.length > 0 };
+    }
+    for (const file of files) {
+      if (!file || !Array.isArray(file.tracks)) continue;
+      const tracks = file.tracks.filter((track) => track && track.translatable !== false);
+      for (const wanted of priority) {
+        const key = languageProfileKey(wanted);
+        const matches = tracks.filter((track) => {
+          const code = typeof languageCodeOf === 'function'
+            ? languageCodeOf(track)
+            : (track.language?.code ?? null);
+          return Boolean(code) && languageProfileKey(code) === key;
+        });
+        if (matches.length === 0) continue;
+        for (const track of matches) {
+          if (typeof track.id === 'string' && track.id) selected.add(track.id);
+        }
+        matchedFiles += 1;
+        break;
+      }
+    }
+    return { selected, priority, matchedFiles, active: true };
+  }
+
+  return {
+    MAX_SOURCE_LANGUAGES,
+    normalizeSourceLanguages,
+    languageProfileKey,
+    selectProfileTracks,
+  };
+});

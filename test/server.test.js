@@ -1,0 +1,522 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const { App } = require('../src/core/app');
+const { createHttpServer } = require('../src/server/index');
+const { startMockLmStudio } = require('./helpers/mock-lmstudio');
+
+const fakeTools = { ffmpeg: '/usr/bin/ffmpeg', ffprobe: '/usr/bin/ffprobe', version: 'test', error: null };
+const silentLogger = { info() {}, warn() {}, error() {} };
+
+async function startTestServer({ dir: existingDir = null } = {}) {
+  const dir = existingDir || fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-server-'));
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret-password' },
+    tools: fakeTools,
+    fetchImpl: (url, options) => {
+      const text = String(url);
+      if (text.includes('127.0.0.1') || text.includes('localhost')) return fetch(url, options);
+      return Promise.reject(new Error('external disabled'));
+    },
+    logger: silentLogger,
+  });
+  app.start();
+  const server = createHttpServer({ app });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  return {
+    app,
+    base,
+    dir,
+    async close() {
+      await app.stop();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+async function login(base, username = 'admin', password = 'secret-password') {
+  const response = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await response.json();
+  const cookie = (response.headers.get('set-cookie') || '').split(';')[0];
+  return { response, body, cookie };
+}
+
+function authed(base, cookie) {
+  return async (pathname, options = {}) => {
+    const headers = { ...(options.headers || {}), Cookie: cookie };
+    if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+    return fetch(`${base}${pathname}`, { ...options, headers });
+  };
+}
+
+test('server requires login and serves the SPA', async () => {
+  const ctx = await startTestServer();
+  try {
+    const health = await fetch(`${ctx.base}/api/health`);
+    assert.equal(health.status, 200);
+    const healthBody = await health.json();
+    assert.equal(healthBody.ok, true);
+    assert.equal(healthBody.ffmpeg, true);
+
+    const unauthorized = await fetch(`${ctx.base}/api/overview`);
+    assert.equal(unauthorized.status, 401);
+    assert.equal((await unauthorized.json()).error, 'unauthorized');
+
+    const page = await fetch(`${ctx.base}/`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    const html = await page.text();
+    assert.match(html, /<title>/i);
+
+    const moduleResponse = await fetch(`${ctx.base}/js/main.js`);
+    assert.equal(moduleResponse.status, 200);
+    assert.match(moduleResponse.headers.get('content-type'), /javascript/);
+
+    const cssResponse = await fetch(`${ctx.base}/css/base.css`);
+    assert.equal(cssResponse.status, 200);
+    assert.match(cssResponse.headers.get('content-type'), /text\/css/);
+
+    const traversal = await fetch(`${ctx.base}/..%2f..%2fpackage.json`);
+    assert.equal(traversal.status, 404);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('login, session, overview, logout and account password change', async () => {
+  const ctx = await startTestServer();
+  try {
+    const bad = await login(ctx.base, 'admin', 'wrong');
+    assert.equal(bad.response.status, 401);
+    assert.equal(bad.cookie, '');
+
+    const good = await login(ctx.base);
+    assert.equal(good.response.status, 200);
+    assert.equal(good.body.ok, true);
+    assert.match(good.cookie, /^st_session=/);
+    const call = authed(ctx.base, good.cookie);
+
+    const me = await call('/api/me');
+    assert.equal(me.status, 200);
+    assert.deepEqual(await me.json(), { username: 'admin' });
+
+    const overview = await call('/api/overview');
+    assert.equal(overview.status, 200);
+    const data = await overview.json();
+    for (const key of ['worker', 'backends', 'tools', 'languageProfile', 'activeJobs', 'history', 'titles', 'events']) {
+      assert.ok(key in data, `overview has ${key}`);
+    }
+    assert.equal(data.worker.waitingForBackend, false);
+
+    const wrongCurrent = await call('/api/account', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword: 'nope', password: 'new-secret' }),
+    });
+    assert.equal(wrongCurrent.status, 401);
+
+    const changed = await call('/api/account', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword: 'secret-password', username: 'owner', password: 'new-secret' }),
+    });
+    assert.equal(changed.status, 200);
+    assert.equal((await changed.json()).username, 'owner');
+    const newCookie = (changed.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(newCookie, /^st_session=/);
+
+    // Old password no longer works; new one does.
+    const oldLogin = await login(ctx.base, 'owner', 'secret-password');
+    assert.equal(oldLogin.response.status, 401);
+    const newLogin = await login(ctx.base, 'owner', 'new-secret');
+    assert.equal(newLogin.response.status, 200);
+
+    const logout = await call('/api/logout', { method: 'POST' });
+    assert.equal(logout.status, 200);
+    assert.match(logout.headers.get('set-cookie') || '', /Max-Age=0/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('settings API redacts backend keys, saves providers/mappings and tests backends', async () => {
+  const ctx = await startTestServer();
+  const mock = await startMockLmStudio({ catalogue: false });
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        languageProfile: { targetLang: 'ru', sourceLanguages: ['ja', 'en'], preferDialogue: false },
+        output: { format: 'srt' },
+        backends: [{ id: 'pc1', name: 'PC 1', baseUrl: mock.url, apiKey: 'top-secret', model: 'translate-gemma-4-sub-e4b' }],
+        metadata: { providers: ['tmdb', 'anilist'], credentials: { tmdb: { apiKey: 'tmdb-key' } } },
+        arr: { pathMappings: [{ from: '/tv', to: '/media/tv' }] },
+      }),
+    });
+    assert.equal(put.status, 200);
+    const saved = await put.json();
+    assert.equal(saved.settings.languageProfile.targetLang, 'RU');
+    assert.deepEqual(saved.settings.languageProfile.sourceLanguages, ['JA', 'EN']);
+    assert.equal(saved.settings.output.format, 'srt');
+    assert.equal(saved.settings.backends[0].hasApiKey, true);
+    assert.equal('apiKey' in saved.settings.backends[0], false);
+    assert.equal(JSON.stringify(saved).includes('top-secret'), false);
+    assert.equal(saved.settings.metadata.availableProviders.find((p) => p.id === 'tmdb').configured, true);
+    assert.deepEqual(saved.settings.arr.pathMappings, [{ from: '/tv', to: '/media/tv' }]);
+    assert.match(saved.settings.arr.webhooks.sonarr, /^\/hooks\/sonarr\//);
+
+    const get = await call('/api/settings');
+    const fetched = await get.json();
+    assert.equal(fetched.backends.length, 1);
+    assert.equal('apiKey' in fetched.backends[0], false);
+    assert.equal(fetched.tools.ffmpeg, true);
+
+    // Testing the saved backend draft without apiKey uses the stored key.
+    const tested = await call('/api/backends/test', {
+      method: 'POST',
+      body: JSON.stringify({
+        backend: { id: 'pc1', name: 'PC 1', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b' },
+      }),
+    });
+    assert.equal(tested.status, 200);
+    const testResult = await tested.json();
+    assert.equal(testResult.ok, true);
+    assert.equal(testResult.model, 'translate-gemma-4-sub-e4b');
+    assert.ok(testResult.models.some((model) => model.id === 'translate-gemma-4-sub-e4b'));
+
+    // Updating the backend without apiKey preserves the key.
+    const update = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        backends: [{ id: 'pc1', name: 'Renamed', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b' }],
+      }),
+    });
+    assert.equal(update.status, 200);
+    assert.equal(ctx.app.settings.getBackends()[0].apiKey, 'top-secret');
+    assert.equal(ctx.app.settings.getBackends()[0].name, 'Renamed');
+  } finally {
+    await mock.close();
+    await ctx.close();
+  }
+});
+
+test('webhooks authenticate by token, accept Test events, process Sonarr actions and Bazarr root posts', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+
+    const badHook = await fetch(`${ctx.base}/hooks/sonarr/not-the-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventType: 'Test' }),
+    });
+    assert.equal(badHook.status, 401);
+
+    const sonarrToken = ctx.app.settings.getWebhookToken('sonarr');
+    const testHook = await fetch(`${ctx.base}/hooks/sonarr/${sonarrToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventType: 'Test' }),
+    });
+    assert.equal(testHook.status, 200);
+    assert.equal((await testHook.json()).eventType, 'Test');
+    await ctx.app.flushEvents();
+
+    const overviewAfterTest = await (await call('/api/overview')).json();
+    assert.ok(overviewAfterTest.events.some((event) => event.source === 'sonarr' && /Test webhook/.test(event.summary)));
+
+    // Ignored Sonarr events are accepted and logged without changing the library.
+    const grabHook = await fetch(`${ctx.base}/hooks/sonarr/${sonarrToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventType: 'Grab', series: { id: 1, title: 'X', path: '/tv/X' }, episodes: [] }),
+    });
+    assert.equal(grabHook.status, 200);
+    await ctx.app.flushEvents();
+
+    // Malformed JSON -> 400; unknown title -> 404.
+    const badJson = await fetch(`${ctx.base}/hooks/radarr/${ctx.app.settings.getWebhookToken('radarr')}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"broken"',
+    });
+    assert.equal(badJson.status, 400);
+    const missingTitle = await call('/api/titles/nope');
+    assert.equal(missingTitle.status, 404);
+
+    // Bazarr Apprise JSON posts to the root with the token in the payload.
+    const bazarrToken = ctx.app.settings.getWebhookToken('bazarr');
+    const bazarr = await fetch(`${ctx.base}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: bazarrToken, path: '/tv/Unknown/Season 01/ep.mkv', eventType: 'SubtitleDownloaded' }),
+    });
+    assert.equal(bazarr.status, 200);
+    await ctx.app.flushEvents();
+    const badBazarr = await fetch(`${ctx.base}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'wrong', path: '/tv/x.mkv' }),
+    });
+    assert.equal(badBazarr.status, 401);
+
+    // Titles list is present in overview; no manual disk scan API is exposed.
+    const overview = await (await call('/api/overview')).json();
+    assert.ok(Array.isArray(overview.titles));
+    assert.ok(overview.events.some((event) => event.source === 'bazarr'));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('login rate limit kicks in after repeated failures', async () => {
+  const ctx = await startTestServer();
+  try {
+    let lastStatus = 0;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const result = await login(ctx.base, 'admin', 'bad-password');
+      lastStatus = result.response.status;
+      if (lastStatus === 429) break;
+    }
+    assert.equal(lastStatus, 429);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('arr sync route pulls titles from configured Sonarr/Radarr APIs', async () => {
+  const ctx = await startTestServer();
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Re: ZERO', year: 2016, tvdbId: 305089, path: '/media/Re.Zero', images: [{ coverType: 'poster', remoteUrl: 'https://art.example/rezero.jpg' }] }]));
+    } else if (url.pathname === '/api/v3/movie') {
+      response.end(JSON.stringify([{ id: 3, title: 'Movie', year: 2025, tmdbId: 42, folderPath: '/movies/Movie' }]));
+    } else {
+      response.end(JSON.stringify({}));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+
+    const notConfigured = await call('/api/arr/sync', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(notConfigured.status, 400);
+
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        arr: {
+          sonarr: { url: arrUrl, apiKey: 's-key' },
+          radarr: { url: arrUrl, apiKey: 'r-key' },
+        },
+      }),
+    });
+    assert.equal(put.status, 200);
+    const saved = await put.json();
+    assert.equal(saved.settings.arr.sonarr.hasApiKey, true);
+    assert.equal(JSON.stringify(saved).includes('s-key'), false);
+
+    const sync = await call('/api/arr/sync', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(sync.status, 200);
+    const result = await sync.json();
+    assert.equal(result.ok, true);
+    assert.equal(result.sonarr.count, 1);
+    assert.equal(result.radarr.count, 1);
+    assert.equal(result.total, 2);
+
+    const overview = await (await call('/api/overview')).json();
+    const byId = new Map(overview.titles.map((title) => [title.id, title]));
+    assert.equal(byId.get('sonarr:305089').poster, 'https://art.example/rezero.jpg');
+    assert.equal(byId.get('radarr:42').kind, 'movie');
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await ctx.close();
+  }
+});
+
+test('library scan cancel endpoint stops a running scan and is idempotent', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const file = { id: 'f1', path: '/media/never.mkv', exists: true, scanned: false, tracks: [] };
+    ctx.app.state.titles['sonarr:500'] = {
+      id: 'sonarr:500', title: 'Slow Scan', kind: 'series', source: 'sonarr',
+      files: { f1: file }, updatedAt: new Date().toISOString(),
+    };
+    let scanStartedResolve;
+    const scanStarted = new Promise((resolve) => { scanStartedResolve = resolve; });
+    ctx.app.library.scanFileFast = async (title, entry, { signal } = {}) => {
+      scanStartedResolve();
+      await new Promise((resolve, reject) => {
+        const fail = () => {
+          const error = new Error('cancelled');
+          error.cancelled = true;
+          reject(error);
+        };
+        if (signal?.aborted) { fail(); return; }
+        signal.addEventListener('abort', fail, { once: true });
+      });
+    };
+
+    const scan = await call('/api/library/scan', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(scan.status, 200);
+    const scanBody = await scan.json();
+    assert.equal(scanBody.started, true);
+    assert.equal(scanBody.files, 1);
+    await scanStarted;
+
+    const cancelResponse = await call('/api/library/scan/cancel', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(cancelResponse.status, 200);
+    const cancelBody = await cancelResponse.json();
+    assert.equal(cancelBody.ok, true);
+    assert.equal(cancelBody.started, true);
+    assert.equal(cancelBody.cancelling, true);
+
+    assert.equal(await ctx.app.waitFor(() => ctx.app.scanProgress.running === false, { timeoutMs: 3000 }), true);
+    const overview = await (await call('/api/overview')).json();
+    assert.deepEqual(
+      {
+        running: overview.libraryScan.running,
+        cancelling: overview.libraryScan.cancelling,
+        cancelled: overview.libraryScan.cancelled,
+        done: overview.libraryScan.done,
+        total: overview.libraryScan.total,
+      },
+      { running: false, cancelling: false, cancelled: true, done: 0, total: 1 },
+    );
+    assert.equal(file.scanned, false);
+
+    const again = await call('/api/library/scan/cancel', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(again.status, 200);
+    const againBody = await again.json();
+    assert.equal(againBody.ok, true);
+    assert.equal(againBody.started, false);
+    assert.equal(againBody.cancelling, false);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('HTTP server restart preserves sessions and saved settings for polling clients', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-server-restart-'));
+  let ctx = await startTestServer({ dir });
+  try {
+    const session = await login(ctx.base);
+    const cookie = session.cookie;
+    const call = authed(ctx.base, cookie);
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ preview: { lines: 17 } }),
+    });
+    assert.equal(put.status, 200);
+    const overviewBefore = await (await call('/api/overview')).json();
+    assert.equal(overviewBefore.libraryScan.running, false);
+    await ctx.close();
+    ctx = null;
+
+    ctx = await startTestServer({ dir });
+    const me = await fetch(`${ctx.base}/api/me`, { headers: { Cookie: cookie } });
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).username, 'admin');
+    const settings = await (await fetch(`${ctx.base}/api/settings`, { headers: { Cookie: cookie } })).json();
+    assert.equal(settings.preview.lines, 17);
+    const overviewResp = await fetch(`${ctx.base}/api/overview`, { headers: { Cookie: cookie } });
+    assert.equal(overviewResp.status, 200);
+    const overviewAfter = await overviewResp.json();
+    assert.equal(overviewAfter.libraryScan.running, false);
+    assert.ok(Array.isArray(overviewAfter.titles));
+  } finally {
+    if (ctx) await ctx.close();
+  }
+});
+
+test('Bazarr API test route saves/uses a separate key and webhook token regeneration invalidates the old URL', async () => {
+  const ctx = await startTestServer();
+  const bzCalls = [];
+  const bzServer = http.createServer(async (request, response) => {
+    for await (const _chunk of request) { /* drain */ }
+    bzCalls.push({ method: request.method, url: request.url, key: request.headers['x-api-key'] });
+    if (request.headers['x-api-key'] !== 'bz-api-key') {
+      response.writeHead(401, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ message: 'Not authenticated' }));
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ data: [], total: 3 }));
+  });
+  await new Promise((resolve) => bzServer.listen(0, '127.0.0.1', resolve));
+  const bzUrl = `http://127.0.0.1:${bzServer.address().port}`;
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ arr: { bazarr: { url: bzUrl, apiKey: 'bz-api-key' } } }),
+    });
+    assert.equal(put.status, 200);
+    const saved = await put.json();
+    assert.equal(saved.settings.arr.bazarr.hasApiKey, true);
+    assert.equal(JSON.stringify(saved).includes('bz-api-key'), false);
+    const test = await call('/api/bazarr/test', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(test.status, 200);
+    assert.deepEqual(await test.json(), { ok: true, total: 3, error: null });
+    assert.equal(bzCalls[0].key, 'bz-api-key');
+
+    const oldBazarrToken = ctx.app.settings.getWebhookToken('bazarr');
+    const oldSonarrToken = ctx.app.settings.getWebhookToken('sonarr');
+    const oldResponse = await fetch(`${ctx.base}/hooks/bazarr/${oldBazarrToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/media/Show/Show.S01E01.mkv' }),
+    });
+    assert.equal(oldResponse.status, 200);
+
+    const regen = await call('/api/arr/tokens/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ source: 'bazarr' }),
+    });
+    assert.equal(regen.status, 200);
+    const regenBody = await regen.json();
+    const newBazarrToken = ctx.app.settings.getWebhookToken('bazarr');
+    assert.notEqual(newBazarrToken, oldBazarrToken);
+    assert.ok(regenBody.settings.arr.webhooks.bazarr.endsWith(newBazarrToken));
+    assert.equal(ctx.app.settings.getWebhookToken('sonarr'), oldSonarrToken, 'other tokens unchanged');
+    assert.notEqual(newBazarrToken, 'bz-api-key', 'webhook token is separate from Bazarr API key');
+
+    const rejected = await fetch(`${ctx.base}/hooks/bazarr/${oldBazarrToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/media/Show/Show.S01E01.mkv' }),
+    });
+    assert.equal(rejected.status, 401);
+    const accepted = await fetch(`${ctx.base}/hooks/bazarr/${newBazarrToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/media/Show/Show.S01E01.mkv' }),
+    });
+    assert.equal(accepted.status, 200);
+  } finally {
+    await ctx.close();
+    await new Promise((resolve) => bzServer.close(resolve));
+  }
+});

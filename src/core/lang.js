@@ -1,0 +1,362 @@
+'use strict';
+
+/**
+ * Language handling: subtitle tags -> engine codes, script heuristics, and a
+ * static fallback list used before an API key is available.
+ */
+
+// Core target languages.
+const BASE_TARGETS = [
+  { code: 'AR', name: 'Arabic' },
+  { code: 'BG', name: 'Bulgarian' },
+  { code: 'CS', name: 'Czech' },
+  { code: 'DA', name: 'Danish' },
+  { code: 'DE', name: 'German' },
+  { code: 'EL', name: 'Greek' },
+  { code: 'EN', name: 'English' },
+  { code: 'EN-GB', name: 'English (British)' },
+  { code: 'EN-US', name: 'English (American)' },
+  { code: 'ES', name: 'Spanish' },
+  { code: 'ET', name: 'Estonian' },
+  { code: 'FI', name: 'Finnish' },
+  { code: 'FR', name: 'French' },
+  { code: 'HE', name: 'Hebrew' },
+  { code: 'HU', name: 'Hungarian' },
+  { code: 'ID', name: 'Indonesian' },
+  { code: 'IT', name: 'Italian' },
+  { code: 'JA', name: 'Japanese' },
+  { code: 'KO', name: 'Korean' },
+  { code: 'LT', name: 'Lithuanian' },
+  { code: 'LV', name: 'Latvian' },
+  { code: 'NB', name: 'Norwegian (Bokmål)' },
+  { code: 'NL', name: 'Dutch' },
+  { code: 'PL', name: 'Polish' },
+  { code: 'PT', name: 'Portuguese' },
+  { code: 'PT-BR', name: 'Portuguese (Brazilian)' },
+  { code: 'PT-PT', name: 'Portuguese (European)' },
+  { code: 'RO', name: 'Romanian' },
+  { code: 'RU', name: 'Russian' },
+  { code: 'SK', name: 'Slovak' },
+  { code: 'SL', name: 'Slovenian' },
+  { code: 'SV', name: 'Swedish' },
+  { code: 'TR', name: 'Turkish' },
+  { code: 'UK', name: 'Ukrainian' },
+  { code: 'ZH', name: 'Chinese' },
+  { code: 'ZH-HANS', name: 'Chinese (Simplified)' },
+  { code: 'ZH-HANT', name: 'Chinese (Traditional)' },
+];
+
+/** Additional languages supported for model translation beyond the core list. */
+const LM_EXTRA_TARGETS = [
+  { code: 'AF', name: 'Afrikaans' },
+  { code: 'BS', name: 'Bosnian' },
+  { code: 'CA', name: 'Catalan' },
+  { code: 'EU', name: 'Basque' },
+  { code: 'GA', name: 'Irish' },
+  { code: 'GL', name: 'Galician' },
+  { code: 'HR', name: 'Croatian' },
+  { code: 'IS', name: 'Icelandic' },
+  { code: 'MT', name: 'Maltese' },
+  { code: 'NN', name: 'Norwegian (Nynorsk)' },
+  { code: 'SR', name: 'Serbian' },
+  { code: 'SQ', name: 'Albanian' },
+  { code: 'MK', name: 'Macedonian' },
+  { code: 'TH', name: 'Thai' },
+  { code: 'VI', name: 'Vietnamese' },
+  { code: 'TL', name: 'Tagalog' },
+  { code: 'KM', name: 'Khmer' },
+  { code: 'LA', name: 'Lao' },
+  { code: 'MY', name: 'Burmese' },
+  { code: 'HI', name: 'Hindi' },
+  { code: 'BN', name: 'Bengali' },
+  { code: 'GU', name: 'Gujarati' },
+  { code: 'TA', name: 'Tamil' },
+  { code: 'TE', name: 'Telugu' },
+  { code: 'UR', name: 'Urdu' },
+  { code: 'NE', name: 'Nepali' },
+  { code: 'SW', name: 'Swahili' },
+];
+
+/** Full target list offered to model translation. */
+const LM_TARGETS = [...BASE_TARGETS, ...LM_EXTRA_TARGETS].sort((a, b) => a.name.localeCompare(b.name));
+
+/** Extended language tags mapped for model translation; keyed like TAG_TO_CODE. */
+const LM_TAG_TO_CODE = {
+  nn: 'NN', nno: 'NN',
+  th: 'TH', tha: 'TH',
+  vi: 'VI', vie: 'VI',
+  tl: 'TL', fil: 'TL', tgl: 'TL',
+  sq: 'SQ', alb: 'SQ', sqi: 'SQ',
+  hr: 'HR', hrv: 'HR',
+  sr: 'SR', srp: 'SR',
+  bs: 'BS', bos: 'BS',
+  mk: 'MK', mac: 'MK', mkd: 'MK',
+  ca: 'CA', cat: 'CA',
+  af: 'AF', afr: 'AF',
+  is: 'IS', isl: 'IS', ice: 'IS',
+  mt: 'MT', mlt: 'MT',
+  gl: 'GL', glg: 'GL',
+  eu: 'EU', baq: 'EU', eus: 'EU',
+  ga: 'GA', gle: 'GA',
+  km: 'KM', khm: 'KM',
+  lo: 'LA', lao: 'LA',
+  my: 'MY', bur: 'MY', mya: 'MY',
+  hi: 'HI', hin: 'HI',
+  bn: 'BN', ben: 'BN',
+  gu: 'GU', guj: 'GU',
+  ta: 'TA', tam: 'TA',
+  te: 'TE', tel: 'TE',
+  ur: 'UR', urd: 'UR',
+  ne: 'NE', nep: 'NE',
+  sw: 'SW', swa: 'SW',
+};
+
+/** Source codes drop the regional variants. */
+function toSourceCode(code) {
+  if (!code) return null;
+  const upper = String(code).trim().toUpperCase();
+  if (upper === 'EN-US' || upper === 'EN-GB') return 'EN';
+  if (upper === 'PT-BR' || upper === 'PT-PT') return 'PT';
+  if (upper === 'ZH-HANS' || upper === 'ZH-HANT') return 'ZH';
+  return upper;
+}
+
+/**
+ * ISO-639-1/2/B3 and BCP-47 tags as found in Matroska/MP4 stream tags or in
+ * sidecar filenames. `null` means "recognised, but only mapped in extended mode".
+ */
+const TAG_TO_CODE = {
+  ar: 'AR', ara: 'AR',
+  bg: 'BG', bul: 'BG',
+  cs: 'CS', cze: 'CS', ces: 'CS',
+  da: 'DA', dan: 'DA',
+  de: 'DE', deu: 'DE', ger: 'DE',
+  el: 'EL', ell: 'EL', gre: 'EL',
+  en: 'EN', eng: 'EN',
+  es: 'ES', spa: 'ES',
+  et: 'ET', est: 'ET',
+  fi: 'FI', fin: 'FI',
+  fr: 'FR', fre: 'FR', fra: 'FR',
+  he: 'HE', heb: 'HE',
+  hu: 'HU', hun: 'HU',
+  id: 'ID', ind: 'ID', in: 'ID',
+  it: 'IT', ita: 'IT',
+  ja: 'JA', jpn: 'JA', jap: 'JA',
+  ko: 'KO', kor: 'KO',
+  lt: 'LT', lit: 'LT',
+  lv: 'LV', lav: 'LV',
+  nb: 'NB', nob: 'NB',
+  nn: null, nno: null,
+  nl: 'NL', dut: 'NL', ned: 'NL',
+  pl: 'PL', pol: 'PL',
+  pt: 'PT', por: 'PT',
+  ro: 'RO', rum: 'RO', ron: 'RO',
+  ru: 'RU', rus: 'RU',
+  sk: 'SK', slo: 'SK', slk: 'SK',
+  sl: 'SL', slv: 'SL',
+  sv: 'SV', swe: 'SV',
+  tr: 'TR', tur: 'TR',
+  uk: 'UK', ukr: 'UK',
+  zh: 'ZH', chi: 'ZH', zho: 'ZH',
+  th: null, tha: null,
+  vi: null, vie: null,
+  tl: null, fil: null, tgl: null,
+  sq: null, alb: null, sqi: null,
+  hr: null, hrv: null,
+  sr: null, srp: null,
+  ca: null, cat: null,
+  af: null, afr: null,
+};
+
+// `code` is the direct mapping; `lmCode` is the extended mapping.
+const SCRIPTS = [
+  { test: /[\u3040-\u30ff]/, code: 'JA', name: 'Japanese' },
+  { test: /[\uac00-\ud7af]/, code: 'KO', name: 'Korean' },
+  { test: /[\u3400-\u4dbf\u4e00-\u9fff]/, code: 'ZH', name: 'Chinese' },
+  { test: /[\u0400-\u04ff]/, code: 'RU', name: 'Russian (Cyrillic)' },
+  { test: /[\u0370-\u03ff]/, code: 'EL', name: 'Greek' },
+  { test: /[\u0600-\u06ff]/, code: 'AR', name: 'Arabic' },
+  { test: /[\u0590-\u05ff]/, code: 'HE', name: 'Hebrew' },
+  { test: /[\u0e00-\u0e7f]/, code: null, lmCode: 'TH', name: 'Thai' },
+  { test: /[\u0e80-\u0eff]/, code: null, lmCode: 'LA', name: 'Lao' },
+  { test: /[\u1000-\u109f]/, code: null, lmCode: 'MY', name: 'Burmese' },
+  { test: /[\u1780-\u17ff]/, code: null, lmCode: 'KM', name: 'Khmer' },
+  { test: /[\u0900-\u097f]/, code: null, lmCode: 'HI', name: 'Hindi (Devanagari)' },
+  { test: /[\u0a80-\u0aff]/, code: null, lmCode: 'GU', name: 'Gujarati' },
+  { test: /[\u0b80-\u0bff]/, code: null, lmCode: 'TA', name: 'Tamil' },
+  { test: /[\u0c00-\u0c7f]/, code: null, lmCode: 'TE', name: 'Telugu' },
+];
+
+// Distinctive words, matched with word boundaries for Latin/Cyrillic disambiguation.
+const WORDS = {
+  EN: ['the', 'you', 'and', 'this', 'was', 'with', 'about', "it's"],
+  DE: ['und', 'ist', 'der', 'die', 'das', 'nicht', 'ich', 'mit'],
+  FR: ['je', 'ne', 'pas', 'suis', 'là', 'les', 'est', 'vous', 'pour', 'avec', 'mais'],
+  ES: ['que', 'está', 'para', 'pero', 'más', 'como'],
+  PT: ['você', 'não', 'porque', 'isso', 'está'],
+  IT: ['che', 'è', 'non', 'per', 'come', 'anche', 'sono', 'grazie', 'ciao'],
+  NL: ['het', 'niet', 'met', 'voor', 'maar'],
+  PL: ['jest', 'nie', 'się', 'tego', 'że'],
+  CS: ['jsem', 'pro', 'ale', 'jak'],
+  SK: ['som', 'že', 'pro', 'ale'],
+  SL: ['bi', 'ki', 'tem', 'se', 'z'],
+  RO: ['nu', 'pentru', 'că', 'dar', 'cu'],
+  HU: ['az', 'nem', 'van', 'hogy', 'ez'],
+  SV: ['och', 'inte', 'jag', 'med'],
+  DA: ['og', 'ikke', 'jeg', 'med', 'af', 'den'],
+  NB: ['og', 'ikke', 'jeg', 'med', 'av', 'den'],
+  FI: ['on', 'ei', 'minä', 'että'],
+  ET: ['on', 'ei', 'saab', 'väga'],
+  TR: ['ve', 'bir', 'için', 'değil'],
+  RU: ['это', 'как', 'но', 'для', 'тебя'],
+  UK: ['як', 'але', 'для', 'цьому', 'так'],
+  BG: ['и', 'не', 'много', 'това', 'имам'],
+};
+
+function escapeWord(word) {
+  return word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Count whole-word hits; substring matching would score 'az' inside "grazie". */
+function countWords(text, words) {
+  let score = 0;
+  for (const word of words) {
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeWord(word)}(?![\\p{L}\\p{N}])`, 'giu');
+    score += (text.match(re)?.length ?? 0);
+  }
+  return score;
+}
+
+function scoreWords(text, codes) {
+  const scores = codes.map((code) => ({ code, score: countWords(text, WORDS[code] ?? []) }));
+  scores.sort((a, b) => b.score - a.score);
+  return scores;
+}
+
+function languageName(code) {
+  const known = LM_TARGETS.find((entry) => entry.code === code);
+  return known ? known.name : code;
+}
+
+/**
+ * Guess the language of subtitle text. `code` may be `null` when the script is
+ * recognised but only mapped in extended mode (`lmCode`).
+ */
+function detectLanguage(lines) {
+  const text = lines.join('\n');
+  if (text.trim().length === 0) return null;
+
+  for (const entry of SCRIPTS) {
+    if (!entry.test.test(text)) continue;
+    if (entry.code === null) return { code: null, lmCode: entry.lmCode ?? null, name: entry.name, confidence: 'high' };
+    if (entry.code !== 'RU') return { code: entry.code, name: entry.name, confidence: 'high' };
+    const scores = scoreWords(text, ['RU', 'UK', 'BG']);
+    const best = scores[0];
+    if (best && best.score >= 2) {
+      return { code: best.code, name: languageName(best.code), confidence: 'medium' };
+    }
+    return { code: 'RU', name: 'Russian (Cyrillic)', confidence: 'low' };
+  }
+
+  const scores = scoreWords(text, Object.keys(WORDS));
+  const best = scores[0];
+  if (!best || best.score < 1) return null;
+  const second = scores[1] ?? { score: 0 };
+  // One hit is only usable when no other language scored at all; a tie needs
+  // more evidence, otherwise short tracks would be mislabelled.
+  if (best.score < 2 && second.score > 0) return null;
+  return {
+    code: best.code,
+    name: languageName(best.code),
+    confidence: best.score - second.score >= 2 ? 'high' : 'medium',
+  };
+}
+
+/**
+ * Normalize a subtitle language tag (ffprobe `Language`, MP4 `lang`, or a
+ * sidecar filename token) to an engine code. Returns null when the tag is
+ * absent or unrecognised; `{ code: null, ... }` when recognised but only mapped
+ * in extended mode. `extended: true` also maps the extended tag list.
+ */
+function fromTag(tag, { extended = false } = {}) {
+  if (!tag) return null;
+  const raw = String(tag).trim();
+  if (!raw || /^(und|none|n\/a|unknown)$/i.test(raw)) return null;
+
+  const lower = raw.toLowerCase();
+  const parts = lower.split(/[-_]/).filter(Boolean);
+  if (parts.length === 0) return null;
+  const base = parts[0];
+  const subtags = parts.slice(1).map((part) => part.toUpperCase());
+
+  if (subtags.length > 0) {
+    if (base === 'zh') {
+      const hasHans = subtags.includes('HANS');
+      const traditional = subtags.includes('HANT') || (!hasHans && subtags.some((part) => part === 'TW' || part === 'HK' || part === 'MO'));
+      return { code: traditional ? 'ZH-HANT' : 'ZH-HANS', tag: raw };
+    }
+    if (base === 'pt') return { code: subtags.includes('BR') ? 'PT-BR' : 'PT-PT', tag: raw };
+    if (base === 'en') return { code: subtags.includes('GB') ? 'EN-GB' : 'EN-US', tag: raw };
+  }
+
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const mapped = hasOwn(TAG_TO_CODE, base) ? { found: true, value: TAG_TO_CODE[base] } : { found: false };
+  const extendedMap = hasOwn(LM_TAG_TO_CODE, base) ? { found: true, value: LM_TAG_TO_CODE[base] } : { found: false };
+
+  if (mapped.found && mapped.value !== null) return { code: mapped.value, tag: raw };
+  if (mapped.found || extendedMap.found) {
+    if (extended && extendedMap.found) return { code: extendedMap.value, tag: raw };
+    return { code: null, tag: raw };
+  }
+  return null;
+}
+
+/** Chinese variant hint from a stream title such as "Simplified"/"Traditional". */
+function variantFromTitle(title) {
+  if (!title) return null;
+  const lower = String(title).toLowerCase();
+  if (/simplified|\bsimpl\b|\bhans\b/.test(lower)) return 'ZH-HANS';
+  if (/traditional|\btrad\b|\bhant\b|\btw\b|\bhk\b/.test(lower)) return 'ZH-HANT';
+  return null;
+}
+
+/** Primary ISO subtag for player-facing filenames ("EN-US" -> "en"). */
+function filenameCode(code) {
+  if (!code) return 'und';
+  const primary = String(code).trim().toLowerCase().split(/[-_]/)[0];
+  return /^[a-z]{2,8}$/.test(primary) ? primary : 'und';
+}
+
+// Engine code -> ISO-639-2/B3 tag, used for Matroska stream language tags.
+const CODE_TO_ISO3 = {
+  EN: 'eng', DE: 'deu', FR: 'fra', ES: 'spa', PT: 'por', IT: 'ita', NL: 'ned',
+  PL: 'pol', CS: 'cze', SK: 'slk', SL: 'slv', RO: 'ron', HU: 'hun', SV: 'swe',
+  DA: 'dan', NB: 'nob', FI: 'fin', ET: 'est', TR: 'tur', RU: 'rus', UK: 'ukr',
+  BG: 'bul', EL: 'ell', AR: 'ara', HE: 'heb', JA: 'jpn', KO: 'kor', ZH: 'zho',
+  ID: 'ind', LT: 'lit', LV: 'lav',
+  NN: 'nno', AF: 'afr', CA: 'cat', EU: 'eus', GL: 'glg', GA: 'gle', HR: 'hrv',
+  SR: 'srp', BS: 'bos', SQ: 'alb', MK: 'mkd', MT: 'mlt', IS: 'isl', TH: 'tha',
+  VI: 'vie', TL: 'tgl', KM: 'khm', LA: 'lao', MY: 'bur', HI: 'hin', BN: 'ben',
+  GU: 'guj', TA: 'tam', TE: 'tel', UR: 'urd', NE: 'nep', SW: 'swa',
+};
+
+/** ISO-639-2/B3 tag for a language code, e.g. "EN" -> "eng". */
+function iso3ForCode(code) {
+  const base = String(code ?? '').trim().toUpperCase().split('-')[0];
+  if (!base) return 'und';
+  return CODE_TO_ISO3[base] ?? base.toLowerCase();
+}
+
+module.exports = {
+  BASE_TARGETS,
+  LM_TARGETS,
+  LM_EXTRA_TARGETS,
+  LM_TAG_TO_CODE,
+  fromTag,
+  detectLanguage,
+  toSourceCode,
+  filenameCode,
+  variantFromTitle,
+  languageName,
+  iso3ForCode,
+};

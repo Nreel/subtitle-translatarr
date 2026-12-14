@@ -1,0 +1,134 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository. Read the linked docs for detail
+instead of re-deriving architecture from source.
+
+## Project
+
+Subtitle Translator is a self-hosted Docker web app that reacts to Sonarr/Radarr/Bazarr
+webhooks, probes media for embedded/sidecar subtitles, generates per-title context/glossary,
+translates through an ordered list of OpenAI-compatible backends, and writes translated
+sidecar subtitles next to the video. Node 24 (CommonJS core/server) + static browser ES
+modules; no runtime npm dependencies, no frontend build step. ffmpeg/ffprobe are required
+at runtime.
+
+Start here for details:
+- [`docs/README.md`](docs/README.md) — documentation index and quick start.
+- [`docs/architecture.md`](docs/architecture.md) — modules, data flow, persistence, auth.
+- [`docs/configuration.md`](docs/configuration.md) — env vars, settings JSON, backend and
+  context model settings/presets.
+- [`docs/integrations.md`](docs/integrations.md) — Arr webhook events, API sync, Bazarr,
+  path mappings, dynamic queue pruning.
+- [`docs/translation-pipeline.md`](docs/translation-pipeline.md) — probing, batching,
+  context modes, backend protocol, retries, output, live progress, performance tuning.
+- [`docs/queue-and-backends.md`](docs/queue-and-backends.md) — durable queue, waiting for
+  backends, live monitor, backend pool, failure handling.
+- [`docs/api-reference.md`](docs/api-reference.md) — HTTP API and webhook endpoints.
+- [`docs/deployment.md`](docs/deployment.md) — GHCR image, Docker Compose, deploy.sh, backups,
+  release workflow, troubleshooting.
+- [`docs/development.md`](docs/development.md) — layout, conventions, recipes, testing.
+
+## Commands
+
+From repository root:
+
+```bash
+npm test                                  # full suite (~15s; needs ffmpeg/ffprobe for some tests)
+node --test test/config.test.js           # focused file
+node --test --test-name-pattern="syncArr" test/app.test.js
+npm start                                 # local server (default port 5760, DATA_DIR=./data)
+DATA_DIR=./data PORT=5760 npm start
+```
+
+Frontend files are browser ESM (no bundler). Check syntax with:
+
+```bash
+node --input-type=module --check < src/web/js/views/settings-backends.js
+```
+
+When changing UI surfaces, verify in a real browser (settings/queue/title views); local
+server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
+
+## Architecture boundaries and what not to break
+
+- **No runtime dependencies / no bundler**: core and server use Node built-ins; never add
+  npm dependencies or a frontend build step without explicit request.
+- **Single engine model**: all model requests go through `BackendPool` →
+  `buildClient()` → `OpenAIClient`/`LMStudioClient` (`src/core/backends.js`,
+  `lmstudio.js`, `openai.js`). DeepL support was deliberately removed; do not reintroduce a
+  parallel engine/client path.
+- **Serialized LLM work**: queue concurrency is fixed at 1, `Worker.pump` runs one job,
+  and LLM clients are sequential by default. Context jobs block translation jobs for the
+  same title; one active translate job per file path; one active context job per title.
+  Do not add parallelism without explicit design approval.
+- **Queue durability and dynamic pruning**: state persists in `state.json` (atomic
+  temp+rename). Running jobs interrupted by shutdown are requeued on load. Arr/Bazarr
+  updates must prune/adapt work: title delete removes title jobs; file delete removes
+  file jobs; Bazarr target subtitle arrival removes waiting or cancels running translation
+  and removes automatic context jobs when no files need translation; full Sonarr/Radarr
+  sync removes titles deleted upstream (`summary.removed`). Keep `Library.evaluateTitle`,
+  `Queue.remove*`, `WebhookService.applyAction`, and `App.syncArr` in sync.
+- **Backend settings schema** (`BACKEND_FIELDS`, `normalizeBackend`, `fingerprintFor`,
+  `publicBackend`, UI `settings-backends.js`): any new backend/model field must be added
+  in all of these plus `backendDraftPayload`/`collectBackendCard` and tests. Per-backend
+  context sampling lives in `backend.contextSettings` and overrides global `context` for
+  context jobs. Existing API keys are preserved when omitted; public snapshots only expose
+  `hasApiKey`/redacted fields.
+- **Settings migrations**: normalize/clamp/migrate in `src/core/config.js`
+  (`SettingsStore`), not in UI. Example: legacy `queue.retrySeconds` migrates to
+  `queue.backendCheckSeconds` (default 10s, 5–300s). Never drop existing stored credentials.
+- **Batching and live progress**: `buildBatches` in `pipeline.js` splits at scene gaps only
+  for `contextMode === 'window'` with `resetContinuityAtScene`; otherwise pack across scene
+  gaps up to `maxLines`/byte caps (removing per-scene tiny requests is a key speed fix).
+  `pipeline` emits `line:start`/`lines:done`; `Worker` maps them to
+  `job.progress.live = { active, results }`; `Queue.toView` and `dom.js buildProgress`
+  consume that shape. Keep event names/shapes compatible or update both ends and tests.
+- **Subtitle/path safety**: outputs are sidecars next to the video, unique names, atomic
+  write (temp+rename); never overwrite an existing target subtitle; embedded tracks are
+  not replaced. Store normalized POSIX paths; Arr path mappings use longest prefix
+  (`mapArrPath`). Image-based subtitle codecs are unsupported (no OCR).
+- **Secrets**: never expose backend `apiKey`, `sessionSecret`, Arr API keys, metadata
+  credentials, or webhook tokens in public settings snapshots, logs, docs, or commits.
+  `.env` and `data/` are gitignored; webhook URLs are displayed to authenticated UI only.
+
+## Validation / definition of done
+
+- Scale checks to the change: focused test files while iterating; run the full `npm test`
+  before finishing shared core/server or multi-module changes. Test behavior changes and
+  every explicit edge case from the request; use existing mock helpers
+  (`test/helpers/mock-lmstudio.js`, fixtures) rather than real networks/backends.
+- Backend/webhook/pipeline/queue changes need tests in the corresponding
+  `test/*.test.js` (`backends`, `lmstudio`, `pipeline`, `arr`, `app`, `server`, `config`).
+  Integration tests depending on ffmpeg skip automatically when tools are missing.
+- Frontend changes: syntax-check ESM files and verify the actual rendered surface in a
+  browser (settings tabs/badges, queue live preview, banners/status bar).
+- Do not run production deploy or create/push release tags unless the user explicitly
+  asks. A container restart requeues the active translation job from the beginning.
+- Update `docs/` (and `README.md` for quick-start/user-facing changes) when behavior,
+  settings, API routes, deployment, or release process changes. Keep `AGENTS.md` concise
+  and pointing to docs instead of duplicating them.
+
+## Release and deployment workflow
+
+- CI: `.github/workflows/build.yml` runs tests + Docker build on `main`/PR.
+- Release: pushing a `v*` tag runs `.github/workflows/release.yml`: tests, multi-arch
+  Buildx push to `ghcr.io/nreel/subtitle-translatarr` (`version`, `major.minor`, `major`,
+  `latest`), then creates a GitHub release. Version/changelog live in `package.json` and
+  `CHANGELOG.md`.
+- Live server deploy in this workspace uses `bash deploy.sh` (SSH + source build; config in
+  gitignored `.env`). GHCR users deploy via Docker Compose (`docker compose pull && docker
+  compose up -d`); see `docs/deployment.md`.
+
+## Repo map (where to look)
+
+- Domain: `src/core/` (see module table in `docs/architecture.md`).
+- HTTP/auth/API/webhooks: `src/server/index.js`; webhook payload normalization in
+  `src/core/arr.js`, application in `src/core/webhooks.js`, Arr API sync in
+  `src/core/arr-sync.js` + `App.syncArr`.
+- Model clients/batching: `src/core/backends.js`, `lmstudio.js`, `openai.js`,
+  `model-presets.js`, `pipeline.js`, `worker.js`.
+- Queue/state/settings: `src/core/queue.js`, `state.js`, `config.js`, `app.js`.
+- Library/tracks/context/metadata: `src/core/library.js`, `tracks.js`, `scan.js`,
+  `context.js`, `metadata.js`, `subtitle/`, `lang.js`.
+- UI: `src/web/js/main.js`, `store.js`, `dom.js`, `views/`; CSS in `src/web/css/`.
+- Tests: `test/`; fixtures/helpers in `test/helpers/`.

@@ -1,0 +1,24 @@
+x-arcane:
+  urls:
+    - __PUBLIC_URL__
+
+services:
+  subtitle-translator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: subtitle-translator:local
+    container_name: subtitle-translator
+    environment:
+      - PORT=5760
+      - DATA_DIR=/data
+      - AUTH_USERNAME=__AUTH_USERNAME__
+      - AUTH_PASSWORD=__AUTH_PASSWORD__
+      - TZ=__TZ__
+    volumes:
+      - __REMOTE_DATA_DIR__:/data
+      - __MEDIA_SHOWS_DIR__:/media
+      - __MEDIA_MOVIES_DIR__:/movies
+    ports:
+      - "5760:5760"
+    restart: unless-stopped

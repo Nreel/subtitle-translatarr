@@ -1,0 +1,87 @@
+# Subtitle Translator documentation
+
+Subtitle Translator is a self-hosted, webhook-driven subtitle translation service for
+Sonarr/Radarr/Bazarr libraries. It probes media files for embedded and sidecar subtitle
+tracks, generates per-title translation context/glossary, translates through a priority
+queue of OpenAI-compatible backends, and writes translated sidecars beside the video.
+
+The application is a single Node.js service (Node built-ins only, no runtime npm
+dependencies) that also serves the static browser UI. ffmpeg/ffprobe are required in the
+runtime image. The Docker image is published to GitHub Container Registry.
+
+## Quick links
+
+| I want to… | Read |
+| --- | --- |
+| Understand how the app is put together | [Architecture](architecture.md) |
+| Configure languages, backends, models, queue, metadata, connections | [Configuration](configuration.md) |
+| Connect Sonarr, Radarr, and Bazarr | [Arr integrations](integrations.md) |
+| Understand track selection, context, batching, translation, retries, output | [Translation pipeline](translation-pipeline.md) |
+| Understand queued jobs, waiting for backends, live monitoring, dynamic pruning | [Queue & backends](queue-and-backends.md) |
+| Call the HTTP API | [API reference](api-reference.md) |
+| Deploy with Docker Compose, GHCR, SSH, backups, HTTPS | [Deployment](deployment.md) |
+| Develop, test, and release changes | [Development](development.md) |
+| Work in this repo as a coding agent | [`../AGENTS.md`](../AGENTS.md) |
+
+## Pull and run the published image
+
+```bash
+mkdir -p data
+docker compose pull
+docker compose up -d
+```
+
+Images are published to `ghcr.io/nreel/subtitle-translatarr`:
+
+- `latest` — current main release
+- `2.0.0` (and `2.0`, `2` for a `v2.0.0` tag) — pinned release tags
+
+Set `SUBTITLE_TRANSLATOR_TAG=2.0.0` in the environment or edit `docker-compose.yml` to
+pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
+user.
+
+Open `http://localhost:5760`. The default login is `admin` / `admin` unless
+`AUTH_USERNAME`/`AUTH_PASSWORD` were set before the first start. Change it in
+**Settings → Account**.
+
+## Core capabilities
+
+- **Arr webhooks** — Sonarr/Radarr import, upgrade, rename, add, and delete events create
+  or remove titles/files and adapt the queue; optional Bazarr notifications prune work
+  when target subtitles arrive.
+- **Full library sync** — optional Sonarr/Radarr API connections pull all series/movies
+  and file lists; a successful sync removes titles deleted upstream together with their
+  queued work.
+- **Subtitle probing** — ffprobe detects embedded text/image subtitle streams and sibling
+  sidecar files; text subtitles are parsed as SRT/ASS/VTT and rebuilt with original cue
+  timings.
+- **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
+  sampled subtitle lines generate editable per-title context, characters, terminology and
+  style rules.
+- **Backend priority queue** — ordered OpenAI-compatible backends (LM Studio, llama.cpp,
+  PolyStrata, vLLM, hosted APIs). Offline backends leave jobs queued/waiting; the queue
+  re-checks them on the configured interval.
+- **Per-backend translation and context/glossary model settings** — independent sampling,
+  thinking, context budget, advanced sampling, Extra JSON, and model/task presets.
+- **Durable, serialized queue** — one LLM job/request at a time, jobs survive restarts,
+  live line monitoring shows current source and latest translated results, and deletions/
+  target subtitles prune obsolete work automatically.
+- **Secure single-user web UI** — scrypt-hashed password, HMAC-signed session cookie,
+  login rate limiting, CSP/security headers, redacted API keys in settings snapshots.
+
+## Repository at a glance
+
+```text
+src/
+  core/       domain logic: config, state, queue, library, backends, worker, pipeline,
+              context, metadata, arr/webhooks, ffmpeg/subtitle probing
+  server/     HTTP server, auth/session handling, static files, API and webhook routes
+  web/        static browser UI (ES modules, CSS, no build step)
+test/         node:test unit/integration tests and mock Arr/LM Studio helpers
+deploy/       deploy.sh template compose file
+.github/      build (main/PR) and release (v* tag -> GHCR + GitHub release) workflows
+docs/         these documentation pages
+```
+
+For a detailed map see [Architecture](architecture.md) and
+[Development](development.md).

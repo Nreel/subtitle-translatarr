@@ -1,0 +1,794 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { SettingsStore } = require('./config');
+const { StateStore } = require('./state');
+const { Queue } = require('./queue');
+const { BackendPool, probeBackend, normalizeBackend } = require('./backends');
+const { resolveTools } = require('./ffmpeg');
+const { TrackLoader } = require('./tracks');
+const { Library } = require('./library');
+const { fetchArrLibrary } = require('./arr-sync');
+const { testBazarrConnection, requestBazarrScan } = require('./bazarr');
+const { Worker } = require('./worker');
+const { WebhookService, summarizeWebhook } = require('./webhooks');
+const {
+  buildToolsView,
+  buildHealth,
+  buildSettingsView,
+  buildOverview,
+  buildTitleView,
+} = require('./views');
+const {
+  httpError,
+  compactMetadataForPrompt,
+  trackLabel,
+  errorText,
+  isCancelledError,
+} = require('./util');
+
+/**
+ * Application composition root. Owns settings/state stores and wires the
+ * library (titles/files/selection), webhook service, queue, backend pool and
+ * worker together. HTTP concerns live in src/server.
+ */
+class App {
+  constructor({
+    dataDir,
+    env = process.env,
+    tools = null,
+    fetchImpl = globalThis.fetch,
+    probe = null,
+    logger = console,
+  }) {
+    this.dataDir = dataDir;
+    this.logger = logger || { info() {}, warn() {}, error() {} };
+    this.fetchImpl = fetchImpl;
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    this.settings = new SettingsStore({
+      path: path.join(dataDir, 'settings.json'),
+      env,
+    });
+    this.settings.load();
+
+    this.stateStore = new StateStore({ path: path.join(dataDir, 'state.json') });
+    this.state = this.stateStore.load();
+
+    this.tools = tools ?? resolveTools({ ffmpegPath: this.settings.getSettings().ffmpegPath });
+    this.loader = new TrackLoader({
+      tools: this.tools,
+      cacheDir: path.join(os.tmpdir(), 'subtitle-translator-cache'),
+    });
+
+    const poolOptions = {
+      getBackends: () => this.settings.getBackends(),
+      getContextSettings: () => this.settings.getContextSettings(),
+      fetchImpl: this.fetchImpl,
+    };
+    if (typeof probe === 'function') poolOptions.probe = probe;
+    this.pool = new BackendPool(poolOptions);
+
+    this.saveTimer = null;
+    this.scanRunning = false;
+    this.scanPending = false;
+    this.scanClosed = false;
+    this.scanController = null;
+    this.scanProgress = {
+      running: false,
+      cancelling: false,
+      cancelled: false,
+      done: 0,
+      total: 0,
+    };
+    this.scanForce = false;
+    this.scanPendingForce = false;
+    this.previewCache = new Map();
+    this.previewChain = Promise.resolve();
+    this.pendingBazarr = new Set();
+    this.bazarrScans = new Map();
+    this.queue = new Queue({
+      state: this.state,
+      nextId: (prefix) => this.stateStore.nextId(prefix),
+      save: () => this.persistNow(),
+      saveSoon: () => this.persistSoon(),
+    });
+
+    const kick = () => {
+      if (this.worker) this.worker.kick();
+    };
+    this.library = new Library({
+      settings: this.settings,
+      state: this.state,
+      queue: this.queue,
+      tools: this.tools,
+      logger: this.logger,
+      persistNow: () => this.persistNow(),
+      kick,
+    });
+    this.queue.onRunningCancel = (job) => this.worker?.abortJob(job.id);
+
+    this.worker = new Worker({
+      settings: this.settings,
+      state: this.state,
+      queue: this.queue,
+      pool: this.pool,
+      loader: this.loader,
+      tools: this.tools,
+      logger: this.logger,
+      persistNow: () => this.persistNow(),
+      fetchImpl: this.fetchImpl,
+      library: this.library,
+      notifyBazarr: (title) => this.queueBazarrScan(title),
+    });
+
+    this.webhooks = new WebhookService({
+      settings: this.settings,
+      state: this.state,
+      queue: this.queue,
+      library: this.library,
+      kick,
+      persistNow: () => this.persistNow(),
+      recordEvent: (event) => this.recordEvent(event),
+      logger: this.logger,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Persistence and lifecycle
+  // ---------------------------------------------------------------------------
+
+  persistNow() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    try {
+      this.stateStore.save();
+    } catch (error) {
+      this.logger.error?.(`state save failed: ${error.message}`);
+    }
+  }
+
+  persistSoon() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      try {
+        this.stateStore.save();
+      } catch (error) {
+        this.logger.error?.(`state save failed: ${error.message}`);
+      }
+    }, 700);
+    if (typeof this.saveTimer.unref === 'function') this.saveTimer.unref();
+  }
+
+  start() {
+    this.worker.closed = false;
+    this.scanClosed = false;
+    this.cleanupStaleTempFiles();
+    for (const title of Object.values(this.state.titles)) {
+      this.library.evaluateTitle(title, { kick: false });
+    }
+    this.persistNow();
+    this.worker.kick();
+    const arrConfigured = ['sonarr', 'radarr'].some((source) => {
+      const connection = this.settings.getArrConnection(source);
+      return Boolean(connection.url && connection.apiKey);
+    });
+    if (arrConfigured) {
+      this.syncArr({ silent: true }).catch((error) => {
+        this.logger.warn?.(`startup title sync failed: ${error.message}`);
+      });
+    } else {
+      this.scheduleFileScan();
+    }
+  }
+
+  scheduleFileScan(force = false) {
+    if (this.scanClosed) return;
+    if (this.scanRunning) {
+      this.scanPending = true;
+      this.scanPendingForce = this.scanPendingForce || Boolean(force);
+      return;
+    }
+    this.scanRunning = true;
+    const scanForce = Boolean(force);
+    const controller = new AbortController();
+    this.scanController = controller;
+    setImmediate(() => {
+      this.scanUnscannedFiles({ force: scanForce, signal: controller.signal })
+        .catch((error) => {
+          if (!isCancelledError(error, controller.signal)) {
+            this.logger.warn?.(`file scan failed: ${errorText(error)}`);
+          }
+        })
+        .finally(() => {
+          this.scanRunning = false;
+          if (this.scanController === controller) this.scanController = null;
+          if (this.scanPending && !this.scanClosed) {
+            this.scanPending = false;
+            const nextForce = this.scanPendingForce;
+            this.scanPendingForce = false;
+            this.scheduleFileScan(nextForce);
+          }
+        });
+    });
+  }
+
+  /** Stop the background file scan. Unfinished files stay unscanned and retryable. */
+  cancelScan() {
+    if (!this.scanRunning || !this.scanController) {
+      return {
+        ok: true,
+        started: false,
+        running: false,
+        cancelling: false,
+        done: this.scanProgress.done ?? 0,
+        total: this.scanProgress.total ?? 0,
+      };
+    }
+    // A queued scan request must not restart immediately after the user cancels.
+    this.scanPending = false;
+    this.scanPendingForce = false;
+    const controller = this.scanController;
+    const wasAborted = controller.signal.aborted;
+    if (!wasAborted) controller.abort();
+    this.scanProgress = {
+      ...this.scanProgress,
+      running: true,
+      cancelling: true,
+      done: this.scanProgress.done ?? 0,
+      total: this.scanProgress.total ?? 0,
+    };
+    return {
+      ok: true,
+      started: !wasAborted,
+      running: true,
+      cancelling: true,
+      done: this.scanProgress.done,
+      total: this.scanProgress.total,
+    };
+  }
+
+  /** Start a background fast scan of all unscanned (or all, when forced) files. */
+  scanAllFiles({ force = false } = {}) {
+    let total = 0;
+    let unscanned = 0;
+    for (const title of Object.values(this.state.titles)) {
+      for (const file of Object.values(title.files || {})) {
+        if (!file || !file.exists) continue;
+        total += 1;
+        if (file.scanned === false) unscanned += 1;
+      }
+    }
+    const targets = force ? total : unscanned;
+    if (targets === 0) {
+      return { ok: true, started: false, force: Boolean(force), files: 0, total, unscanned };
+    }
+    this.scheduleFileScan(Boolean(force));
+    return { ok: true, started: true, force: Boolean(force), files: targets, total, unscanned };
+  }
+
+  /** Fast-probe metadata-imported files so every title lists subtitle tracks. */
+  async scanUnscannedFiles({ concurrency = 1, force = false, signal = null } = {}) {
+    const tasks = [];
+    for (const title of Object.values(this.state.titles)) {
+      for (const file of Object.values(title.files || {})) {
+        if (!file || !file.exists) continue;
+        if (!force && file.scanned !== false) continue;
+        tasks.push({ titleId: title.id, fileId: file.id });
+      }
+    }
+    if (tasks.length === 0) {
+      this.scanProgress = {
+        running: false,
+        cancelling: false,
+        cancelled: false,
+        done: 0,
+        total: 0,
+        force,
+      };
+      return 0;
+    }
+    let cursor = 0;
+    let processed = 0;
+    const setProgress = (extra = {}) => {
+      this.scanProgress = {
+        ...this.scanProgress,
+        running: true,
+        done: processed,
+        total: tasks.length,
+        force,
+        ...extra,
+      };
+    };
+    setProgress({ cancelling: Boolean(signal?.aborted), cancelled: false });
+    const worker = async () => {
+      for (;;) {
+        if (signal?.aborted) return;
+        if (this.scanClosed || this.worker.closed) return;
+        const index = cursor;
+        cursor += 1;
+        if (index >= tasks.length) return;
+        const { titleId, fileId } = tasks[index];
+        // Re-resolve from current state: a concurrent title sync may have
+        // replaced title/file objects while scanning.
+        const title = this.state.titles[titleId];
+        const file = title?.files?.[fileId];
+        if (!title || !file || !file.exists) {
+          processed += 1;
+          setProgress();
+          if (processed % 10 === 0) this.persistSoon();
+          continue;
+        }
+        if (!force && file.scanned !== false) {
+          processed += 1;
+          setProgress();
+          if (processed % 10 === 0) this.persistSoon();
+          continue;
+        }
+        try {
+          await this.library.scanFileFast(title, file, { force, signal });
+          // A completed file is durable even if cancellation arrived in the
+          // same tick; count it so progress matches stored state exactly.
+          processed += 1;
+          setProgress();
+        } catch (error) {
+          if (signal?.aborted || isCancelledError(error, signal)) return;
+          // Unexpected non-cancel failure outside scanFileFast's own handling.
+          // Mark it done-with-error so a later scan does not loop on it forever.
+          const liveTitle = this.state.titles[titleId];
+          const liveFile = liveTitle?.files?.[fileId];
+          if (liveFile) {
+            liveFile.scanned = true;
+            liveFile.error = errorText(error);
+            liveFile.updatedAt = new Date().toISOString();
+            processed += 1;
+            setProgress();
+          } else {
+            return;
+          }
+        }
+        if (processed % 10 === 0) this.persistSoon();
+        if (signal?.aborted) return;
+      }
+    };
+    const count = Math.max(1, Math.min(concurrency, tasks.length));
+    let wasCancelled = false;
+    try {
+      await Promise.all(Array.from({ length: count }, () => worker()));
+    } finally {
+      wasCancelled = Boolean(signal?.aborted) && processed < tasks.length;
+      this.scanProgress = {
+        running: false,
+        cancelling: false,
+        cancelled: wasCancelled,
+        done: processed,
+        total: tasks.length,
+        force,
+      };
+    }
+    this.persistNow();
+    return processed;
+  }
+
+  /**
+   * Tell Bazarr to scan the series/movie disk immediately after we write a
+   * translated subtitle, so Bazarr indexes it without waiting for its own
+   * scheduled disk scan. Best-effort and never fails a translation job.
+   */
+  queueBazarrScan(title) {
+    const connection = this.settings.getArrConnection('bazarr');
+    if (!connection.url || !connection.apiKey) {
+      return Promise.resolve({ ok: false, skipped: true, reason: 'Bazarr API connection is not configured' });
+    }
+    if (!title || (title.source !== 'sonarr' && title.source !== 'radarr')) {
+      return Promise.resolve({ ok: false, skipped: true, reason: 'title source is not Sonarr or Radarr' });
+    }
+    const arrId = Number(title.arrId);
+    if (!Number.isInteger(arrId) || arrId <= 0) {
+      return Promise.resolve({ ok: false, skipped: true, reason: 'title has no numeric Sonarr/Radarr id' });
+    }
+    const label = title.title || title.id || 'title';
+    const key = `${title.source}:${arrId}`;
+    const existing = this.bazarrScans.get(key);
+    if (existing) {
+      // Coalesce bursts (e.g. several episodes finishing together) into one
+      // follow-up scan after the current one completes instead of hammering
+      // Bazarr with concurrent synchronous disk scans.
+      existing.pending = true;
+      return existing.promise;
+    }
+    const entry = { pending: false, promise: null };
+    const execute = async () => {
+      let lastResult = { ok: false, skipped: true, reason: 'not run' };
+      do {
+        entry.pending = false;
+        try {
+          lastResult = await requestBazarrScan(title, connection, {
+            fetchImpl: this.fetchImpl,
+            // Bazarr's scan-disk endpoint is synchronous and can take a while
+            // for a large series on a slow disk. This is fire-and-forget, so
+            // allow it time to finish without blocking the translation queue.
+            timeoutMs: 120_000,
+          });
+          if (lastResult.ok) this.logger.info?.(`Bazarr scan-disk requested for ${label}`);
+          else if (!lastResult.skipped) this.logger.warn?.(`Bazarr scan-disk skipped for ${label}: ${lastResult.reason}`);
+        } catch (error) {
+          this.logger.warn?.(`Bazarr scan-disk failed for ${label}: ${errorText(error)}`);
+          lastResult = { ok: false, error: errorText(error) };
+        }
+      } while (entry.pending);
+      return lastResult;
+    };
+    entry.promise = execute().finally(() => {
+      if (this.bazarrScans.get(key) === entry) this.bazarrScans.delete(key);
+    });
+    this.bazarrScans.set(key, entry);
+    this.pendingBazarr.add(entry.promise);
+    entry.promise.finally(() => this.pendingBazarr.delete(entry.promise));
+    return entry.promise;
+  }
+
+  async testBazarr() {
+    const connection = this.settings.getArrConnection('bazarr');
+    if (!connection.url) return { ok: false, total: null, error: 'Bazarr URL is not configured' };
+    if (!connection.apiKey) return { ok: false, total: null, error: 'Bazarr API key is not configured' };
+    return testBazarrConnection(connection, { fetchImpl: this.fetchImpl, timeoutMs: 8000 });
+  }
+
+  async previewTrack(titleId, fileId, trackId) {
+    const title = this.state.titles[titleId];
+    if (!title) throw httpError(404, 'Title not found');
+    const file = title.files?.[fileId] ?? Object.values(title.files || {}).find((entry) => entry.id === fileId);
+    if (!file) throw httpError(404, 'File not found');
+    const track = (file.tracks || []).find((entry) => entry.id === trackId);
+    if (!track) throw httpError(404, 'Track not found');
+    if (!track.translatable) throw httpError(400, track.reason || 'Track cannot be previewed');
+    let mtime = 0;
+    try {
+      mtime = fs.statSync(track.source === 'sidecar' ? track.path : track.videoPath).mtimeMs;
+    } catch {
+      mtime = 0;
+    }
+    const previewLines = this.settings.getPreviewSettings().lines;
+    const cacheKey = `${track.id}|${mtime}|${previewLines}`;
+    const cached = this.previewCache.get(cacheKey);
+    if (cached) return cached;
+    // Serialize embedded preview extractions so clicking several tracks does
+    // not hammer the media disk with concurrent ffmpeg reads.
+    const run = this.previewChain.then(async () => {
+      const again = this.previewCache.get(cacheKey);
+      if (again) return again;
+      const preview = await this.loader.previewTrack(track, { previewLines });
+      this.previewCache.set(cacheKey, preview);
+      if (this.previewCache.size > 100) {
+        const first = this.previewCache.keys().next().value;
+        this.previewCache.delete(first);
+      }
+      return preview;
+    });
+    this.previewChain = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Pull title metadata from configured Sonarr/Radarr APIs. Existing titles
+   * keep their files/context; new titles are added to the library list.
+   */
+  async syncArr({ sources = null, silent = false } = {}) {
+    const requested = Array.isArray(sources) && sources.length > 0
+      ? sources.filter((source) => source === 'sonarr' || source === 'radarr')
+      : ['sonarr', 'radarr'];
+    const summary = {
+      ok: true,
+      sonarr: { configured: false, count: 0, files: 0, error: null, warnings: [] },
+      radarr: { configured: false, count: 0, files: 0, error: null, warnings: [] },
+      added: 0,
+      updated: 0,
+      removed: 0,
+      total: 0,
+    };
+    let configuredCount = 0;
+    for (const source of requested) {
+      const connection = this.settings.getArrConnection(source);
+      const entry = summary[source];
+      entry.configured = Boolean(connection.url && connection.apiKey);
+      if (!entry.configured) {
+        entry.error = connection.url ? 'API key not configured' : 'URL not configured';
+        continue;
+      }
+      configuredCount += 1;
+      try {
+        const library = await fetchArrLibrary({
+          source,
+          url: connection.url,
+          apiKey: connection.apiKey,
+          fetchImpl: this.fetchImpl,
+        });
+        const titles = Array.isArray(library.titles) ? library.titles : [];
+        entry.warnings = Array.isArray(library.warnings) ? library.warnings.slice(0, 20) : [];
+        for (const title of titles) {
+          const existed = Boolean(this.state.titles[title.sourceId]);
+          const saved = this.library.upsertTitle(title);
+          if (!saved) continue;
+          if (existed) summary.updated += 1;
+          else summary.added += 1;
+          const files = Array.isArray(title.files) ? title.files : [];
+          for (const fileMeta of files) {
+            if (this.library.upsertFileMetadata(saved, fileMeta)) entry.files += 1;
+          }
+        }
+        // A successful full sync is authoritative for that source: titles
+        // deleted in Sonarr/Radarr disappear here and their queued work is pruned.
+        const syncedIds = new Set(titles.map((title) => title.sourceId));
+        for (const [titleId, title] of Object.entries(this.state.titles)) {
+          if (!title || title.source !== source || syncedIds.has(titleId)) continue;
+          this.queue.removeForTitle(titleId, {
+            reason: `Title removed from ${source} during sync`,
+          });
+          delete this.state.titles[titleId];
+          summary.removed += 1;
+        }
+        entry.count = titles.length;
+      } catch (error) {
+        entry.error = error.message;
+        summary.ok = false;
+      }
+    }
+    summary.total = Object.keys(this.state.titles).length;
+    if (configuredCount === 0) {
+      if (silent) return summary;
+      throw httpError(400, 'Configure Sonarr/Radarr API connections in Settings → Connections first');
+    }
+    this.persistNow();
+    this.scheduleFileScan();
+    return summary;
+  }
+
+  /** Remove temp files left beside media/data files by a previous killed process. */
+  cleanupStaleTempFiles() {
+    const mediaTemp = /\.subtitle-translator-(?:\d+-\d+\.(?:srt|ass|vtt|tmp\.[a-z0-9]+)|\d+-[a-f0-9]+\.tmp)$/i;
+    const dataTemp = /^\.subtitle-translator-(?:state|settings)-.*\.tmp$/i;
+    const dirs = new Set();
+    for (const title of Object.values(this.state.titles || {})) {
+      for (const file of Object.values(title?.files || {})) {
+        if (file?.path) dirs.add(path.dirname(file.path));
+      }
+    }
+    for (const dir of dirs) {
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isFile() || !mediaTemp.test(entry.name)) continue;
+        try {
+          fs.rmSync(path.join(dir, entry.name), { force: true });
+        } catch {
+          // best-effort cleanup
+        }
+      }
+    }
+    let dataEntries = [];
+    try {
+      dataEntries = fs.readdirSync(this.dataDir, { withFileTypes: true });
+    } catch {
+      dataEntries = [];
+    }
+    for (const entry of dataEntries) {
+      if (!entry.isFile() || !dataTemp.test(entry.name)) continue;
+      try {
+        fs.rmSync(path.join(this.dataDir, entry.name), { force: true });
+      } catch {
+        // best-effort cleanup
+      }
+    }
+  }
+
+  async stop() {
+    this.scanClosed = true;
+    this.scanPending = false;
+    this.scanPendingForce = false;
+    if (this.scanController && !this.scanController.signal.aborted) {
+      this.scanController.abort();
+    }
+    this.worker.stopAll();
+    // Give already-accepted webhook events a short chance to finish and persist
+    // before the process exits; never hang shutdown indefinitely on media I/O.
+    let flushTimer = null;
+    try {
+      await Promise.race([
+        this.webhooks.flushEvents(),
+        new Promise((resolve) => {
+          flushTimer = setTimeout(resolve, 2000);
+          if (typeof flushTimer.unref === 'function') flushTimer.unref();
+        }),
+      ]);
+    } catch {
+      // webhook chain errors are already logged/recorded
+    } finally {
+      clearTimeout(flushTimer);
+    }
+    this.persistNow();
+  }
+
+  async flushEvents() {
+    await this.webhooks.flushEvents();
+  }
+
+  async waitFor(predicate, { timeoutMs = 10_000, intervalMs = 25 } = {}) {
+    const started = Date.now();
+    for (;;) {
+      if (await predicate()) return true;
+      if (Date.now() - started > timeoutMs) return false;
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Views
+  // ---------------------------------------------------------------------------
+
+  toolsView() {
+    return buildToolsView(this.tools);
+  }
+
+  health() {
+    return buildHealth(this.tools);
+  }
+
+  settingsView() {
+    return buildSettingsView(this.settings, this.tools);
+  }
+
+  overview() {
+    return buildOverview({
+      state: this.state,
+      settings: this.settings,
+      queue: this.queue,
+      pool: this.pool,
+      tools: this.tools,
+      worker: this.worker,
+      libraryScan: this.scanProgress,
+    });
+  }
+
+  titleView(id) {
+    return buildTitleView({
+      state: this.state,
+      settings: this.settings,
+      queue: this.queue,
+      titleId: id,
+    });
+  }
+
+  recordEvent(event) {
+    const entry = {
+      id: this.stateStore.nextId('evt'),
+      at: new Date().toISOString(),
+      source: event.source ?? 'unknown',
+      eventType: event.eventType ?? null,
+      summary: event.summary ?? '',
+      ok: event.ok !== false,
+      error: event.error ?? null,
+    };
+    this.state.events.unshift(entry);
+    if (this.state.events.length > 100) this.state.events.length = 100;
+    this.persistNow();
+    return entry;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Webhooks
+  // ---------------------------------------------------------------------------
+
+  acceptWebhook(source, token, payload, query = {}) {
+    return this.webhooks.acceptWebhook(source, token, payload, query);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings / account
+  // ---------------------------------------------------------------------------
+
+  changeAccount(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw httpError(400, 'invalid account request');
+    }
+    return this.settings.changeAccount({
+      currentPassword: typeof payload.currentPassword === 'string' ? payload.currentPassword : '',
+      username: payload.username,
+      password: payload.password,
+    });
+  }
+
+  async testBackend(draft) {
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) {
+      throw httpError(400, 'invalid backend');
+    }
+    const existing = typeof draft.id === 'string' ? this.settings.getBackend(draft.id) : null;
+    const normalized = normalizeBackend(draft, 0, { existing: existing ?? undefined });
+    if (!normalized.baseUrl) {
+      return { ok: false, model: null, models: [], error: 'Invalid base URL', latencyMs: 0 };
+    }
+    const result = await probeBackend(normalized, {
+      fetchImpl: this.fetchImpl,
+      timeoutMs: 8000,
+    });
+    return {
+      ok: Boolean(result.ok),
+      model: result.model ?? null,
+      models: Array.isArray(result.models)
+        ? result.models.map((model) => ({
+            id: model.id,
+            loaded: Boolean(model.loaded),
+            contextLength: model.contextLength ?? null,
+          }))
+        : [],
+      error: result.error ?? null,
+      latencyMs: result.latencyMs ?? 0,
+    };
+  }
+
+  async updateSettings(patch) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw httpError(400, 'invalid settings patch');
+    }
+    this.settings.save(patch);
+    if (Object.prototype.hasOwnProperty.call(patch, 'backends')
+      || Object.prototype.hasOwnProperty.call(patch, 'context')) {
+      this.pool.invalidate();
+    }
+    this.reconcileAll();
+    this.worker.kick();
+    return this.settingsView();
+  }
+
+  reconcileAll() {
+    for (const title of Object.values(this.state.titles)) {
+      this.library.evaluateTitle(title, { kick: false });
+    }
+    this.persistNow();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Library / queue actions
+  // ---------------------------------------------------------------------------
+
+  refreshTitle(id) {
+    return this.library.refreshTitle(id);
+  }
+
+  queueTranslation(titleId, fileId, trackId) {
+    return this.library.queueTranslation(titleId, fileId, trackId);
+  }
+
+  queueContext(titleId) {
+    return this.library.queueContext(titleId);
+  }
+
+  saveContext(titleId, profile) {
+    this.library.saveContext(titleId, profile);
+    return this.titleView(titleId);
+  }
+
+  cancelJob(jobId) {
+    const job = this.queue.cancel(jobId);
+    if (!job) throw httpError(404, 'Job not found');
+    this.persistNow();
+    return { ok: true };
+  }
+}
+
+module.exports = {
+  App,
+  compactMetadataForPrompt,
+  summarizeWebhook,
+  trackLabel,
+};

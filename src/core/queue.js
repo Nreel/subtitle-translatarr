@@ -1,0 +1,473 @@
+'use strict';
+
+const { MAX_HISTORY } = require('./state');
+
+/**
+ * Durable work queue for context-generation and translation jobs.
+ *
+ * The queue holds active jobs in `state.queue` and finished/skipped/cancelled
+ * jobs in `state.history`. It is purely data + state transitions; workers and
+ * the app layer own abort controllers and backend selection.
+ */
+class Queue {
+  constructor({ state, nextId, save = () => {}, saveSoon = null, now = () => Date.now() }) {
+    this.state = state;
+    this.nextId = nextId;
+    this.save = save;
+    this.saveSoon = saveSoon ?? save;
+    this.now = now;
+    /** Hook set by the app: called with a running job that should be aborted. */
+    this.onRunningCancel = () => {};
+  }
+
+  iso() {
+    return new Date(this.now()).toISOString();
+  }
+
+  defaultProgress(message = 'Queued') {
+    return {
+      phase: 'queued',
+      percent: null,
+      done: null,
+      total: null,
+      message,
+      backendName: null,
+      updatedAt: this.iso(),
+    };
+  }
+
+  jobs() {
+    return this.state.queue;
+  }
+
+  createJob(fields) {
+    const at = this.iso();
+    const job = {
+      id: this.nextId(fields.type === 'context' ? 'ctx' : 'tr'),
+      type: fields.type,
+      titleId: fields.titleId,
+      titleName: fields.titleName ?? '',
+      kind: fields.kind ?? 'series',
+      filePath: fields.filePath ?? null,
+      episodeLabel: fields.episodeLabel ?? null,
+      trackId: fields.trackId ?? null,
+      trackLabel: fields.trackLabel ?? null,
+      manual: Boolean(fields.manual),
+      state: 'queued',
+      progress: this.defaultProgress(fields.message ?? 'Queued'),
+      error: null,
+      reason: null,
+      outputPath: null,
+      cancelRequested: false,
+      cancelState: null,
+      cancelReason: null,
+      createdAt: at,
+      startedAt: null,
+      finishedAt: null,
+    };
+    return job;
+  }
+
+  findActive(id) {
+    return this.state.queue.find((job) => job.id === id) ?? null;
+  }
+
+  findActiveForFile(filePath) {
+    const matches = this.state.queue.filter(
+      (job) => job.type === 'translate' && job.filePath === filePath,
+    );
+    if (matches.length === 0) return null;
+    return matches.find((job) => !job.cancelRequested) ?? matches[0];
+  }
+
+  findActiveContext(titleId) {
+    return this.state.queue.find(
+      (job) => job.type === 'context' && job.titleId === titleId && !job.cancelRequested,
+    ) ?? null;
+  }
+
+  hasActiveContext(titleId) {
+    return Boolean(this.findActiveContext(titleId));
+  }
+
+  enqueueTranslate({
+    titleId,
+    titleName,
+    kind,
+    filePath,
+    episodeLabel = null,
+    trackId,
+    trackLabel = null,
+    manual = false,
+  }) {
+    const existing = this.findActiveForFile(filePath);
+    if (existing) {
+      if (existing.state === 'running' && !existing.cancelRequested) {
+        if (existing.trackId === trackId) {
+          if (manual && !existing.manual) {
+            existing.manual = true;
+            this.save();
+          }
+          return { job: existing, created: false };
+        }
+        if (!manual && existing.manual) return { job: existing, created: false };
+        // A new track selection supersedes the running job: request its abort
+        // and queue the replacement so the worker picks it up afterwards.
+        existing.cancelRequested = true;
+        existing.cancelState = 'skipped';
+        existing.cancelReason = 'Replaced by a new track selection';
+        existing.progress = {
+          ...existing.progress,
+          phase: 'cancelling',
+          message: 'Replaced by a new track selection',
+          updatedAt: this.iso(),
+        };
+        this.onRunningCancel(existing);
+      } else if (!existing.cancelRequested) {
+        if (existing.trackId === trackId) {
+          if (manual && !existing.manual) {
+            existing.manual = true;
+            this.save();
+          }
+          return { job: existing, created: false };
+        }
+        if (!manual && existing.manual) return { job: existing, created: false };
+        existing.trackId = trackId;
+        existing.trackLabel = trackLabel;
+        existing.manual = Boolean(existing.manual || manual);
+        existing.episodeLabel = episodeLabel ?? existing.episodeLabel;
+        existing.progress = this.defaultProgress('Queued');
+        this.save();
+        return { job: existing, created: false, updated: true };
+      }
+    }
+    const job = this.createJob({
+      type: 'translate',
+      titleId,
+      titleName,
+      kind,
+      filePath,
+      episodeLabel,
+      trackId,
+      trackLabel,
+      manual,
+    });
+    this.state.queue.push(job);
+    this.save();
+    return { job, created: true };
+  }
+
+  enqueueContext({ titleId, titleName, kind, manual = false }) {
+    const existing = this.findActiveContext(titleId);
+    if (existing) return { job: existing, created: false };
+    const job = this.createJob({
+      type: 'context',
+      titleId,
+      titleName,
+      kind,
+      manual: Boolean(manual),
+      message: 'Queued for context generation',
+    });
+    this.state.queue.push(job);
+    this.save();
+    return { job, created: true };
+  }
+
+  /** Next queued job whose title is not waiting on a pending context job. */
+  pickNext({ isTitleBlocked = () => false } = {}) {
+    const runningFiles = new Set(
+      this.state.queue
+        .filter((job) => job.state === 'running' && job.type === 'translate')
+        .map((job) => job.filePath),
+    );
+    for (const job of this.state.queue) {
+      if (job.state !== 'queued' || job.cancelRequested) continue;
+      if (job.type === 'translate') {
+        if (!job.filePath) continue;
+        if (runningFiles.has(job.filePath)) continue;
+        if (isTitleBlocked(job.titleId)) continue;
+      }
+      return job;
+    }
+    return null;
+  }
+
+  start(job, { backendName = null, message = 'Starting…' } = {}) {
+    job.state = 'running';
+    job.startedAt = this.iso();
+    job.cancelRequested = false;
+    job.error = null;
+    job.progress = {
+      phase: 'starting',
+      percent: 0,
+      done: null,
+      total: null,
+      message,
+      backendName,
+      updatedAt: this.iso(),
+    };
+    this.save();
+    return job;
+  }
+
+  setWaiting(job, message, backendName = null) {
+    if (job.state !== 'queued') return;
+    job.progress = {
+      ...job.progress,
+      phase: 'waiting',
+      percent: null,
+      done: null,
+      total: null,
+      message,
+      backendName,
+      updatedAt: this.iso(),
+    };
+    this.saveSoon();
+  }
+
+  markAllWaiting(message) {
+    let changed = false;
+    for (const job of this.state.queue) {
+      if (job.state !== 'queued' || job.cancelRequested) continue;
+      if (job.progress?.phase === 'waiting' && job.progress?.message === message) continue;
+      job.progress = {
+        ...(job.progress ?? this.defaultProgress()),
+        phase: 'waiting',
+        percent: null,
+        done: null,
+        total: null,
+        message,
+        updatedAt: this.iso(),
+      };
+      changed = true;
+    }
+    if (changed) this.saveSoon();
+  }
+
+  setProgress(job, patch) {
+    job.progress = {
+      ...(job.progress ?? this.defaultProgress()),
+      ...patch,
+      updatedAt: this.iso(),
+    };
+    this.saveSoon();
+  }
+
+  requeue(job, { message = 'Waiting for a translation backend', backendName = null } = {}) {
+    if (job.state !== 'running') return job;
+    job.state = 'queued';
+    job.startedAt = null;
+    job.cancelRequested = false;
+    job.cancelState = null;
+    job.cancelReason = null;
+    job.progress = {
+      phase: 'waiting',
+      percent: null,
+      done: null,
+      total: null,
+      message,
+      backendName,
+      updatedAt: this.iso(),
+    };
+    this.save();
+    return job;
+  }
+
+  cancel(id) {
+    const job = this.findActive(id);
+    if (!job) return null;
+    if (job.state === 'running') {
+      if (!job.cancelRequested) {
+        job.cancelRequested = true;
+        job.cancelState = 'cancelled';
+        job.cancelReason = 'Cancelled by user';
+        job.progress = {
+          ...job.progress,
+          phase: 'cancelling',
+          message: 'Cancelling…',
+          updatedAt: this.iso(),
+        };
+        this.save();
+        this.onRunningCancel(job);
+      }
+      return job;
+    }
+    const index = this.state.queue.indexOf(job);
+    if (index >= 0) this.state.queue.splice(index, 1);
+    job.state = 'cancelled';
+    job.reason = 'Cancelled by user';
+    job.cancelRequested = false;
+    job.finishedAt = this.iso();
+    job.progress = {
+      ...job.progress,
+      phase: 'cancelled',
+      message: 'Cancelled by user',
+      updatedAt: this.iso(),
+    };
+    this.pushHistory(job);
+    this.save();
+    return job;
+  }
+
+  removeMatching(predicate, { reason = 'Removed', state = 'skipped' } = {}) {
+    let changed = 0;
+    for (const job of [...this.state.queue]) {
+      if (!predicate(job)) continue;
+      if (job.state === 'running') {
+        if (job.cancelRequested) continue;
+        job.cancelRequested = true;
+        job.cancelState = state;
+        job.cancelReason = reason;
+        job.progress = {
+          ...job.progress,
+          phase: 'cancelling',
+          message: `Stopping: ${reason}`,
+          updatedAt: this.iso(),
+        };
+        changed += 1;
+        this.onRunningCancel(job);
+        continue;
+      }
+      const index = this.state.queue.indexOf(job);
+      if (index < 0) continue;
+      this.state.queue.splice(index, 1);
+      job.state = state;
+      job.reason = reason;
+      job.cancelRequested = false;
+      job.finishedAt = this.iso();
+      job.progress = {
+        ...(job.progress ?? this.defaultProgress()),
+        phase: state,
+        message: reason,
+        updatedAt: this.iso(),
+      };
+      this.pushHistory(job);
+      changed += 1;
+    }
+    if (changed > 0) this.save();
+    return changed;
+  }
+
+  removeForFile(filePath, { reason = 'File is no longer available' } = {}) {
+    return this.removeMatching(
+      (job) => job.type === 'translate' && job.filePath === filePath && !job.cancelRequested,
+      { reason },
+    );
+  }
+
+  removeForTitle(titleId, { reason = 'Title was removed', includeContext = true } = {}) {
+    return this.removeMatching(
+      (job) => job.titleId === titleId
+        && (includeContext || job.type !== 'context')
+        && !job.cancelRequested,
+      { reason },
+    );
+  }
+
+  removeContextForTitle(titleId, { reason = 'Context was edited manually' } = {}) {
+    return this.removeMatching(
+      (job) => job.type === 'context' && job.titleId === titleId && !job.cancelRequested,
+      { reason },
+    );
+  }
+
+  finish(id, { state, error = null, reason = null, outputPath = null, progress = null } = {}) {
+    const index = this.state.queue.findIndex((job) => job.id === id);
+    if (index < 0) return null;
+    const job = this.state.queue[index];
+    this.state.queue.splice(index, 1);
+    job.state = state;
+    job.error = error;
+    job.reason = reason;
+    if (outputPath !== null && outputPath !== undefined) job.outputPath = outputPath;
+    if (progress) job.progress = { ...job.progress, ...progress };
+    job.progress = {
+      ...(job.progress ?? this.defaultProgress()),
+      live: null,
+      updatedAt: this.iso(),
+    };
+    job.cancelRequested = false;
+    job.finishedAt = this.iso();
+    this.pushHistory(job);
+    this.save();
+    return job;
+  }
+
+  pushHistory(job) {
+    this.state.history.unshift(job);
+    if (this.state.history.length > MAX_HISTORY) {
+      this.state.history.length = MAX_HISTORY;
+    }
+  }
+
+  activeCountForTitle(titleId) {
+    return this.state.queue.filter((job) => job.titleId === titleId && !job.cancelRequested).length;
+  }
+
+  runningCountForTitle(titleId) {
+    return this.state.queue.filter(
+      (job) => job.titleId === titleId && job.state === 'running' && !job.cancelRequested,
+    ).length;
+  }
+
+  toView(job) {
+    const progress = job.progress && typeof job.progress === 'object' ? job.progress : this.defaultProgress();
+    const rawLive = progress.live && typeof progress.live === 'object' && !Array.isArray(progress.live)
+      ? progress.live
+      : null;
+    const active = rawLive && rawLive.active && typeof rawLive.active === 'object' ? rawLive.active : null;
+    const results = rawLive && Array.isArray(rawLive.results) ? rawLive.results : [];
+    const live = rawLive ? {
+      active: active ? {
+        from: Number.isFinite(active.from) ? active.from : null,
+        to: Number.isFinite(active.to) ? active.to : null,
+        total: Number.isFinite(active.total) ? active.total : null,
+        count: Number.isFinite(active.count) ? active.count : null,
+        source: typeof active.source === 'string' ? active.source : '',
+      } : null,
+      results: results.slice(-3).map((entry) => ({
+        line: Number.isFinite(entry?.line) ? entry.line : null,
+        source: typeof entry?.source === 'string' ? entry.source : '',
+        target: typeof entry?.target === 'string' ? entry.target : '',
+      })),
+    } : null;
+    return {
+      id: job.id,
+      type: job.type,
+      state: job.state,
+      titleId: job.titleId,
+      titleName: job.titleName ?? '',
+      kind: job.kind ?? 'series',
+      episodeLabel: job.episodeLabel ?? null,
+      filePath: job.filePath ?? null,
+      trackLabel: job.trackLabel ?? null,
+      manual: Boolean(job.manual),
+      progress: {
+        phase: progress.phase ?? 'queued',
+        percent: typeof progress.percent === 'number' ? progress.percent : null,
+        done: typeof progress.done === 'number' ? progress.done : null,
+        total: typeof progress.total === 'number' ? progress.total : null,
+        message: progress.message ?? '',
+        backendName: progress.backendName ?? null,
+        updatedAt: progress.updatedAt ?? null,
+        live,
+      },
+      error: job.error ?? null,
+      reason: job.reason ?? null,
+      createdAt: job.createdAt ?? null,
+      startedAt: job.startedAt ?? null,
+      finishedAt: job.finishedAt ?? null,
+      outputPath: job.outputPath ?? null,
+    };
+  }
+
+  activeViews() {
+    return this.state.queue.map((job) => this.toView(job));
+  }
+
+  historyViews(limit = 50) {
+    return this.state.history.slice(0, limit).map((job) => this.toView(job));
+  }
+}
+
+module.exports = { Queue };

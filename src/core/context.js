@@ -1,0 +1,665 @@
+'use strict';
+
+const MAX_CHARACTERS = 100;
+const MAX_GLOSSARY = 500;
+const MAX_NO_TRANSLATE = 200;
+
+const FORMALITY_VALUES = ['default', 'formal', 'informal'];
+const PROFANITY_VALUES = ['default', 'keep', 'soften'];
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function trimmedString(value, maxLength) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (typeof maxLength === 'number' && trimmed.length > maxLength) {
+    return trimmed.slice(0, maxLength).trimEnd();
+  }
+  return trimmed;
+}
+
+function intInRange(value, min, max, fallback) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function floatInRange(value, min, max, fallback) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function nullableString(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeMaxLineChars(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.max(20, Math.min(500, Math.round(value)));
+}
+
+function normalizeCharacters(value) {
+  const out = [];
+  if (!Array.isArray(value)) return out;
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const source = trimmedString(entry.source, 200);
+    if (!source) continue;
+    out.push({
+      source,
+      target: trimmedString(entry.target, 200),
+      gender: trimmedString(entry.gender, 60),
+      role: trimmedString(entry.role, 150),
+      relations: trimmedString(entry.relations, 400),
+      speech: trimmedString(entry.speech, 400),
+      notes: trimmedString(entry.notes, 400),
+    });
+    if (out.length >= MAX_CHARACTERS) break;
+  }
+  return out;
+}
+
+function normalizeGlossary(value) {
+  const out = [];
+  if (!Array.isArray(value)) return out;
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const source = trimmedString(entry.source);
+    const rawTarget = trimmedString(entry.target);
+    if (!source || !rawTarget) continue;
+    const preserve = entry.preserve === true;
+    out.push({
+      source,
+      target: preserve ? source : rawTarget,
+      caseSensitive: entry.caseSensitive === true,
+      preserve,
+    });
+    if (out.length >= MAX_GLOSSARY) break;
+  }
+  return out;
+}
+
+function normalizeNoTranslate(value) {
+  const out = [];
+  if (!Array.isArray(value)) return out;
+  const seen = new Set();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const term = item.trim();
+    if (!term) continue;
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(term);
+    if (out.length >= MAX_NO_TRANSLATE) break;
+  }
+  return out;
+}
+
+function normalizeStyle(value) {
+  const source = isPlainObject(value) ? value : {};
+  return {
+    formality: FORMALITY_VALUES.includes(source.formality) ? source.formality : 'default',
+    register: trimmedString(source.register, 200),
+    profanity: PROFANITY_VALUES.includes(source.profanity) ? source.profanity : 'default',
+    keepLineBreaks: typeof source.keepLineBreaks === 'boolean' ? source.keepLineBreaks : true,
+    maxLineChars: normalizeMaxLineChars(source.maxLineChars),
+  };
+}
+
+function normalizeWindow(value) {
+  const source = isPlainObject(value) ? value : {};
+  return {
+    previousLines: intInRange(source.previousLines, 0, 30, 12),
+    followingLines: intInRange(source.followingLines, 0, 30, 3),
+    maxChars: intInRange(source.maxChars, 0, 20000, 4000),
+    sceneGapSeconds: floatInRange(source.sceneGapSeconds, 0.5, 30, 3),
+    resetContinuityAtScene: source.resetContinuityAtScene !== false,
+  };
+}
+
+function emptyProfile() {
+  return {
+    synopsis: '',
+    genre: '',
+    tone: '',
+    setting: '',
+    characters: [],
+    glossary: [],
+    noTranslate: [],
+    style: {
+      formality: 'default',
+      register: '',
+      profanity: 'default',
+      keepLineBreaks: true,
+      maxLineChars: null,
+    },
+    window: {
+      previousLines: 12,
+      followingLines: 3,
+      maxChars: 4000,
+      sceneGapSeconds: 3,
+      resetContinuityAtScene: true,
+    },
+    notes: '',
+    targetLang: null,
+    updatedAt: null,
+  };
+}
+
+function normalizeContextProfile(value) {
+  const source = isPlainObject(value) ? value : {};
+  return {
+    synopsis: trimmedString(source.synopsis, 2000),
+    genre: trimmedString(source.genre, 200),
+    tone: trimmedString(source.tone, 200),
+    setting: trimmedString(source.setting, 1000),
+    characters: normalizeCharacters(source.characters),
+    glossary: normalizeGlossary(source.glossary),
+    noTranslate: normalizeNoTranslate(source.noTranslate),
+    style: normalizeStyle(source.style),
+    window: normalizeWindow(source.window),
+    notes: trimmedString(source.notes, 4000),
+    targetLang: nullableString(source.targetLang),
+    updatedAt: nullableString(source.updatedAt),
+  };
+}
+
+function normalizeContextProfileMap(value) {
+  const out = {};
+  if (!isPlainObject(value)) return out;
+  for (const [key, profile] of Object.entries(value)) {
+    if (typeof key !== 'string' || key.length === 0) continue;
+    if (!isPlainObject(profile)) continue;
+    out[key] = normalizeContextProfile(profile);
+  }
+  return out;
+}
+
+function isContextEmpty(profile) {
+  const p = normalizeContextProfile(profile);
+  if (p.synopsis || p.genre || p.tone || p.setting || p.notes) return false;
+  if (p.characters.length > 0 || p.glossary.length > 0 || p.noTranslate.length > 0) return false;
+  if (
+    p.style.formality !== 'default' ||
+    p.style.register !== '' ||
+    p.style.profanity !== 'default' ||
+    p.style.keepLineBreaks !== true ||
+    p.style.maxLineChars !== null
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function effectiveGlossary(profile) {
+  const p = normalizeContextProfile(profile);
+  const out = [];
+  const seen = new Set();
+  const add = (source, target, caseSensitive, preserve) => {
+    const s = typeof source === 'string' ? source.trim() : '';
+    const t = typeof target === 'string' ? target.trim() : '';
+    if (!s || !t) return;
+    const key = s.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      source: s,
+      target: preserve ? s : t,
+      caseSensitive: Boolean(caseSensitive),
+      preserve: Boolean(preserve),
+    });
+  };
+
+  for (const entry of p.glossary) {
+    add(entry.source, entry.preserve ? entry.source : entry.target, entry.caseSensitive, entry.preserve);
+  }
+  for (const character of p.characters) {
+    add(character.source, character.target, false, false);
+  }
+  for (const term of p.noTranslate) {
+    add(term, term, false, true);
+  }
+  return out;
+}
+
+function truncateLineAware(text, maxChars) {
+  if (typeof maxChars !== 'number' || !(maxChars > 0) || text.length <= maxChars) return text;
+  if (maxChars <= 1) return '…';
+  const budget = maxChars - 1;
+  const lines = text.split('\n');
+  let out = '';
+  for (const line of lines) {
+    const candidate = out ? `${out}\n${line}` : line;
+    if (candidate.length <= budget) {
+      out = candidate;
+      continue;
+    }
+    if (!out) out = line.slice(0, budget).trimEnd();
+    break;
+  }
+  return `${out}…`;
+}
+
+function cleanLines(lines) {
+  if (!Array.isArray(lines)) return [];
+  const out = [];
+  for (const line of lines) {
+    if (line == null) continue;
+    const text = String(line).trim();
+    if (text) out.push(text);
+  }
+  return out;
+}
+
+function formatLLMContext(profile, { previousLines = [], followingLines = [], maxChars } = {}) {
+  const p = normalizeContextProfile(profile);
+  const sections = [];
+
+  const brief = [];
+  if (p.synopsis) brief.push(`Synopsis: ${p.synopsis}`);
+  if (p.genre) brief.push(`Genre: ${p.genre}`);
+  if (p.tone) brief.push(`Tone: ${p.tone}`);
+  if (p.setting) brief.push(`Setting: ${p.setting}`);
+  if (brief.length > 0) sections.push(['Translation brief:', ...brief].join('\n'));
+
+  if (p.characters.length > 0) {
+    const lines = ['Characters:'];
+    for (const character of p.characters) {
+      const extras = [];
+      if (character.gender) extras.push(`gender: ${character.gender}`);
+      if (character.role) extras.push(`role: ${character.role}`);
+      if (character.relations) extras.push(`relations: ${character.relations}`);
+      if (character.speech) extras.push(`speech: ${character.speech}`);
+      if (character.notes) extras.push(`notes: ${character.notes}`);
+      const target = character.target ? ` => ${character.target}` : '';
+      const suffix = extras.length > 0 ? ` (${extras.join('; ')})` : '';
+      lines.push(`- ${character.source}${target}${suffix}`);
+    }
+    sections.push(lines.join('\n'));
+  }
+
+  if (p.glossary.length > 0) {
+    const lines = ['Glossary:'];
+    for (const entry of p.glossary) {
+      const notes = [];
+      if (entry.caseSensitive) notes.push('case-sensitive');
+      if (entry.preserve) notes.push('preserve');
+      const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : '';
+      lines.push(`- ${entry.source} => ${entry.target}${suffix}`);
+    }
+    sections.push(lines.join('\n'));
+  }
+
+  if (p.noTranslate.length > 0) {
+    const lines = ['Do not translate:'];
+    for (const term of p.noTranslate) lines.push(`- ${term}`);
+    sections.push(lines.join('\n'));
+  }
+
+  const style = [];
+  if (p.style.formality !== 'default') style.push(`- Formality: ${p.style.formality}`);
+  if (p.style.register) style.push(`- Register: ${p.style.register}`);
+  if (p.style.profanity !== 'default') style.push(`- Profanity: ${p.style.profanity}`);
+  if (p.style.keepLineBreaks === false) style.push('- Keep line breaks: no');
+  if (p.style.maxLineChars !== null) style.push(`- Max line length: ${p.style.maxLineChars} characters`);
+  if (style.length > 0) sections.push(['Style:', ...style].join('\n'));
+
+  if (p.notes) sections.push(`Notes:\n${p.notes}`);
+
+  const prev = cleanLines(previousLines);
+  if (prev.length > 0) {
+    const lines = ['Source lines before this batch (context only, already translated):'];
+    prev.forEach((line, index) => lines.push(`${index + 1}. ${line}`));
+    sections.push(lines.join('\n'));
+  }
+
+  const next = cleanLines(followingLines);
+  if (next.length > 0) {
+    const lines = ['Source lines after this batch (context only, do not translate yet):'];
+    next.forEach((line, index) => lines.push(`${index + 1}. ${line}`));
+    sections.push(lines.join('\n'));
+  }
+
+  let text = sections.join('\n\n');
+  const limit = maxChars == null
+    ? p.window.maxChars
+    : (typeof maxChars === 'number' && Number.isFinite(maxChars) ? maxChars : p.window.maxChars);
+  text = truncateLineAware(text, limit);
+  return text;
+}
+
+function contextWindowLines(units, startIndex, endIndexExclusive, { previousLines = 0, followingLines = 0 } = {}) {
+  const list = Array.isArray(units) ? units : [];
+  const length = list.length;
+  const rawStart = Number.isFinite(startIndex) ? Math.trunc(startIndex) : 0;
+  const start = Math.max(0, Math.min(length, rawStart));
+  const rawEnd = Number.isFinite(endIndexExclusive) ? Math.trunc(endIndexExclusive) : start;
+  const end = Math.max(start, Math.min(length, rawEnd));
+  const prevCount = Math.max(0, Math.trunc(Number.isFinite(previousLines) ? previousLines : 0));
+  const nextCount = Math.max(0, Math.trunc(Number.isFinite(followingLines) ? followingLines : 0));
+  const textOf = (unit) => String(unit && unit.text != null ? unit.text : '');
+
+  const previous = prevCount > 0
+    ? list.slice(Math.max(0, start - prevCount), start).map(textOf)
+    : [];
+  const following = nextCount > 0
+    ? list.slice(end, Math.min(length, end + nextCount)).map(textOf)
+    : [];
+  return { previous, following };
+}
+
+function groupIntoScenes(units, subtitle, sceneGapSeconds = 3) {
+  const list = Array.isArray(units) ? units : [];
+  if (list.length === 0) return [];
+  const events = subtitle && Array.isArray(subtitle.events) ? subtitle.events : [];
+  const gapSeconds = typeof sceneGapSeconds === 'number' && Number.isFinite(sceneGapSeconds) ? sceneGapSeconds : 3;
+  const gapMicros = gapSeconds * 1e6;
+
+  const groups = [];
+  list.forEach((unit, index) => {
+    const eventIndex = unit && Number.isInteger(unit.eventIndex) ? unit.eventIndex : null;
+    const last = groups[groups.length - 1];
+    if (last && last.eventIndex === eventIndex) {
+      last.indices.push(index);
+    } else {
+      groups.push({ eventIndex, indices: [index] });
+    }
+  });
+
+  const scenes = [];
+  let current = [];
+  let previousEnd = null;
+  for (const group of groups) {
+    let start = null;
+    let end = null;
+    let known = false;
+    if (group.eventIndex !== null) {
+      const event = events[group.eventIndex];
+      if (isPlainObject(event)) {
+        known = true;
+        if (typeof event.start === 'number' && Number.isFinite(event.start)) start = event.start;
+        if (typeof event.end === 'number' && Number.isFinite(event.end)) end = event.end;
+      }
+    }
+
+    const shouldSplit =
+      current.length > 0 &&
+      start !== null &&
+      previousEnd !== null &&
+      start - previousEnd > gapMicros;
+    if (shouldSplit) {
+      scenes.push(current);
+      current = [];
+    }
+    current.push(...group.indices);
+    if (known) previousEnd = end;
+  }
+  if (current.length > 0) scenes.push(current);
+  return scenes;
+}
+
+function parseFlag(value) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'string') return false;
+  const text = value.trim().toLowerCase();
+  return text === 'true' || text === '1' || text === 'yes' || text === 'y';
+}
+
+function parseGlossaryText(text) {
+  const entries = [];
+  const lines = String(text ?? '').replace(/^\uFEFF/, '').split(/\r\n?|\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    let source = '';
+    let target = '';
+    let caseSensitive = false;
+    let preserve = false;
+    if (line.includes('\t')) {
+      const cols = line.split('\t').map((part) => part.trim());
+      source = cols[0] || '';
+      target = cols[1] || '';
+      caseSensitive = parseFlag(cols[2] || '');
+      preserve = parseFlag(cols[3] || '');
+    } else {
+      const equals = line.indexOf('=');
+      if (equals < 0) continue;
+      source = line.slice(0, equals).trim();
+      target = line.slice(equals + 1).trim();
+    }
+    if (!source || !target) continue;
+    entries.push({ source, target, caseSensitive, preserve });
+  }
+  return normalizeGlossary(entries);
+}
+
+function countDelimiter(line, delimiter) {
+  let count = 0;
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && ch === delimiter) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function detectCsvDelimiter(text) {
+  const line = String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r\n?|\n/)
+    .find((entry) => {
+      const trimmed = entry.trim();
+      return trimmed.length > 0 && !trimmed.startsWith('#');
+    }) || '';
+  const semicolons = countDelimiter(line, ';');
+  const commas = countDelimiter(line, ',');
+  const tabs = countDelimiter(line, '\t');
+  if (semicolons > commas && semicolons >= tabs) return ';';
+  if (tabs > commas && tabs > semicolons) return '\t';
+  return ',';
+}
+
+function parseDelimitedRows(text, delimiter) {
+  const src = String(text ?? '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"' && field === '') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i += 1;
+      row.push(field);
+      field = '';
+      rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function isGlossaryHeaderRow(cells) {
+  if (!Array.isArray(cells) || cells.length === 0) return false;
+  const lower = cells.map((cell) => String(cell ?? '').trim().toLowerCase());
+  const first = lower[0] || '';
+  const second = lower[1] || '';
+  if (!first || !second) return false;
+  const looksSource = /\bsource\b/.test(first);
+  const looksTarget = /\btarget\b/.test(second);
+  if (looksSource && looksTarget) return true;
+  if (/\bsource\b/.test(lower.join(' ')) && /\btarget\b/.test(lower.join(' '))) return true;
+  const langCode = /^[a-z]{2,3}(?:[-_][a-z0-9]{2,4})?$/i;
+  if (langCode.test(first) && langCode.test(second)) return true;
+  return false;
+}
+
+function parseDelimitedGlossary(text, delimiter) {
+  const rows = parseDelimitedRows(text, delimiter);
+  const meaningful = rows.filter((row) => {
+    if (!Array.isArray(row) || row.length === 0) return false;
+    const first = String(row[0] ?? '').trim();
+    if (!first) return false;
+    if (first.startsWith('#')) return false;
+    return row.some((cell) => String(cell ?? '').trim().length > 0);
+  });
+  if (meaningful.length === 0) return [];
+
+  let sourceIdx = 0;
+  let targetIdx = 1;
+  let caseIdx = 2;
+  let preserveIdx = 3;
+  let start = 0;
+  if (isGlossaryHeaderRow(meaningful[0])) {
+    const header = meaningful[0].map((cell) => String(cell ?? '').trim().toLowerCase());
+    const sIdx = header.findIndex((cell) => /\bsource\b/.test(cell));
+    const tIdx = header.findIndex((cell) => /\btarget\b/.test(cell));
+    if (sIdx >= 0) sourceIdx = sIdx;
+    if (tIdx >= 0) targetIdx = tIdx;
+    const cIdx = header.findIndex((cell) => /case/.test(cell));
+    const pIdx = header.findIndex((cell) => /preserve|keep/.test(cell));
+    caseIdx = cIdx >= 0 ? cIdx : -1;
+    preserveIdx = pIdx >= 0 ? pIdx : -1;
+    start = 1;
+  }
+
+  const entries = [];
+  for (let i = start; i < meaningful.length; i += 1) {
+    const cols = meaningful[i];
+    const source = String(cols[sourceIdx] ?? '').trim();
+    const target = String(cols[targetIdx] ?? '').trim();
+    if (!source || !target) continue;
+    const caseSensitive = caseIdx >= 0 ? parseFlag(cols[caseIdx] ?? '') : false;
+    const preserve = preserveIdx >= 0 ? parseFlag(cols[preserveIdx] ?? '') : false;
+    entries.push({ source, target, caseSensitive, preserve });
+  }
+  return normalizeGlossary(entries);
+}
+
+function parseGlossaryFile(text, fileName) {
+  const name = String(fileName ?? '').toLowerCase();
+  if (name.endsWith('.csv')) {
+    return parseDelimitedGlossary(text, detectCsvDelimiter(text));
+  }
+  if (name.endsWith('.tsv')) {
+    return parseDelimitedGlossary(text, '\t');
+  }
+  const firstMeaningful = String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r\n?|\n/)
+    .find((line) => {
+      const trimmed = line.trim();
+      return trimmed.length > 0 && !trimmed.startsWith('#');
+    });
+  if (firstMeaningful && firstMeaningful.includes('\t')) {
+    return parseDelimitedGlossary(text, '\t');
+  }
+  return parseGlossaryText(text);
+}
+
+function glossaryToTSV(entries) {
+  const normalized = normalizeGlossary(entries);
+  const clean = (value) => String(value ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+  const lines = ['source\ttarget\tcaseSensitive\tpreserve'];
+  for (const entry of normalized) {
+    lines.push(
+      [clean(entry.source), clean(entry.target), entry.caseSensitive ? 'true' : 'false', entry.preserve ? 'true' : 'false'].join('\t'),
+    );
+  }
+  return lines.join('\n');
+}
+
+function validateGlossary(profile, sourceTexts, translatedTexts) {
+  const entries = effectiveGlossary(profile);
+  if (entries.length === 0) return [];
+  const sources = Array.isArray(sourceTexts) ? sourceTexts : [];
+  const translations = Array.isArray(translatedTexts) ? translatedTexts : [];
+  const violations = [];
+  sources.forEach((rawSource, lineIndex) => {
+    const sourceLine = String(rawSource ?? '');
+    if (!sourceLine) return;
+    const sourceLower = sourceLine.toLowerCase();
+    const translatedLine = String(translations[lineIndex] ?? '');
+    const translatedLower = translatedLine.toLowerCase();
+    for (const entry of entries) {
+      const expected = entry.preserve ? entry.source : entry.target;
+      const occurs = entry.caseSensitive
+        ? sourceLine.includes(entry.source)
+        : sourceLower.includes(entry.source.toLowerCase());
+      if (!occurs) continue;
+      const present = entry.caseSensitive
+        ? translatedLine.includes(expected)
+        : translatedLower.includes(expected.toLowerCase());
+      if (present) continue;
+      violations.push({ lineIndex, source: entry.source, expected, preserve: entry.preserve });
+    }
+  });
+  return violations;
+}
+
+function correctionNote(violations) {
+  if (!Array.isArray(violations) || violations.length === 0) return '';
+  const parts = violations.map((violation) => {
+    const source = String(violation.source ?? '');
+    const expected = String(violation.expected ?? '');
+    const line = Number.isFinite(violation.lineIndex) ? violation.lineIndex + 1 : 1;
+    return `line ${line}: '${source}' -> '${expected}'`;
+  });
+  return `Terminology check: the translation must preserve these terms exactly: ${parts.join('; ')}.`;
+}
+
+function profileStats(profile) {
+  const text = formatLLMContext(profile);
+  const chars = text.length;
+  return { chars, tokens: Math.ceil(chars / 3) };
+}
+
+module.exports = {
+  emptyProfile,
+  normalizeContextProfile,
+  normalizeContextProfileMap,
+  isContextEmpty,
+  effectiveGlossary,
+  formatLLMContext,
+  contextWindowLines,
+  groupIntoScenes,
+  parseGlossaryText,
+  parseGlossaryFile,
+  glossaryToTSV,
+  validateGlossary,
+  correctionNote,
+  profileStats,
+};

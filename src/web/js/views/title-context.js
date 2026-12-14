@@ -1,0 +1,298 @@
+// Context/glossary presentation and form building for the title detail view.
+
+import { h, makeSelect, badge, formatDate, parseBool } from '../dom.js';
+
+export function emptyProfileClient() {
+  return {
+    synopsis: '', genre: '', tone: '', setting: '',
+    characters: [], glossary: [], noTranslate: [],
+    style: { formality: 'default', register: '', profanity: 'default', keepLineBreaks: true, maxLineChars: null },
+    window: { previousLines: 12, followingLines: 3, maxChars: 4000, sceneGapSeconds: 3, resetContinuityAtScene: true },
+    notes: '', targetLang: null, updatedAt: null,
+  };
+}
+
+export function formatMetadata(metadata) {
+  if (metadata === null || metadata === undefined || metadata === '') return '';
+  if (typeof metadata === 'string') return metadata;
+  if (Array.isArray(metadata)) {
+    return metadata.map((item) => (typeof item === 'object' ? JSON.stringify(item) : String(item))).join(', ');
+  }
+  if (typeof metadata === 'object') {
+    return Object.entries(metadata).map(([key, value]) => {
+      if (value === null || value === undefined || value === '') return null;
+      const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+      return `${key}: ${text}`;
+    }).filter(Boolean).join(' · ');
+  }
+  return String(metadata);
+}
+
+function infoItem(label, value) {
+  const text = value === null || value === undefined || value === '' ? '—' : String(value);
+  return h('div', { class: 'info-item' }, h('dt', null, label), h('dd', null, text));
+}
+
+export function buildContextPanel(detail, onEdit) {
+  const context = detail.context || {};
+  const profile = context.profile || null;
+  const head = h('div', { class: 'context-head' },
+    h('div', { class: 'context-head-info' },
+      h('h2', null, 'Context & glossary'),
+      profile && profile.targetLang ? badge(`Target: ${profile.targetLang}`, 'badge-muted') : null,
+      context.updatedAt ? h('span', { class: 'small muted' }, `Updated ${formatDate(context.updatedAt)}`) : null,
+      context.generatedAt ? h('span', { class: 'small muted' }, `Generated ${formatDate(context.generatedAt)}`) : null),
+    h('button', {
+      type: 'button', class: 'btn btn-sm', id: 'edit-context-btn', onclick: onEdit,
+    }, profile ? 'Edit context' : 'Add context manually'));
+
+  const card = h('section', { class: 'card context-panel' }, head);
+  if (!profile) {
+    card.appendChild(h('p', { class: 'muted' },
+      'No context or glossary yet. Generate context to build one from title metadata, or add it manually.'));
+    const metaLine = formatMetadata(context.metadata);
+    if (metaLine) card.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
+    return card;
+  }
+
+  card.appendChild(h('div', { class: 'context-block' },
+    h('h3', null, 'Story'),
+    h('dl', { class: 'info-grid' },
+      infoItem('Synopsis', profile.synopsis),
+      infoItem('Genre', profile.genre),
+      infoItem('Tone', profile.tone),
+      infoItem('Setting', profile.setting),
+      infoItem('Notes', profile.notes))));
+
+  const style = profile.style || {};
+  const win = profile.window || {};
+  card.appendChild(h('div', { class: 'context-block' },
+    h('h3', null, 'Style & window'),
+    h('dl', { class: 'info-grid' },
+      infoItem('Formality', style.formality || 'default'),
+      infoItem('Register', style.register),
+      infoItem('Profanity', style.profanity || 'default'),
+      infoItem('Keep line breaks', style.keepLineBreaks === false ? 'no' : 'yes'),
+      infoItem('Max line characters', style.maxLineChars == null ? 'no limit' : style.maxLineChars),
+      infoItem('Context window', `${win.previousLines ?? '—'} previous / ${win.followingLines ?? '—'} following lines`),
+      infoItem('Window max chars', win.maxChars),
+      infoItem('Scene gap', win.sceneGapSeconds != null ? `${win.sceneGapSeconds}s` : '—'),
+      infoItem('Reset continuity at scene', win.resetContinuityAtScene === false ? 'no' : 'yes'))));
+
+  const characters = Array.isArray(profile.characters) ? profile.characters : [];
+  const charBlock = h('div', { class: 'context-block' }, h('h3', null, `Characters (${characters.length})`));
+  if (characters.length === 0) {
+    charBlock.appendChild(h('p', { class: 'muted small' }, 'No characters defined.'));
+  } else {
+    const table = h('table', { class: 'table' },
+      h('thead', null, h('tr', null,
+        ['Character', 'Target', 'Gender', 'Role', 'Relations', 'Speech', 'Notes'].map((label) => h('th', { scope: 'col' }, label)))),
+      h('tbody', null, characters.map((character) => h('tr', null,
+        h('td', null, character.source || '—'),
+        h('td', null, character.target || '—'),
+        h('td', null, character.gender || '—'),
+        h('td', null, character.role || '—'),
+        h('td', null, character.relations || '—'),
+        h('td', null, character.speech || '—'),
+        h('td', null, character.notes || '—')))));
+    charBlock.appendChild(h('div', { class: 'table-wrap' }, table));
+  }
+  card.appendChild(charBlock);
+
+  const glossary = Array.isArray(profile.glossary) ? profile.glossary : [];
+  const glossaryBlock = h('div', { class: 'context-block' }, h('h3', null, `Glossary (${glossary.length})`));
+  if (glossary.length === 0) {
+    glossaryBlock.appendChild(h('p', { class: 'muted small' }, 'No glossary entries.'));
+  } else {
+    const table = h('table', { class: 'table' },
+      h('thead', null, h('tr', null,
+        ['Source', 'Target', 'Preserve', 'Case sensitive'].map((label) => h('th', { scope: 'col' }, label)))),
+      h('tbody', null, glossary.map((entry) => h('tr', null,
+        h('td', null, entry.source || '—'),
+        h('td', null, entry.target || '—'),
+        h('td', null, badge(entry.preserve ? 'yes' : 'no', entry.preserve ? 'badge-info' : 'badge-muted')),
+        h('td', null, entry.caseSensitive ? 'yes' : 'no')))));
+    glossaryBlock.appendChild(h('div', { class: 'table-wrap' }, table));
+  }
+  card.appendChild(glossaryBlock);
+
+  const noTranslate = Array.isArray(profile.noTranslate) ? profile.noTranslate : [];
+  const noTranslateBlock = h('div', { class: 'context-block' }, h('h3', null, 'No-translate terms'));
+  if (noTranslate.length === 0) {
+    noTranslateBlock.appendChild(h('p', { class: 'muted small' }, 'No protected terms.'));
+  } else {
+    noTranslateBlock.appendChild(h('div', { class: 'chips' },
+      noTranslate.map((term) => h('span', { class: 'badge badge-muted' }, term))));
+  }
+  card.appendChild(noTranslateBlock);
+
+  const metaLine = formatMetadata(context.metadata);
+  if (metaLine) card.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
+  return card;
+}
+
+export function charactersToText(characters) {
+  if (!Array.isArray(characters)) return '';
+  return characters.map((c) => [c.source || '', c.target || '', c.gender || '', c.role || '',
+    c.relations || '', c.speech || '', c.notes || ''].join(' | ')).join('\n');
+}
+
+export function parseCharacters(text) {
+  const out = [];
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const parts = rawLine.split('|').map((part) => part.trim());
+    const source = parts[0] || '';
+    if (!source) continue;
+    out.push({
+      source, target: parts[1] || '', gender: parts[2] || '', role: parts[3] || '',
+      relations: parts[4] || '', speech: parts[5] || '', notes: parts[6] || '',
+    });
+  }
+  return out;
+}
+
+export function glossaryToText(glossary) {
+  if (!Array.isArray(glossary)) return '';
+  return glossary.map((g) => [g.source || '', g.target || '',
+    g.preserve ? 'true' : 'false', g.caseSensitive ? 'true' : 'false'].join(' | ')).join('\n');
+}
+
+export function parseGlossary(text) {
+  const out = [];
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const parts = rawLine.split('|').map((part) => part.trim());
+    const source = parts[0] || '';
+    let target = parts[1] || '';
+    const preserve = parseBool(parts[2]);
+    const caseSensitive = parseBool(parts[3]);
+    if (!source) continue;
+    if (preserve && !target) target = source;
+    if (!target) continue;
+    out.push({ source, target, preserve, caseSensitive });
+  }
+  return out;
+}
+
+export function parseLines(text) {
+  const out = [];
+  const seen = new Set();
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const key = line.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(line);
+  }
+  return out;
+}
+
+function field(labelText, control, opts) {
+  const options = opts || {};
+  const wrap = h('div', { class: `field ${options.className || ''}`.trim() });
+  if (control.id) wrap.appendChild(h('label', { for: control.id }, labelText));
+  else wrap.appendChild(h('span', { class: 'field-label' }, labelText));
+  wrap.appendChild(control);
+  if (options.hint) wrap.appendChild(h('span', { class: 'hint' }, options.hint));
+  return wrap;
+}
+
+export function buildContextForm(profile, handlers) {
+  const fields = {
+    synopsis: h('textarea', { id: 'ctx-synopsis', class: 'input', rows: 3, value: profile.synopsis || '' }),
+    genre: h('input', { type: 'text', id: 'ctx-genre', class: 'input', value: profile.genre || '' }),
+    tone: h('input', { type: 'text', id: 'ctx-tone', class: 'input', value: profile.tone || '' }),
+    setting: h('textarea', { id: 'ctx-setting', class: 'input', rows: 2, value: profile.setting || '' }),
+    notes: h('textarea', { id: 'ctx-notes', class: 'input', rows: 3, value: profile.notes || '' }),
+    formality: makeSelect([
+      { value: 'default', label: 'Default' }, { value: 'formal', label: 'Formal' }, { value: 'informal', label: 'Informal' },
+    ], profile.style.formality, { id: 'ctx-formality', class: 'input' }),
+    register: h('input', { type: 'text', id: 'ctx-register', class: 'input', value: profile.style.register || '' }),
+    profanity: makeSelect([
+      { value: 'default', label: 'Default' }, { value: 'keep', label: 'Keep' }, { value: 'soften', label: 'Soften' },
+    ], profile.style.profanity, { id: 'ctx-profanity', class: 'input' }),
+    maxLineChars: h('input', {
+      type: 'number', id: 'ctx-max-line-chars', class: 'input', min: 20, max: 500, step: 1,
+      placeholder: 'No limit', value: profile.style.maxLineChars == null ? '' : profile.style.maxLineChars,
+    }),
+    keepLineBreaks: h('input', { type: 'checkbox', id: 'ctx-keep-line-breaks', checked: profile.style.keepLineBreaks !== false }),
+    previousLines: h('input', {
+      type: 'number', id: 'ctx-prev-lines', class: 'input', min: 0, max: 30, step: 1, value: profile.window.previousLines ?? 12,
+    }),
+    followingLines: h('input', {
+      type: 'number', id: 'ctx-next-lines', class: 'input', min: 0, max: 30, step: 1, value: profile.window.followingLines ?? 3,
+    }),
+    maxChars: h('input', {
+      type: 'number', id: 'ctx-max-chars', class: 'input', min: 0, max: 20000, step: 1, value: profile.window.maxChars ?? 4000,
+    }),
+    sceneGapSeconds: h('input', {
+      type: 'number', id: 'ctx-scene-gap', class: 'input', min: 0.5, max: 30, step: 0.5, value: profile.window.sceneGapSeconds ?? 3,
+    }),
+    resetContinuityAtScene: h('input', {
+      type: 'checkbox', id: 'ctx-reset-scene', checked: profile.window.resetContinuityAtScene !== false,
+    }),
+    characters: h('textarea', {
+      id: 'ctx-characters', class: 'input', rows: 5, placeholder: 'source | target | gender | role | relations | speech | notes',
+      value: charactersToText(profile.characters),
+    }),
+    glossary: h('textarea', {
+      id: 'ctx-glossary', class: 'input', rows: 5, placeholder: 'source | target | preserve | caseSensitive',
+      value: glossaryToText(profile.glossary),
+    }),
+    noTranslate: h('textarea', {
+      id: 'ctx-no-translate', class: 'input', rows: 4, placeholder: 'One term per line', value: profile.noTranslate.join('\n'),
+    }),
+    formError: h('p', { class: 'form-error', role: 'alert', hidden: true }),
+  };
+
+  fields.form = h('form', {
+    class: 'card context-form', id: 'context-edit-form',
+    onsubmit: (event) => { event.preventDefault(); handlers.onSubmit(); },
+  },
+  h('div', { class: 'context-head' },
+    h('h2', null, 'Edit context & glossary'),
+    h('span', { class: 'small muted' }, 'Saved values are normalized by the server.')),
+  h('div', { class: 'form-grid' },
+    field('Synopsis', fields.synopsis, { className: 'span-2' }),
+    field('Genre', fields.genre),
+    field('Tone', fields.tone),
+    field('Setting', fields.setting, { className: 'span-2' }),
+    field('Notes', fields.notes, { className: 'span-2' })),
+  h('fieldset', null,
+    h('legend', null, 'Style'),
+    h('div', { class: 'form-grid cols-3' },
+      field('Formality', fields.formality),
+      field('Register', fields.register),
+      field('Profanity', fields.profanity),
+      field('Max line characters', fields.maxLineChars, { hint: 'Blank means no limit.' }),
+      field('Line breaks', h('label', { class: 'checkbox', for: 'ctx-keep-line-breaks' },
+        fields.keepLineBreaks, h('span', null, 'Keep line breaks'))))),
+  h('fieldset', null,
+    h('legend', null, 'Context window'),
+    h('div', { class: 'form-grid cols-4' },
+      field('Previous lines', fields.previousLines),
+      field('Following lines', fields.followingLines),
+      field('Max chars', fields.maxChars),
+      field('Scene gap (seconds)', fields.sceneGapSeconds),
+      field('Scene reset', h('label', { class: 'checkbox', for: 'ctx-reset-scene' },
+        fields.resetContinuityAtScene, h('span', null, 'Reset continuity at scene')), { className: 'span-2' }))),
+  h('fieldset', null,
+    h('legend', null, 'Characters & glossary'),
+    h('div', { class: 'form-grid' },
+      field('Characters (one per line)', fields.characters, {
+        className: 'span-2', hint: 'source | target | gender | role | relations | speech | notes',
+      }),
+      field('Glossary (one per line)', fields.glossary, {
+        className: 'span-2', hint: 'source | target | preserve (true/false) | caseSensitive (true/false)',
+      }),
+      field('No-translate terms (one per line)', fields.noTranslate, {
+        className: 'span-2', hint: 'Names, brands, or phrases that must stay unchanged.',
+      }))),
+  fields.formError,
+  h('div', { class: 'form-actions' },
+    h('button', { type: 'submit', class: 'btn btn-primary', id: 'save-context-btn' }, 'Save context'),
+    h('button', { type: 'button', class: 'btn', id: 'cancel-context-btn', onclick: handlers.onCancel }, 'Cancel')));
+  return fields;
+}

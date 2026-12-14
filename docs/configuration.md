@@ -1,0 +1,221 @@
+# Configuration
+
+Settings are managed in the web UI (**Settings**) and persisted in `DATA_DIR/settings.json`.
+Secrets (backend API keys, Arr/Bazarr API keys, metadata credentials) are stored in that
+file; the browser only receives redacted snapshots (`hasApiKey` flags, webhook URLs).
+
+## Environment variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `5760` | HTTP port the server listens on. |
+| `HOST` | `0.0.0.0` | Bind address for the HTTP server. |
+| `DATA_DIR` | `/data` in image; `./data` locally | Persistent data directory (`settings.json`, `state.json`). |
+| `AUTH_USERNAME` | `admin` | Initial username seeded only when no stored credentials exist. |
+| `AUTH_PASSWORD` | `admin` | Initial password seeded only when no stored credentials exist. |
+| `TZ` | system timezone | Container timezone for logs/timestamps. |
+| `FFMPEG_PATH` | PATH discovery | Optional explicit path to ffmpeg (ffprobe is resolved alongside it). |
+| `COOKIE_SECURE` | unset | Set to `1` to always add `Secure` to the session cookie (TLS/reverse proxy). |
+
+Changing `AUTH_USERNAME`/`AUTH_PASSWORD` after first load does not change stored
+credentials; use **Settings → Account** or reset the data directory.
+
+## Settings sections
+
+### Language profile
+
+- **Target language** — output language code (`RU`, `EN`, `JA`, etc.). Required for
+  translation/context generation.
+- **Source languages** — ordered priority list used to auto-select a source subtitle track
+  per file. Lower entries are fallbacks. Empty list means only manually selected tracks
+  can be queued.
+- **Prefer dialogue track** — prefer dialogue tracks over signs/songs/typesetting tracks
+  when choosing a source track. Ties pick the first track in file order.
+- **Output format** — `ass` (default) or `srt`; output is always a sidecar next to the
+  video.
+- **Track preview lines** — number of lines requested by the UI track preview (default
+  100; `0` means all; bounded to 100,000).
+
+### Backends
+
+Backends form an ordered priority list. Fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Display name (default `Backend N`). |
+| `baseUrl` | OpenAI-compatible API root; normalized (bare host gets `http://` for loopback, `https://` otherwise, empty path becomes `/v1`). |
+| `apiKey` | Optional Bearer key. Empty/omitted keeps stored key; explicit empty clears. Never returned by snapshots. |
+| `model` | Model ID; blank uses first chat model reported by the endpoint. |
+| `enabled` | Disabled backends are skipped by the pool. |
+| `contextMode` | `system` (default), `window`, or `none` — see [Translation pipeline](translation-pipeline.md). |
+| `historyLines` | 2–60 (default 12): previous source/target pairs retained in `window` mode. |
+| `maxLines` | 1–50 (default 12): maximum subtitle lines per translation request. |
+| `contextTokens` | `null` (auto) or 1024–1,000,000: app-side loaded context cap used for batch/context calculations. |
+| `temperature` | `null` (model default) or 0–1. |
+| `topP` | `null` or 0–1. |
+| `topK` | `null` or 0–1000 integer (provider extension, dropped if rejected). |
+| `presencePenalty`, `frequencyPenalty` | `null` or −2 to 2. |
+| `seed` | `null` or 0–2147483647 integer. |
+| `extraJson` | String up to 4,000 chars; JSON object merged into each `chat/completions` body. Reserved keys `messages`, `model`, `stream`, `response_format`, `max_tokens`, `max_completion_tokens` are rejected. |
+| `reasoning` | `off` (default), `low`, or `default` (provider default). |
+| `contextSettings` | Independent context/glossary sampling scope with the same sampling fields (`temperature`, `topP`, `topK`, `presencePenalty`, `frequencyPenalty`, `seed`, `extraJson`, `reasoning`); editable in the **Context / glossary** tab. |
+
+The Backends UI shows shared runtime fields (Name, Base URL, API key, Model, Context mode,
+History lines, Max lines per request, Context budget) and two model-settings tabs:
+
+- **Translation** — edits the backend's top-level sampling fields.
+- **Context / glossary** — edits `contextSettings` for context/glossary generation jobs.
+
+Each tab provides:
+
+- **Sampling** select (`Model's default`, 0, 0.2, 0.4, 0.7, 1; saved custom values remain
+  selectable).
+- **Thinking** select (`Off — default (fastest)`, `Low — some deliberation`,
+  `Provider default`).
+- **Advanced sampling** details: Top P, Top K, Presence penalty, Frequency penalty, Seed,
+  Extra JSON.
+- **Translation preset** / **Context/glossary preset** — sets temperature `0.2`, top_p
+  `0.95`, clears top_k/penalties/seed/extra JSON; if the current model matches a built-in
+  model preset (Gemma 4), the model preset is applied instead.
+- **Apply model preset** — applies the built-in preset for the current model or shows an
+  error toast if none matches.
+- **Reset to model defaults** — clears sampling fields (model defaults), keeps thinking
+  choice.
+
+Model presets are defined once in `src/core/model-presets.js` and exposed to the browser
+through the settings snapshot (`modelPresets`). Currently:
+
+- **Gemma 4** (`/gemma[-_ ]?4|gemma4/i`): temperature `1.0`, top_p `0.95`, top_k `64`
+  (Google's recommended sampling; keep thinking off).
+
+Global `context` settings remain as a fallback when a backend has no `contextSettings`
+object; per-backend values take precedence for context jobs.
+
+Small **?** badges next to Context mode, History lines, Max lines per request and Extra
+JSON explain these settings on hover/keyboard focus.
+
+### Queue
+
+- **Auto translate** — automatically queue translation for missing target-language
+  subtitles on title/file events and scans (when enabled).
+- **Auto context** — automatically queue context/glossary generation for titles that need
+  translation and have no saved context profile.
+- **Concurrency** — fixed at `1`: one LLM job/request at a time.
+- **Backend online check interval** — `queue.backendCheckSeconds`, 5–300 seconds, default
+  **10 seconds**. When all backends are unavailable and jobs are waiting, the worker
+  re-probes backends on this interval and resumes waiting jobs. New queued jobs are tried
+  immediately. Legacy `retrySeconds` values migrate on load.
+
+### Metadata sources
+
+Select one or more providers for title metadata / context generation:
+
+| Provider | Credentials | Best for |
+| --- | --- | --- |
+| AniList | None | Anime synopsis, genres, tags, structured characters (gender/age/role/aliases/description). |
+| Jikan (MyAnimeList) | None | Anime/manga synopsis, genres, themes, characters; rate-limited. |
+| TMDB | API key or v4 read token | Movies/TV overview, genres, keywords, cast, episode details. |
+| TVmaze | None | TV series/episode summaries, genres, cast. |
+| OMDb (IMDb) | API key | Movie/series plot, genre, director/writers. |
+
+Metadata credentials are stored per provider; UI credential fields are submitted as a
+provider→field map and empty values clear that field. Multi-provider results merge into a
+single combined metadata record for context generation.
+
+### Connections
+
+- **Sonarr/Radarr/Bazarr API connections** — URL + API key used for library sync
+  (Sonarr/Radarr) and Bazarr `scan-disk` notifications; keys are stored separately from
+  webhook tokens.
+- **Webhook URLs/tokens** — per-source URLs (`/hooks/sonarr/<token>`, etc.) shown in the
+  UI; **Regenerate** replaces one source token and invalidates the old URL immediately.
+- **Path mappings** — `{ from, to }` prefix mappings applied to paths reported by the Arr
+  stack. Longest matching `from` prefix wins; backslashes are normalized to `/`; mappings
+  can map remote host paths to container paths (e.g. `/mnt/media/tv` → `/media`).
+- **Bazarr API test** — validates URL/key with `GET /api/series?start=0&length=1`.
+
+### Account
+
+Change username/password after verifying the current password. A username-only change
+keeps the stored password hash; a password change re-hashes with a fresh salt and issues a
+new session cookie.
+
+## `settings.json` structure
+
+Defaults (normalized on load/save):
+
+```json
+{
+  "version": 2,
+  "languageProfile": { "targetLang": null, "sourceLanguages": [], "preferDialogue": true },
+  "output": { "format": "ass" },
+  "preview": { "lines": 100 },
+  "queue": {
+    "autoTranslate": true,
+    "autoContext": true,
+    "concurrency": 1,
+    "backendCheckSeconds": 10
+  },
+  "context": {
+    "temperature": 0.2,
+    "topP": null,
+    "topK": null,
+    "presencePenalty": null,
+    "frequencyPenalty": null,
+    "seed": null,
+    "extraJson": "",
+    "reasoning": "off"
+  },
+  "backends": [],
+  "metadata": { "providers": ["anilist"], "credentials": {} },
+  "arr": {
+    "pathMappings": [],
+    "tokens": { "sonarr": null, "radarr": null, "bazarr": null },
+    "sonarr": { "url": null, "apiKey": "" },
+    "radarr": { "url": null, "apiKey": "" },
+    "bazarr": { "url": null, "apiKey": "" }
+  },
+  "auth": null,
+  "sessionSecret": null,
+  "ffmpegPath": null
+}
+```
+
+Normalization rules include:
+
+- Language codes uppercase; source languages de-duplicated and never equal to target.
+- Output format allowed `ass` or `srt`; preview lines clamped 0–100,000.
+- Queue concurrency always 1; check interval clamped 5–300 seconds.
+- Backends normalized/clamped per field; unknown fields ignored; existing API keys
+  preserved when omitted from a settings update.
+- Context sampling temperature 0–1 (default 0.2); penalties −2…2; seed integer
+  0…2147483647; Extra JSON trimmed/capped 4,000 chars.
+- Arr connection URLs normalized via `normalizeArrUrl`; invalid URLs reject the save.
+- Metadata providers limited to known provider IDs, de-duplicated, fallback `anilist`.
+
+## Context profile fields and limits
+
+Generated or edited per title (`title.context.profile`):
+
+| Group | Fields / defaults / limits |
+| --- | --- |
+| Story | `synopsis` (2000 chars), `genre` (200), `tone` (200), `setting` (1000), `notes` (4000). |
+| Characters | Up to 100: `source`, `target` (200 each), `gender` (60), `role` (150), `relations`, `speech`, `notes` (400 each). |
+| Glossary | Up to 500: `source`, `target`, `preserve` (forces target = source), `caseSensitive`. |
+| No-translate | Up to 200 unique terms (case-insensitive dedupe). |
+| Style | `formality`: `default`/`formal`/`informal`; `register` (200); `profanity`: `default`/`keep`/`soften`; `keepLineBreaks` (default true); `maxLineChars` 20–500 or null. |
+| Window | `previousLines` 0–30 (default 12), `followingLines` 0–30 (default 3), `maxChars` 0–20,000 (default 4,000), `sceneGapSeconds` 0.5–30 (default 3), `resetContinuityAtScene` (default true). |
+| Meta | `targetLang`, `updatedAt`. |
+
+Context generation uses metadata + sampled subtitle lines; defaults to context sampling
+temperature 0.2 and an 8192-token output budget, and degrades `json_schema` →
+`json_object` → plain JSON if a backend rejects/truncates structured replies.
+
+## Secret handling
+
+- Backend/Arr/metadata API keys are stored plaintext in `settings.json` inside `DATA_DIR`
+  (protect filesystem permissions/backups); snapshots only expose `hasApiKey`/`configured`.
+- Webhook URLs/tokens are displayed to authenticated users and are equivalent to
+  credentials; regenerate if leaked.
+- The session signing secret is random per installation and cached in `settings.json`.
+- `.env` and `data/` are gitignored; never commit runtime data or keys.

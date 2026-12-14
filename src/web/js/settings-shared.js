@@ -1,0 +1,94 @@
+// Shared form helpers and draft normalization for settings sections.
+
+import { h, toast } from './dom.js';
+import { state } from './store.js';
+
+export function infoBadge(text) {
+  const tip = String(text || '').trim();
+  if (!tip) return null;
+  return h('span', {
+    class: 'info-badge',
+    tabindex: '0',
+    role: 'note',
+    'aria-label': tip,
+    'data-tip': tip,
+  }, '?');
+}
+
+export function fieldWrap(labelText, control, opts) {
+  const options = opts || {};
+  const wrap = h('div', { class: `field ${options.className || ''}`.trim() });
+  const labelNode = control.id
+    ? h('label', { for: control.id }, labelText)
+    : h('span', { class: 'field-label' }, labelText);
+  if (options.info) {
+    wrap.appendChild(h('div', { class: 'field-label-row' }, labelNode, infoBadge(options.info)));
+  } else {
+    wrap.appendChild(labelNode);
+  }
+  wrap.appendChild(control);
+  if (options.hint) wrap.appendChild(h('span', { class: 'hint' }, options.hint));
+  return wrap;
+}
+
+export function checkboxWrap(id, labelText, checked, attrs) {
+  const input = h('input', Object.assign({ type: 'checkbox', id, checked: Boolean(checked) }, attrs || {}));
+  const label = h('label', { class: 'checkbox', for: id }, input, h('span', null, labelText));
+  return { input, label };
+}
+
+export function sectionHead(title, description) {
+  return h('div', { class: 'settings-head' },
+    h('h2', null, title),
+    description ? h('p', null, description) : null);
+}
+
+export function saveButton(label, action) {
+  const btn = h('button', { type: 'button', class: 'btn btn-primary' }, label);
+  btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      await action();
+    } catch (err) {
+      toast(err.message || 'Could not save settings.', 'error');
+    } finally {
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = label; }
+    }
+  });
+  return btn;
+}
+
+export function ensureDraftShape() {
+  const draft = state.settingsDraft;
+  if (!draft) return null;
+  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: false };
+  if (!Array.isArray(draft.languageProfile.sourceLanguages)) draft.languageProfile.sourceLanguages = [];
+  if (!draft.output) draft.output = { format: 'ass' };
+  if (!draft.preview || typeof draft.preview !== 'object') draft.preview = { lines: 100 };
+  if (!Number.isFinite(Number(draft.preview.lines))) draft.preview.lines = 100;
+  if (!draft.queue) draft.queue = { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 10 };
+  if (draft.queue.backendCheckSeconds == null) draft.queue.backendCheckSeconds = 10;
+  if (!draft.context || typeof draft.context !== 'object') {
+    draft.context = {
+      temperature: 0.2, topP: null, topK: null, presencePenalty: null,
+      frequencyPenalty: null, seed: null, extraJson: '', reasoning: 'off',
+    };
+  }
+  if (!draft.metadata) draft.metadata = { providers: [], availableProviders: [] };
+  if (!Array.isArray(draft.metadata.providers)) draft.metadata.providers = [];
+  if (!Array.isArray(draft.metadata.availableProviders)) draft.metadata.availableProviders = [];
+  if (!draft.arr) draft.arr = { pathMappings: [], webhooks: {} };
+  if (!Array.isArray(draft.arr.pathMappings)) draft.arr.pathMappings = [];
+  if (!draft.arr.webhooks) draft.arr.webhooks = {};
+  for (const source of ['sonarr', 'radarr']) {
+    if (!draft.arr[source] || typeof draft.arr[source] !== 'object') {
+      draft.arr[source] = { url: null, hasApiKey: false };
+    }
+    if (draft.arr[source].url === undefined) draft.arr[source].url = null;
+    if (draft.arr[source].hasApiKey === undefined) draft.arr[source].hasApiKey = false;
+  }
+  if (!Array.isArray(draft.languages)) draft.languages = [];
+  return draft;
+}

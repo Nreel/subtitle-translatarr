@@ -1,0 +1,190 @@
+# Architecture
+
+## Runtime overview
+
+The app is one Node.js process. It runs an HTTP server that serves the static browser UI,
+the JSON API, webhook endpoints, and static assets. Domain state is persisted in JSON files
+inside `DATA_DIR` (default `/data` in Docker). ffmpeg/ffprobe are installed in the image for
+subtitle stream probing/extraction and container muxing (though output is always sidecar).
+
+```mermaid
+flowchart LR
+  Arr[Sonarr / Radarr / Bazarr] -->|webhooks| HTTP[HTTP server]
+  Browser[Browser UI] -->|JSON API / polling| HTTP
+  HTTP --> App[App composition root]
+  App --> Webhooks[WebhookService]
+  App --> Library[Library]
+  App --> Queue[Queue]
+  App --> Pool[BackendPool]
+  App --> Worker[Worker]
+  Webhooks --> Library
+  Webhooks --> Queue
+  Library --> Queue
+  Worker --> Queue
+  Worker --> Pool
+  Worker --> Loader[TrackLoader / ffmpeg]
+  Worker --> Pipeline[Translation pipeline]
+  Pipeline --> Client[OpenAIClient / LMStudioClient]
+  Client --> Models[OpenAI-compatible backends]
+  Queue --> State[(state.json)]
+  App -. settings .-> Settings[(settings.json)]
+```
+
+## Composition and lifecycle
+
+`src/core/app.js` (`App`) is the composition root. It constructs:
+
+- `SettingsStore` (`settings.json`): normalized settings, secrets, auth credentials,
+  backend list, Arr connections, metadata credentials.
+- `StateStore` (`state.json`): titles, files, tracks, context profiles, durable queue,
+  history (max 200), recent webhook events (max 100), id sequence.
+- `BackendPool`: ordered OpenAI-compatible backends, model discovery/health cache/failover.
+- `Queue`: durable work queue for translation and context generation.
+- `Worker`: single-concurrency job runner; resolves a healthy backend and calls the worker
+  or one backend request at a time.
+- `Library`: title/file metadata, track probing, target detection, track selection, queue
+  creation/adaptation, context saving.
+- `WebhookService`: validates and serially applies Sonarr/Radarr/Bazarr webhook actions.
+
+Startup:
+
+1. Load settings/state; seed first-run credentials, session secret, and per-source webhook
+   tokens if missing.
+2. Resolve ffmpeg/ffprobe (`FFMPEG_PATH` or PATH).
+3. Clean up stale temp files left by a killed process (sidecar/embed/extraction and
+   settings/state atomic temp files).
+4. Evaluate every known title against the current language profile (recompute target-sub
+   detection, track selection, and queue adaptation).
+5. Kick the worker.
+6. If Sonarr/Radarr API connections are configured, run a startup library sync; otherwise
+   schedule a background fast scan of unscanned files.
+
+Shutdown (`SIGINT`/`SIGTERM`): aborts the active job and file scan, waits up to ~2 seconds
+for already-accepted webhook events to finish, and persists state. Running jobs are left
+as `running` in the state file; on next load `StateStore` converts them back to `queued`
+so they resume. In-flight media writes are atomic (temp file + rename), so interruption
+cannot leave a truncated output.
+
+## Core modules
+
+| Module | Responsibility |
+| --- | --- |
+| `src/core/config.js` | `SettingsStore`, defaults/normalization/migrations, public settings snapshot, settings patches. |
+| `src/core/state.js` | `StateStore`, default state, atomic persistence, restart requeue/cancel settling. |
+| `src/core/auth.js` | scrypt password hashing/verification, HMAC session tokens, cookie parsing/serialization. |
+| `src/core/queue.js` | Job model, enqueue/dedupe/replace, waiting/start/requeue/cancel/remove/finish, progress and live preview view. |
+| `src/core/backends.js` | OpenAI-compatible backend schema (`normalizeBackends`, per-backend context settings), probing, health cache/cooldown, priority failover, `buildClient`. |
+| `src/core/lmstudio.js` | OpenAI-compatible chat client core: request/retry/streaming-off chat, number-keyed JSON translation protocol, guards, context modes, batching limits, context generation, sampling/thinking/extra JSON. |
+| `src/core/openai.js` | Base URL normalization and `OpenAIClient` specialization (direct base path, Bearer key, sequential requests). |
+| `src/core/model-presets.js` | Model-specific sampling presets (Gemma 4) and task defaults; public serialized preset list for the browser. |
+| `src/core/worker.js` | Single-job execution loop, backend failover/requeue, context/translation job execution, live progress relay, Bazarr scan trigger. |
+| `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |
+| `src/core/batch.js` | Generic `chunkUnits`, `mapLimit` concurrency helper, byte length (shared pipeline utilities). |
+| `src/core/library.js` | Title/file upsert, fast probing/scanning, sidecar detection, track selection, `evaluateTitle` queue adaptation, manual queue actions, context saving. |
+| `src/core/tracks.js` | ffprobe/subtitle track probing, sidecar discovery, ASS dialogue detection, subtitle extraction/preview. |
+| `src/core/ffmpeg.js` | ffmpeg/ffprobe discovery/execution, subtitle probe/extract/mux helpers, stream probes. |
+| `src/core/subtitle/*` | Neutral subtitle model: parsers/serializers for SRT/ASS/VTT, time formatting/parsing, character counting. |
+| `src/core/lang.js` | Language tag/code mapping (core + extended target list), language detection heuristics, ISO-3 tags, filename codes, display names. |
+| `src/core/language-profile.js` | Target/source priority normalization and key comparison. |
+| `src/core/context.js` | Context profile schema/limits, normalization, prompt formatting, context window neighbor lines, scene grouping, glossary validation/correction notes, profile stats. |
+| `src/core/metadata.js` | Metadata provider registry (AniList, Jikan, TMDB, TVmaze, OMDb), search/fetch/merge, favorites/character normalization. |
+| `src/core/arr.js` | Webhook normalization for Sonarr/Radarr/Bazarr, path mappings (`mapArrPath`), event-to-action conversion. |
+| `src/core/arr-sync.js` | Sonarr/Radarr v3 API client: title/file metadata fetch with per-series episode/file calls. |
+| `src/core/webhooks.js` | Webhook token verification, serialized action application, event recording. |
+| `src/core/bazarr.js` | Bazarr API connection test and `scan-disk` request after writing a subtitle. |
+| `src/core/scan.js` | Scan service/loadTrack interface for subtitle preview/track loading cache. |
+| `src/core/naming.js` | Sidecar naming detection and output sidecar path generation. |
+| `src/core/views.js` | Read-model builders for settings view, overview (worker/backends/queue/titles/events), title detail. |
+| `src/core/util.js` | Shared helpers: path normalization, error text, cancellation, metadata compaction, backend-unavailable error detection, logger helpers. |
+
+## Server and browser UI
+
+`src/server/index.js` creates the HTTP server, enforces security headers (CSP,
+`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), parses JSON bodies up to
+2 MiB, handles login rate limiting, session-cookie authentication, API routes, webhook
+routes, and static file serving from `src/web`.
+
+The web UI (`src/web/`) is plain HTML/CSS/ES modules with no bundler:
+
+- `js/main.js` — bootstrap, login/logout, hash router, header/banner/status-bar updates,
+  1.5s overview polling, title-detail polling.
+- `js/store.js` — shared mutable client state (auth, overview, active view, settings draft).
+- `js/api.js` — fetch wrapper with JSON/error handling and 401 handler.
+- `js/dom.js` — DOM helpers, progress bar/live preview builder, badges, toasts, clipboard.
+- `js/views/` — page renderers: titles list, title detail/files/context, queue, settings
+  sections (language profile, backends, queue, metadata, connections, account).
+- `css/` — base tokens/layout/forms/badges, titles, title detail, queue, settings,
+  responsive breakpoints.
+
+The browser polls `GET /api/overview` every 1.5 seconds while visible; no WebSocket/SSE
+channel is used. Active job cards update in place from the overview data (including live
+translation previews).
+
+## Persistence model
+
+### `settings.json`
+
+Contains normalized settings (see [Configuration](configuration.md)), including stored
+backend API keys, Arr API keys, metadata provider credentials, scrypt password hash/salt,
+and the random session signing secret. Secrets are never included in the public settings
+snapshot; only `hasApiKey` flags and separate webhook URLs/tokens are returned to the UI.
+
+`SettingsStore.write()` writes to a temp file, best-effort `chmod 0600`, and atomically
+renames over `settings.json`.
+
+### `state.json`
+
+Top-level shape:
+
+```json
+{
+  "version": 1,
+  "seq": 1,
+  "titles": {},
+  "queue": [],
+  "history": [],
+  "events": []
+}
+```
+
+- Titles are keyed by `sourceId` (`sonarr:<tvdbId|id>`, `radarr:<tmdbId|id>`) and contain
+  metadata, optional `context: { profile, updatedAt, generatedAt, metadata }`, and
+  `files` keyed by a path-derived id. Each file has `path`, `arrPath`, `relativePath`,
+  `exists`, `scanned`, `tracks`, `hasTargetSub`, selection fields, timestamps/error.
+- Tracks contain kind (`embedded`/`sidecar`/`image`/`unsupported`), source, codec/format,
+  language `{ code, tag, origin }`, title, dialogue hint, translatable flag/reason.
+- `queue` holds active jobs (`queued`/`running` with cancel flags and `progress`); history
+  holds completed/cancelled/skipped/failed jobs up to 200.
+- `events` records recent webhook/activity summaries (up to 100).
+- Writes are atomic temp + rename.
+
+## Security model
+
+- Single-user credentials are created on first load from `AUTH_USERNAME`/`AUTH_PASSWORD`
+  (default `admin`/`admin`); later env changes do not overwrite stored credentials.
+- Passwords are hashed with `crypto.scrypt` (random 16-byte salt, 64-byte key); comparison
+  uses timing-safe equality.
+- Session cookies (`st_session`) contain a base64url JSON payload and HMAC-SHA256 signature
+  using a random per-install secret (`sessionSecret`), valid for 30 days. Cookies are
+  `HttpOnly; SameSite=Lax`; `COOKIE_SECURE=1` (or TLS socket) adds `Secure`.
+- Login attempts are rate-limited per remote address (10 attempts / 5 minutes).
+- Webhook endpoints are token-authenticated with timing-safe comparison; tokens are
+  generated per source and can be regenerated in Settings → Connections.
+- API keys/session secret/webhook tokens are stored in `settings.json`; protect the data
+  directory and never bake secrets into images/compose files committed to git.
+- All API routes except `/api/health`, `/api/login`, `/api/logout` require a session
+  cookie. Webhooks use their own per-source token instead of the cookie.
+- The UI's CSP only allows same-origin scripts/styles/connections; images allow
+  self/data/HTTP(S) (for posters).
+
+## Error and recovery behavior
+
+- Unreachable/unavailable backends cause `Worker` to mark the job waiting in the queue,
+  persist state, and schedule a retry timer; jobs are not failed.
+- Backend failures during a job (`markFailure`) put the backend into cooldown and requeue
+  the job for another backend/next check.
+- Job-level translation failures (other than backend unavailability/cancellation) finish
+  the job as `failed` with an error message in queue/history.
+- History/status and logs report warnings (e.g. glossary terms not preserved, Bazarr
+  scan-disk failures); Bazarr scan-disk failures never fail translation jobs.
+- Stale temp files are removed at startup; interrupted jobs are requeued on load.

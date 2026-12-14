@@ -1,0 +1,818 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { mapArrPath } = require('./arr');
+const { normalizeContextProfile } = require('./context');
+const {
+  probeVideoFile,
+  selectSourceTrack,
+  hasTargetSubtitle,
+  episodeLabel,
+  findVideoFiles,
+} = require('./tracks');
+const { fromTag } = require('./lang');
+const { languageProfileKey } = require('./language-profile');
+const { isSidecarOf, sidecarLanguageToken } = require('./naming');
+const {
+  httpError,
+  normalizePath,
+  fileIdFor,
+  errorText,
+  createCancelledError,
+  isCancelledError,
+  trackLabel,
+} = require('./util');
+
+const SUBTITLE_EXTENSIONS = new Set(['srt', 'ass', 'ssa', 'vtt']);
+const VIDEO_EXTENSIONS = new Set([
+  'mkv', 'mp4', 'm4v', 'mov', 'avi', 'webm', 'ts', 'm2ts',
+]);
+
+/**
+ * Library state: titles, media files, track selection, target-subtitle
+ * detection and queue adaptation based on the language profile.
+ */
+class Library {
+  constructor({ settings, state, queue, tools, logger = console, persistNow = () => {}, kick = () => {} }) {
+    this.settings = settings;
+    this.state = state;
+    this.queue = queue;
+    this.tools = tools;
+    this.logger = logger;
+    this.persistNow = persistNow;
+    this.kick = kick;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Titles
+  // ---------------------------------------------------------------------------
+
+  upsertTitle(input) {
+    if (!input || typeof input !== 'object' || typeof input.sourceId !== 'string' || !input.sourceId) return null;
+    const existing = this.state.titles[input.sourceId] ?? null;
+    const mappings = this.settings.getPathMappings();
+    const arrPath = typeof input.path === 'string' && input.path ? input.path : existing?.arrPath ?? null;
+    const mappedPath = arrPath ? normalizePath(mapArrPath(arrPath, mappings)) : existing?.path ?? null;
+    const now = new Date().toISOString();
+    const title = {
+      id: input.sourceId,
+      source: input.source ?? existing?.source ?? 'sonarr',
+      arrId: input.arrId ?? existing?.arrId ?? null,
+      kind: input.kind ?? existing?.kind ?? (input.source === 'radarr' ? 'movie' : 'series'),
+      title: input.title || existing?.title || input.sourceId,
+      year: input.year ?? existing?.year ?? null,
+      tvdbId: input.tvdbId ?? existing?.tvdbId ?? null,
+      tmdbId: input.tmdbId ?? existing?.tmdbId ?? null,
+      imdbId: input.imdbId ?? existing?.imdbId ?? null,
+      path: mappedPath,
+      arrPath,
+      overview: input.overview ?? existing?.overview ?? null,
+      genres: Array.isArray(input.genres) ? input.genres : existing?.genres ?? [],
+      images: Array.isArray(input.images) ? input.images : existing?.images ?? [],
+      originalLanguage: input.originalLanguage ?? existing?.originalLanguage ?? null,
+      context: existing?.context ?? null,
+      files: existing?.files ?? {},
+      addedAt: existing?.addedAt ?? now,
+      updatedAt: now,
+      lastEventAt: now,
+    };
+    this.state.titles[title.id] = title;
+    return title;
+  }
+
+  parseSeasonEpisode(...texts) {
+    for (const text of texts) {
+      if (typeof text !== 'string') continue;
+      const match = /S(\d{1,2})[ ._-]*E(\d{1,3})/i.exec(text);
+      if (match) return { seasonNumber: Number(match[1]), episodeNumber: Number(match[2]) };
+    }
+    return { seasonNumber: null, episodeNumber: null };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Files
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Register a file reported by the Sonarr/Radarr API without probing it.
+   * The file appears in the title immediately (scanned: false); tracks and
+   * selection are filled in by Rescan title / webhook events, which avoids
+   * probing every file in a large library during a title sync.
+   */
+  upsertFileMetadata(title, meta) {
+    if (!title || !meta || typeof meta !== 'object') return null;
+    const rawPath = typeof meta.path === 'string' ? meta.path : '';
+    const mappings = this.settings.getPathMappings();
+    const mappedPath = rawPath ? normalizePath(mapArrPath(rawPath, mappings)) : '';
+    if (!mappedPath) return null;
+    const existing = Object.values(title.files || {}).find((file) => file.path === mappedPath) ?? null;
+    const now = new Date().toISOString();
+    const parsed = this.parseSeasonEpisode(meta.relativePath, mappedPath);
+    const seasonNumber = meta.seasonNumber ?? parsed.seasonNumber ?? existing?.seasonNumber ?? null;
+    const episodeNumber = meta.episodeNumber ?? parsed.episodeNumber ?? existing?.episodeNumber ?? null;
+    const episodeTitle = meta.episodeTitle ?? existing?.episodeTitle ?? null;
+    let stat = null;
+    try {
+      const candidate = fs.statSync(mappedPath);
+      if (candidate.isFile()) stat = candidate;
+    } catch {
+      stat = null;
+    }
+    const exists = Boolean(stat);
+    const fileId = existing?.id ?? fileIdFor(mappedPath);
+    const wasScanned = Boolean(existing && (
+      existing.scanned === true
+      || existing.lastScannedAt
+      || (Array.isArray(existing.tracks) && existing.tracks.length > 0)
+    ));
+    if (existing && existing.scanned === false && wasScanned) existing.scanned = true;
+    const file = {
+      id: fileId,
+      path: mappedPath,
+      arrPath: rawPath || existing?.arrPath || mappedPath,
+      relativePath: meta.relativePath ? normalizePath(meta.relativePath) : (existing?.relativePath ?? null),
+      arrFileId: meta.arrFileId ?? existing?.arrFileId ?? null,
+      seasonNumber,
+      episodeNumber,
+      episodeTitle,
+      episodeLabel: episodeLabel(seasonNumber, episodeNumber, episodeTitle) || existing?.episodeLabel || '',
+      exists,
+      scanned: wasScanned,
+      tracks: Array.isArray(existing?.tracks) ? existing.tracks : [],
+      hasTargetSub: existing?.hasTargetSub ?? false,
+      manualTrackId: existing?.manualTrackId ?? null,
+      selectedTrackId: existing?.selectedTrackId ?? null,
+      selectedSource: existing?.selectedSource ?? null,
+      selectionReason: existing?.selectionReason ?? (exists ? 'not-scanned' : 'file-missing'),
+      error: exists ? (existing?.error ?? null) : 'File not found on disk (check media mounts and path mappings)',
+      lastScannedAt: existing?.lastScannedAt ?? null,
+      mtimeMs: existing?.mtimeMs ?? stat?.mtimeMs ?? null,
+      size: existing?.size ?? stat?.size ?? (Number.isFinite(meta.size) ? meta.size : null),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    if (existing && existing.id !== file.id) delete title.files[existing.id];
+    title.files[file.id] = file;
+    title.updatedAt = now;
+    return file;
+  }
+
+  async upsertFileFromMeta(title, meta, { mapped = false, inspectDialogue = true } = {}) {
+    if (!title || !meta || typeof meta !== 'object') return null;
+    const rawPath = typeof meta.path === 'string' ? meta.path : '';
+    const mappings = this.settings.getPathMappings();
+    const mappedPath = rawPath
+      ? normalizePath(mapped ? rawPath : mapArrPath(rawPath, mappings))
+      : '';
+    if (!mappedPath) return null;
+
+    const existing = Object.values(title.files || {}).find((file) => (
+      (meta.arrFileId != null && file.arrFileId === meta.arrFileId && file.path === mappedPath)
+      || file.path === mappedPath
+    )) ?? null;
+
+    const now = new Date().toISOString();
+    const parsed = this.parseSeasonEpisode(meta.relativePath, mappedPath);
+    const seasonNumber = Number.isFinite(meta.seasonNumber)
+      ? meta.seasonNumber
+      : (parsed.seasonNumber ?? existing?.seasonNumber ?? null);
+    const episodeNumber = Number.isFinite(meta.episodeNumber)
+      ? meta.episodeNumber
+      : (parsed.episodeNumber ?? existing?.episodeNumber ?? null);
+    const episodeTitle = meta.episodeTitle ?? existing?.episodeTitle ?? null;
+    const fileId = existing?.id ?? fileIdFor(mappedPath);
+    const file = {
+      id: fileId,
+      path: mappedPath,
+      arrPath: rawPath || existing?.arrPath || mappedPath,
+      relativePath: meta.relativePath ? normalizePath(meta.relativePath) : (existing?.relativePath ?? null),
+      arrFileId: meta.arrFileId ?? existing?.arrFileId ?? null,
+      seasonNumber,
+      episodeNumber,
+      episodeTitle,
+      episodeLabel: episodeLabel(seasonNumber, episodeNumber, episodeTitle) || existing?.episodeLabel || '',
+      exists: false,
+      scanned: false,
+      tracks: [],
+      hasTargetSub: false,
+      manualTrackId: existing?.manualTrackId ?? null,
+      selectedTrackId: existing?.selectedTrackId ?? null,
+      selectedSource: existing?.selectedSource ?? null,
+      selectionReason: existing?.selectionReason ?? null,
+      error: null,
+      lastScannedAt: null,
+      mtimeMs: null,
+      size: null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    if (existing && existing.id !== file.id) delete title.files[existing.id];
+
+    try {
+      const stat = fs.statSync(mappedPath);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      file.exists = true;
+      file.mtimeMs = stat.mtimeMs;
+      file.size = stat.size;
+    } catch (error) {
+      file.exists = false;
+      file.error = error.code === 'ENOENT'
+        ? 'File not found on disk (check media mounts and path mappings)'
+        : error.message;
+    }
+
+    if (file.exists) {
+      try {
+        const probed = await probeVideoFile(mappedPath, this.tools, { inspectDialogue });
+        file.tracks = probed.tracks;
+        file.mtimeMs = probed.mtimeMs;
+        file.size = probed.size;
+        file.error = null;
+      } catch (error) {
+        file.tracks = [];
+        file.error = errorText(error);
+      }
+    }
+    file.scanned = file.exists === true;
+    file.lastScannedAt = now;
+    file.updatedAt = now;
+    title.files[file.id] = file;
+    title.updatedAt = now;
+    return file;
+  }
+
+  /**
+   * Fast bulk scan for metadata-imported files: ffprobe + sibling sidecars
+   * without extracting ASS streams for dialogue heuristics. Fills tracks and
+   * target/subtitle selection for display and manual queuing, but does not
+   * enqueue automatic backlog translation jobs.
+   */
+  async scanFileFast(title, file, { force = false, signal = null } = {}) {
+    if (!title || !file || !file.path) return file;
+    if (signal?.aborted) throw createCancelledError();
+    if (!force && file.scanned !== false) return file;
+    const now = new Date().toISOString();
+    // Probe into a local snapshot first. Cancellation (or any abort race)
+    // must leave the stored file untouched so it stays unscanned and can be
+    // retried, and a cancelled force-rescan keeps its previous good tracks.
+    let snapshot;
+    try {
+      const stat = fs.statSync(file.path);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      const probed = await probeVideoFile(file.path, this.tools, { inspectDialogue: false, signal });
+      snapshot = {
+        exists: true,
+        tracks: probed.tracks,
+        mtimeMs: probed.mtimeMs,
+        size: probed.size,
+        error: null,
+      };
+    } catch (error) {
+      if (isCancelledError(error, signal)) throw createCancelledError();
+      snapshot = {
+        exists: error.code !== 'ENOENT' && fs.existsSync(file.path),
+        tracks: [],
+        mtimeMs: file.mtimeMs ?? null,
+        size: file.size ?? null,
+        error: error.code === 'ENOENT'
+          ? 'File not found on disk (check media mounts and path mappings)'
+          : errorText(error),
+      };
+    }
+    if (signal?.aborted) throw createCancelledError();
+
+    file.exists = snapshot.exists;
+    file.tracks = snapshot.tracks;
+    file.mtimeMs = snapshot.mtimeMs;
+    file.size = snapshot.size;
+    file.error = snapshot.error;
+    const profile = this.settings.getLanguageProfile();
+    const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+    file.hasTargetSub = hasTargetSubtitle(tracks, profile.targetLang);
+    if (file.hasTargetSub) {
+      file.selectedTrackId = null;
+      file.selectedSource = null;
+      file.selectionReason = 'target-subtitle-present';
+    } else {
+      const manual = file.manualTrackId
+        ? tracks.find((track) => track.id === file.manualTrackId && track.translatable)
+        : null;
+      if (!manual && file.manualTrackId) file.manualTrackId = null;
+      let selected = manual;
+      let source = manual ? 'manual' : null;
+      let reason = null;
+      if (!selected) {
+        const choice = selectSourceTrack(tracks, profile);
+        if (choice.action === 'translate') {
+          selected = choice.track;
+          source = 'auto';
+        } else {
+          reason = choice.reason || 'no-source-track';
+        }
+      }
+      file.selectedTrackId = selected?.id ?? null;
+      file.selectedSource = source;
+      file.selectionReason = reason;
+    }
+    file.scanned = true;
+    file.lastScannedAt = now;
+    file.updatedAt = now;
+    title.updatedAt = now;
+    return file;
+  }
+
+  async reprobeFile(file) {
+    if (!file) return file;
+    try {
+      const stat = fs.statSync(file.path);
+      if (!stat.isFile()) throw new Error('not a regular file');
+      file.exists = true;
+      const probed = await probeVideoFile(file.path, this.tools);
+      file.tracks = probed.tracks;
+      file.mtimeMs = probed.mtimeMs;
+      file.size = probed.size;
+      file.error = null;
+    } catch (error) {
+      file.tracks = [];
+      file.exists = error.code !== 'ENOENT' && fs.existsSync(file.path);
+      file.error = error.code === 'ENOENT'
+        ? 'File not found on disk (check media mounts and path mappings)'
+        : errorText(error);
+    }
+    file.lastScannedAt = new Date().toISOString();
+    return file;
+  }
+
+  relativeTo(folder, filePath) {
+    const rel = path.relative(normalizePath(folder), normalizePath(filePath));
+    return normalizePath(rel);
+  }
+
+  async scanTitleFolder(title, { folder = title.path, inspectDialogue = true } = {}) {
+    if (!title || !title.path || !folder) return 0;
+    const root = normalizePath(folder);
+    let stat;
+    try {
+      stat = fs.statSync(root);
+    } catch {
+      return 0;
+    }
+    let videos = [];
+    if (stat.isFile()) {
+      videos = [root];
+    } else if (stat.isDirectory()) {
+      videos = findVideoFiles(root).map((entry) => normalizePath(entry));
+    }
+    const foundPaths = new Set();
+    for (const videoPath of videos) {
+      const relativePath = this.relativeTo(root, videoPath);
+      const parsed = this.parseSeasonEpisode(relativePath, videoPath);
+      const existing = Object.values(title.files || {}).find((file) => file.path === videoPath);
+      const meta = {
+        arrFileId: existing?.arrFileId ?? null,
+        path: videoPath,
+        relativePath: existing?.relativePath ?? relativePath,
+        seasonNumber: parsed.seasonNumber ?? existing?.seasonNumber ?? null,
+        episodeNumber: parsed.episodeNumber ?? existing?.episodeNumber ?? null,
+        episodeTitle: existing?.episodeTitle ?? null,
+      };
+      const file = await this.upsertFileFromMeta(title, meta, { mapped: true, inspectDialogue });
+      if (file) foundPaths.add(file.path);
+    }
+    const rootPrefix = root.endsWith('/') ? root : `${root}/`;
+    for (const file of Object.values(title.files || {})) {
+      const inScope = file.path === root || file.path.startsWith(rootPrefix);
+      if (inScope && !foundPaths.has(file.path)) {
+        delete title.files[file.id];
+        this.queue.removeForFile(file.path, { reason: 'Media file is no longer on disk' });
+      }
+    }
+    title.updatedAt = new Date().toISOString();
+    return foundPaths.size;
+  }
+
+  async refreshTitle(id) {
+    const title = this.state.titles[id];
+    if (!title) throw httpError(404, 'Title not found');
+    if (!title.path) throw httpError(400, 'Title has no folder path');
+    let stat;
+    try {
+      stat = fs.statSync(title.path);
+    } catch {
+      throw httpError(400, `Title folder is not accessible: ${title.path}`);
+    }
+    if (stat.isFile()) {
+      await this.upsertFileFromMeta(title, {
+        path: title.path,
+        relativePath: path.basename(title.path),
+        seasonNumber: null,
+        episodeNumber: null,
+      }, { mapped: true });
+    } else {
+      await this.scanTitleFolder(title, { folder: title.path });
+    }
+    this.evaluateTitle(title, { autoQueue: true });
+    this.persistNow();
+    this.kick();
+    return Object.keys(title.files || {}).length;
+  }
+
+  findTitleForFile(filePath) {
+    let best = null;
+    for (const title of Object.values(this.state.titles)) {
+      for (const file of Object.values(title.files || {})) {
+        if (file.path === filePath) return { title, file };
+      }
+      if (title.path) {
+        const titlePath = normalizePath(title.path);
+        const prefix = titlePath.endsWith('/') ? titlePath : `${titlePath}/`;
+        if ((filePath === titlePath || filePath.startsWith(prefix))
+          && (!best || titlePath.length > normalizePath(best.title.path).length)) {
+          best = { title, file: null };
+        }
+      }
+    }
+    return best;
+  }
+
+  async rescanMappedPath(rawPath, { warnings = [] } = {}) {
+    if (typeof rawPath !== 'string' || !rawPath.trim()) return 0;
+    const mappings = this.settings.getPathMappings();
+    let target = normalizePath(mapArrPath(rawPath, mappings));
+    if (!target) return 0;
+
+    const ext = path.extname(target).slice(1).toLowerCase();
+    if (SUBTITLE_EXTENSIONS.has(ext)) {
+      // Bazarr may report the subtitle path instead of the video path.
+      const dir = path.posix.dirname(target);
+      const subName = path.posix.basename(target);
+      let resolved = null;
+      try {
+        for (const name of fs.readdirSync(dir)) {
+          const candidateExt = path.extname(name).slice(1).toLowerCase();
+          if (!VIDEO_EXTENSIONS.has(candidateExt)) continue;
+          const base = path.posix.basename(name, path.extname(name));
+          if (isSidecarOf(subName, base)) {
+            resolved = path.posix.join(dir, name);
+            break;
+          }
+        }
+      } catch {
+        resolved = null;
+      }
+      if (!resolved) {
+        warnings.push(`no video file found for subtitle ${path.posix.basename(target)}`);
+        return 0;
+      }
+      target = resolved;
+    }
+
+    let stat = null;
+    try {
+      stat = fs.statSync(target);
+    } catch {
+      stat = null;
+    }
+
+    let touched = 0;
+    if (stat && stat.isDirectory()) {
+      const matching = Object.values(this.state.titles).filter((title) => {
+        if (!title.path) return false;
+        const titlePath = normalizePath(title.path);
+        return titlePath === target
+          || titlePath.startsWith(`${target}/`)
+          || target.startsWith(`${titlePath}/`);
+      });
+      if (matching.length > 0) {
+        for (const title of matching) {
+          const titlePath = normalizePath(title.path);
+          const folder = target.startsWith(`${titlePath}/`) ? target : titlePath;
+          // Bazarr only needs track/sidecar detection; full ASS dialogue
+          // extraction here can block the webhook queue for minutes on a
+          // large series folder.
+          await this.scanTitleFolder(title, { folder, inspectDialogue: false });
+          this.evaluateTitle(title);
+          touched += 1;
+        }
+        return touched;
+      }
+      // No direct title match: probe any known video files inside the folder.
+      for (const videoPath of findVideoFiles(target).map((entry) => normalizePath(entry))) {
+        const info = this.findTitleForFile(videoPath);
+        if (!info) continue;
+        const relativePath = this.relativeTo(info.title.path || target, videoPath);
+        const parsed = this.parseSeasonEpisode(relativePath, videoPath);
+        await this.upsertFileFromMeta(info.title, {
+          path: videoPath,
+          relativePath,
+          seasonNumber: parsed.seasonNumber,
+          episodeNumber: parsed.episodeNumber,
+        }, { mapped: true, inspectDialogue: false });
+        this.evaluateTitle(info.title);
+        touched += 1;
+      }
+      if (touched === 0) warnings.push(`no known title matches ${path.posix.basename(target)}`);
+      return touched;
+    }
+
+    if (!stat) {
+      warnings.push(`path not found: ${path.posix.basename(target)}`);
+      return 0;
+    }
+
+    const info = this.findTitleForFile(target);
+    if (!info) {
+      warnings.push(`no known title matches ${path.posix.basename(target)}`);
+      return 0;
+    }
+    const existing = info.file;
+    const relativePath = existing?.relativePath
+      || this.relativeTo(info.title.path || path.posix.dirname(target), target);
+    const parsed = this.parseSeasonEpisode(relativePath, target);
+    await this.upsertFileFromMeta(info.title, {
+      arrFileId: existing?.arrFileId ?? null,
+      path: target,
+      relativePath,
+      seasonNumber: existing?.seasonNumber ?? parsed.seasonNumber,
+      episodeNumber: existing?.episodeNumber ?? parsed.episodeNumber,
+      episodeTitle: existing?.episodeTitle ?? null,
+    }, { mapped: true, inspectDialogue: false });
+    this.evaluateTitle(info.title);
+    return 1;
+  }
+
+  hasTargetSidecarOnDisk(videoPath, targetLang) {
+    const targetKey = languageProfileKey(String(targetLang ?? '').trim());
+    if (!targetKey) return false;
+    const dir = path.dirname(videoPath);
+    const base = path.basename(videoPath, path.extname(videoPath));
+    let siblings = [];
+    try {
+      siblings = fs.readdirSync(dir);
+    } catch {
+      return false;
+    }
+    for (const name of siblings) {
+      if (!isSidecarOf(name, base)) continue;
+      const ext = path.extname(name).slice(1).toLowerCase();
+      if (!SUBTITLE_EXTENSIONS.has(ext)) continue;
+      const token = sidecarLanguageToken(name, base);
+      const mapped = fromTag(token, { extended: true });
+      if (mapped?.code && languageProfileKey(mapped.code) === targetKey) return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Evaluation and queue adaptation
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Recompute per-file target detection and track selection, adapt the queue,
+   * and (when enabled) queue context + translation for missing target subs.
+   */
+  evaluateTitle(title, { kick = true, autoQueue = false, autoQueuePaths = null } = {}) {
+    if (!title) return;
+    const profile = this.settings.getLanguageProfile();
+    const queueSettings = this.settings.getQueueSettings();
+    const now = new Date().toISOString();
+    const allowAutoQueue = (file) => autoQueue && (!autoQueuePaths || autoQueuePaths.has(file.path));
+    let needsTranslation = false;
+    let hasUnscanned = false;
+
+    for (const file of Object.values(title.files || {})) {
+      if (!file || !file.path) continue;
+      if (file.scanned === false) {
+        hasUnscanned = true;
+        file.hasTargetSub = false;
+        file.selectedTrackId = null;
+        file.selectedSource = null;
+        file.selectionReason = file.exists ? 'not-scanned' : 'file-missing';
+        continue;
+      }
+      if (!file.exists) {
+        file.hasTargetSub = false;
+        file.selectedTrackId = null;
+        file.selectedSource = null;
+        file.selectionReason = 'file-missing';
+        this.queue.removeForFile(file.path, { reason: 'Media file is missing on disk' });
+        continue;
+      }
+      const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+      const hasTarget = hasTargetSubtitle(tracks, profile.targetLang);
+      file.hasTargetSub = hasTarget;
+      if (hasTarget) {
+        file.selectedTrackId = null;
+        file.selectedSource = null;
+        file.selectionReason = 'target-subtitle-present';
+        this.queue.removeForFile(file.path, { reason: 'Target-language subtitle is already present' });
+        continue;
+      }
+
+      const manualTrack = file.manualTrackId
+        ? tracks.find((track) => track.id === file.manualTrackId && track.translatable)
+        : null;
+      if (!manualTrack && file.manualTrackId) file.manualTrackId = null;
+
+      let selected = manualTrack;
+      let source = manualTrack ? 'manual' : null;
+      let reason = null;
+      if (!selected) {
+        const choice = selectSourceTrack(tracks, profile);
+        if (choice.action === 'translate') {
+          selected = choice.track;
+          source = 'auto';
+        } else {
+          reason = choice.reason || 'no-source-track';
+        }
+      }
+      file.selectedTrackId = selected?.id ?? null;
+      file.selectedSource = source;
+      file.selectionReason = reason;
+
+      if (!selected) {
+        const removalReason = reason === 'no-source-track'
+          ? 'No source-language subtitle track available'
+          : (reason === 'no-target-language' ? 'No target language configured' : 'No subtitle track to translate');
+        this.queue.removeForFile(file.path, { reason: removalReason });
+        continue;
+      }
+
+      needsTranslation = true;
+      const active = this.queue.findActiveForFile(file.path);
+      if (active && !active.cancelRequested) {
+        if (active.trackId !== selected.id) {
+          if (active.state === 'queued') {
+            if (!active.manual) {
+              active.trackId = selected.id;
+              active.trackLabel = trackLabel(selected);
+              active.progress = { ...active.progress, message: 'Queued' };
+              this.queue.save();
+            }
+          } else if (active.state === 'running' && !active.manual) {
+            this.queue.removeForFile(file.path, { reason: 'Track selection changed' });
+            if (queueSettings.autoTranslate && allowAutoQueue(file)) {
+              this.queue.enqueueTranslate({
+                titleId: title.id,
+                titleName: title.title,
+                kind: title.kind,
+                filePath: file.path,
+                episodeLabel: file.episodeLabel || null,
+                trackId: selected.id,
+                trackLabel: trackLabel(selected),
+                manual: Boolean(file.manualTrackId && selected.id === file.manualTrackId),
+              });
+            }
+          }
+        }
+      } else if (queueSettings.autoTranslate && allowAutoQueue(file)) {
+        this.queue.enqueueTranslate({
+          titleId: title.id,
+          titleName: title.title,
+          kind: title.kind,
+          filePath: file.path,
+          episodeLabel: file.episodeLabel || null,
+          trackId: selected.id,
+          trackLabel: trackLabel(selected),
+          manual: Boolean(file.manualTrackId && selected.id === file.manualTrackId),
+        });
+      }
+    }
+
+    if (!needsTranslation && !hasUnscanned) {
+      const activeContext = this.queue.findActiveContext(title.id);
+      if (activeContext && !activeContext.manual) {
+        this.queue.removeContextForTitle(title.id, {
+          reason: 'Target-language subtitle is already present',
+        });
+      }
+    } else if (autoQueue && queueSettings.autoContext && needsTranslation && !title.context?.profile) {
+      if (!this.queue.findActiveContext(title.id)) {
+        this.queue.enqueueContext({
+          titleId: title.id,
+          titleName: title.title,
+          kind: title.kind,
+        });
+      }
+    }
+
+    title.updatedAt = now;
+    if (kick) this.kick();
+  }
+
+  /** Subtitle tracks to sample for context generation. */
+  sampleTracksForTitle(title, profile) {
+    const tracks = [];
+    const seen = new Set();
+    for (const file of Object.values(title.files || {})) {
+      if (!file.exists) continue;
+      const fileTracks = Array.isArray(file.tracks) ? file.tracks : [];
+      let chosen = file.selectedTrackId
+        ? fileTracks.find((track) => track.id === file.selectedTrackId && track.translatable)
+        : null;
+      if (!chosen) {
+        const choice = selectSourceTrack(fileTracks, profile);
+        if (choice.action === 'translate') chosen = choice.track;
+      }
+      if (!chosen) chosen = fileTracks.find((track) => track.translatable) ?? null;
+      if (chosen && !seen.has(chosen.id)) {
+        seen.add(chosen.id);
+        tracks.push(chosen);
+      }
+    }
+    return tracks;
+  }
+
+  // ---------------------------------------------------------------------------
+  // User queue actions
+  // ---------------------------------------------------------------------------
+
+  queueTranslation(titleId, fileId, trackId) {
+    const title = this.state.titles[titleId];
+    if (!title) throw httpError(404, 'Title not found');
+    const file = title.files?.[fileId] ?? Object.values(title.files || {}).find((entry) => entry.id === fileId);
+    if (!file) throw httpError(404, 'File not found');
+    if (!file.exists) throw httpError(400, 'Media file does not exist on disk');
+    if (file.scanned === false) throw httpError(400, 'File has not been scanned yet. Use Rescan title first.');
+    if (typeof trackId !== 'string' || !trackId) throw httpError(400, 'trackId is required');
+    const track = (file.tracks || []).find((entry) => entry.id === trackId);
+    if (!track) throw httpError(404, 'Track not found');
+    if (!track.translatable) throw httpError(400, track.reason || 'Track cannot be translated');
+    const targetLang = this.settings.getLanguageProfile().targetLang;
+    if (file.hasTargetSub || hasTargetSubtitle(file.tracks, targetLang)) {
+      throw httpError(400, 'Target-language subtitle already exists for this file');
+    }
+
+    file.manualTrackId = track.id;
+    file.selectedTrackId = track.id;
+    file.selectedSource = 'manual';
+    file.selectionReason = null;
+    title.updatedAt = new Date().toISOString();
+
+    const result = this.queue.enqueueTranslate({
+      titleId: title.id,
+      titleName: title.title,
+      kind: title.kind,
+      filePath: file.path,
+      episodeLabel: file.episodeLabel || null,
+      trackId: track.id,
+      trackLabel: trackLabel(track),
+      manual: true,
+    });
+    result.job.manual = true;
+    if (result.job.trackId !== track.id) {
+      result.job.trackId = track.id;
+      result.job.trackLabel = trackLabel(track);
+    }
+    this.persistNow();
+    this.kick();
+    return { jobId: result.job.id, created: result.created };
+  }
+
+  queueContext(titleId) {
+    const title = this.state.titles[titleId];
+    if (!title) throw httpError(404, 'Title not found');
+    const result = this.queue.enqueueContext({
+      titleId: title.id,
+      titleName: title.title,
+      kind: title.kind,
+      manual: true,
+    });
+    this.persistNow();
+    this.kick();
+    return {
+      jobId: result.job.id,
+      queued: result.created,
+      reason: result.created ? null : 'already-queued',
+    };
+  }
+
+  saveContext(titleId, profile) {
+    const title = this.state.titles[titleId];
+    if (!title) throw httpError(404, 'Title not found');
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+      throw httpError(400, 'invalid context profile');
+    }
+    const now = new Date().toISOString();
+    const targetLang = this.settings.getLanguageProfile().targetLang;
+    const normalized = normalizeContextProfile({
+      ...profile,
+      targetLang: profile.targetLang || targetLang || null,
+      updatedAt: now,
+    });
+    this.queue.removeContextForTitle(titleId, { reason: 'Context was edited manually' });
+    title.context = {
+      profile: normalized,
+      updatedAt: now,
+      generatedAt: title.context?.generatedAt ?? null,
+      metadata: title.context?.metadata ?? null,
+    };
+    title.updatedAt = now;
+    this.persistNow();
+    return titleId;
+  }
+}
+
+module.exports = { Library, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS };

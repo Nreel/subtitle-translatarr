@@ -1,0 +1,613 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+
+const { isVideoFile, probeSubtitles, extractStream } = require('./ffmpeg');
+const { fromTag, variantFromTitle, detectLanguage } = require('./lang');
+const { isSidecarOf, sidecarLanguageToken } = require('./naming');
+const subtitle = require('./subtitle');
+const { normalizeSourceLanguages, languageProfileKey } = require('./language-profile');
+const { createCancelledError, isCancelledError } = require('./util');
+
+const SIDECAR_FORMAT = { srt: 'srt', ass: 'ass', ssa: 'ass', vtt: 'vtt' };
+const POSITIVE_DIALOGUE_TOKENS = new Set(['dialog', 'dialogue']);
+const NEGATIVE_DIALOGUE_TOKENS = new Set([
+  'signs', 'sign', 'songs', 'song', 'karaoke', 'typesetting', 'typeset',
+  'forced', 'commentary', 'credits', 'credit', 'op', 'ed', 'ncop', 'nced',
+]);
+const DIALOGUE_STYLE = /default|dialog|main|talk|speech/i;
+const NON_DIALOGUE_STYLE = /sign|song|karaoke|typeset|op|ed|title|credit|note/i;
+const SAMPLE_STYLE = /default|dialog|main|talk/i;
+const MAX_SAMPLE_LINE_CHARS = 500;
+
+/** True/false when filename/title hints at the track type, null when unknown. */
+function classifyDialogueHints(track) {
+  const text = `${track?.fileName ?? ''} ${track?.title ?? ''}`.toLowerCase();
+  const tokens = text.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.some((token) => POSITIVE_DIALOGUE_TOKENS.has(token))) return true;
+  if (tokens.some((token) => NEGATIVE_DIALOGUE_TOKENS.has(token))) return false;
+  return null;
+}
+
+/** Classify an ASS subtitle as dialogue (true) or signs/songs/etc. (false). */
+function detectAssDialogue(text) {
+  const parsed = subtitle.parse(text, 'ass');
+  if (parsed.events.length === 0) return null;
+  let dialogueCount = 0;
+  let nonDialogueCount = 0;
+  for (const event of parsed.events) {
+    const style = String(event.style ?? '').trim();
+    if (!style || DIALOGUE_STYLE.test(style)) {
+      dialogueCount += 1;
+    } else if (NON_DIALOGUE_STYLE.test(style)) {
+      nonDialogueCount += 1;
+    } else {
+      dialogueCount += 1;
+    }
+  }
+  return dialogueCount > 0 && dialogueCount >= nonDialogueCount;
+}
+
+function embeddedLanguage(stream) {
+  const tag = stream.languageTag ?? null;
+  const title = stream.title ?? null;
+  const mapped = fromTag(tag, { extended: true });
+  if (mapped?.code) {
+    const code = mapped.code === 'ZH' ? variantFromTitle(title) ?? mapped.code : mapped.code;
+    return { code, tag, origin: 'embedded' };
+  }
+  const variant = variantFromTitle(title);
+  if (variant) return { code: variant, tag, origin: 'embedded' };
+  if (mapped && mapped.code === null) {
+    return { code: null, tag, origin: 'embedded', unsupportedTag: tag };
+  }
+  return null;
+}
+
+function sidecarLanguage(token) {
+  const tag = token ?? null;
+  const mapped = fromTag(tag, { extended: true });
+  const language = { code: mapped?.code ?? null, tag, origin: 'filename' };
+  if (mapped && mapped.code === null) language.unsupportedTag = tag;
+  return language;
+}
+
+function unsupportedReason(track) {
+  if (track.kind === 'image') {
+    return `image-based subtitles (${track.codec}) are bitmap tracks; translating them needs OCR, which Subtitle Translator does not do`;
+  }
+  if (track.kind === 'unsupported') {
+    return `subtitle codec ${track.codec} is not a text format Subtitle Translator can read`;
+  }
+  return null;
+}
+
+async function extractAssText(track, tools, signal) {
+  if (signal?.aborted) throw createCancelledError();
+  if (track.source === 'sidecar') {
+    try {
+      return fs.readFileSync(track.path, 'utf8');
+    } catch {
+      return null;
+    }
+  }
+  if (!tools?.ffmpeg) return null;
+  const temp = path.join(
+    os.tmpdir(),
+    `translatarr-dialogue-${process.pid}-${crypto.randomBytes(6).toString('hex')}.ass`,
+  );
+  try {
+    await extractStream(track.videoPath, track, temp, tools, { signal });
+    return fs.readFileSync(temp, 'utf8');
+  } catch (error) {
+    if (isCancelledError(error, signal)) throw error;
+    return null;
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+/**
+ * Probe one video file for embedded subtitle streams and sibling sidecars.
+ * Throws when the video itself is missing or unreadable; unreadable sidecars
+ * and dialogue extraction failures are ignored.
+ */
+async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialogue = true } = {}) {
+  void cacheDir;
+  if (signal?.aborted) throw createCancelledError();
+  const stat = fs.statSync(videoPath);
+  const fileName = path.basename(videoPath);
+  const dir = path.dirname(videoPath);
+  const base = path.basename(videoPath, path.extname(videoPath));
+
+  const streams = await probeSubtitles(videoPath, tools, { signal });
+  const embedded = streams
+    .slice()
+    .sort((a, b) => a.ordinal - b.ordinal)
+    .map((stream) => {
+      const kind = stream.kind === 'image' ? 'image' : stream.kind === 'text' ? 'embedded' : 'unsupported';
+      const track = {
+        id: `${videoPath}::s${stream.ordinal}`,
+        videoPath,
+        kind,
+        source: 'embedded',
+        fileName,
+        ordinal: stream.ordinal,
+        streamIndex: stream.streamIndex,
+        codec: stream.codec,
+        format: stream.format ?? null,
+        languageTag: stream.languageTag ?? null,
+        title: stream.title ?? null,
+        language: embeddedLanguage(stream),
+        translatable: kind === 'embedded',
+        reason: null,
+        dialogue: null,
+        order: 0,
+      };
+      track.reason = unsupportedReason(track);
+      return track;
+    });
+
+  let siblings = [];
+  try {
+    siblings = fs.readdirSync(dir);
+  } catch {
+    siblings = [];
+  }
+  const sidecars = [];
+  for (const name of siblings) {
+    if (name.startsWith('.')) continue;
+    if (!isSidecarOf(name, base)) continue;
+    const format = SIDECAR_FORMAT[path.extname(name).slice(1).toLowerCase()];
+    if (!format) continue;
+    const sidecarPath = path.join(dir, name);
+    try {
+      if (!fs.statSync(sidecarPath).isFile()) continue;
+    } catch {
+      continue;
+    }
+    const token = sidecarLanguageToken(name, base);
+    sidecars.push({
+      id: `${videoPath}::f${name}`,
+      videoPath,
+      kind: 'sidecar',
+      source: 'sidecar',
+      fileName: name,
+      path: sidecarPath,
+      ordinal: null,
+      streamIndex: null,
+      codec: format,
+      format,
+      languageTag: token,
+      title: null,
+      language: sidecarLanguage(token),
+      translatable: true,
+      reason: null,
+      dialogue: null,
+      order: 0,
+    });
+  }
+  sidecars.sort((a, b) => {
+    const left = a.fileName.toLowerCase();
+    const right = b.fileName.toLowerCase();
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+  });
+
+  const tracks = [...embedded, ...sidecars].map((track, order) => ({ ...track, order }));
+
+  for (const track of tracks) {
+    if (signal?.aborted) throw createCancelledError();
+    track.dialogue = classifyDialogueHints(track);
+    if (track.dialogue !== null) continue;
+    if (!inspectDialogue) continue;
+    if (track.format !== 'ass' || !track.translatable) continue;
+    try {
+      const text = await extractAssText(track, tools, signal);
+      if (text !== null) track.dialogue = detectAssDialogue(text);
+    } catch (error) {
+      if (isCancelledError(error, signal)) throw error;
+      // Dialogue detection is best effort; keep null on parse/extract failure.
+    }
+    if (track.dialogue === undefined) track.dialogue = null;
+  }
+
+  if (signal?.aborted) throw createCancelledError();
+
+  return {
+    path: videoPath,
+    name: fileName,
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    tracks,
+  };
+}
+
+/** True when any track (including untranslatable ones) is already in targetLang. */
+function hasTargetSubtitle(tracks, targetLang) {
+  const key = languageProfileKey(String(targetLang ?? '').trim());
+  if (!key || !Array.isArray(tracks)) return false;
+  return tracks.some((track) => {
+    const code = track?.language?.code;
+    return Boolean(code) && languageProfileKey(code) === key;
+  });
+}
+
+function sortByOrder(tracks) {
+  return tracks
+    .map((track, index) => ({ track, index }))
+    .sort((a, b) => {
+      const left = Number.isFinite(a.track.order) ? a.track.order : 0;
+      const right = Number.isFinite(b.track.order) ? b.track.order : 0;
+      return left - right || a.index - b.index;
+    })
+    .map((entry) => entry.track);
+}
+
+/** Pure source-track selection for a language profile. */
+function selectSourceTrack(tracks, profile = {}) {
+  const list = Array.isArray(tracks) ? tracks : [];
+  const targetLang = String(profile?.targetLang ?? '').trim();
+  const targetKey = languageProfileKey(targetLang);
+  if (!targetKey) {
+    return { action: 'skip', reason: 'no-target-language', targetPresent: false, track: null, sourceLang: null };
+  }
+  if (hasTargetSubtitle(list, targetLang)) {
+    return { action: 'skip', reason: 'target-subtitle-present', targetPresent: true, track: null, sourceLang: null };
+  }
+
+  const priority = normalizeSourceLanguages(profile?.sourceLanguages);
+  for (const wanted of priority) {
+    const key = languageProfileKey(wanted);
+    const matches = list.filter((track) => {
+      if (!track || track.translatable === false) return false;
+      const code = track.language?.code;
+      return Boolean(code) && languageProfileKey(code) === key;
+    });
+    if (matches.length === 0) continue;
+
+    let pool = matches;
+    if (profile?.preferDialogue !== false) {
+      const dialogue = matches.filter((track) => track.dialogue === true);
+      if (dialogue.length > 0) {
+        pool = dialogue;
+      } else {
+        const unknown = matches.filter((track) => track.dialogue === null || track.dialogue === undefined);
+        if (unknown.length > 0) pool = unknown;
+      }
+    }
+    const track = sortByOrder(pool)[0];
+    return {
+      action: 'translate',
+      track,
+      sourceLang: wanted,
+      targetPresent: false,
+      candidates: matches.map((entry) => entry.id),
+    };
+  }
+
+  return { action: 'skip', reason: 'no-source-track', targetPresent: false, track: null, sourceLang: null };
+}
+
+function pad2(value) {
+  return String(Math.trunc(Number(value))).padStart(2, '0');
+}
+
+function isGiven(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+}
+
+/** "S01E02 - Title" when both numbers exist, "E02" when only the episode does. */
+function episodeLabel(seasonNumber, episodeNumber, title = null) {
+  if (!isGiven(episodeNumber)) return '';
+  const suffix = typeof title === 'string' && title.trim() ? ` - ${title.trim()}` : '';
+  if (isGiven(seasonNumber)) {
+    return `S${pad2(seasonNumber)}E${pad2(episodeNumber)}${suffix}`;
+  }
+  return `E${pad2(episodeNumber)}${suffix}`;
+}
+
+/**
+ * Recursively list video files under `folder` as absolute paths. Hidden
+ * entries are skipped, directories deeper than maxDepth are not entered, and
+ * unreadable directories yield no files instead of throwing.
+ */
+function findVideoFiles(folder, { maxDepth = 5, signal } = {}) {
+  if (signal?.aborted) throw new Error('cancelled');
+  const root = path.resolve(folder);
+  const files = [];
+  const walk = (dir, depth) => {
+    if (signal?.aborted) throw new Error('cancelled');
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (signal?.aborted) throw new Error('cancelled');
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) walk(full, depth + 1);
+        continue;
+      }
+      if (entry.isFile() && isVideoFile(entry.name)) files.push(full);
+    }
+  };
+  walk(root, 0);
+  return files.sort();
+}
+
+/** Loads subtitle tracks for translation, with mtime-keyed caching. */
+/**
+ * Extract just the first subtitle cues of an embedded track by streaming
+ * ffmpeg's SRT/ASS output to stdout and stopping the process as soon as enough
+ * cues arrived (or after a short timeout). This avoids demuxing the whole video
+ * file just to show a few preview lines.
+ */
+function streamEmbeddedPreview(videoPath, track, tools, {
+  maxCues = 10,
+  maxChars = 200_000,
+  timeoutMs = 15_000,
+  signal,
+} = {}) {
+  return new Promise((resolve) => {
+    if (!tools?.ffmpeg) {
+      resolve({ text: '', timedOut: false, error: tools?.error ?? 'ffmpeg not available' });
+      return;
+    }
+    const format = track.format ?? 'srt';
+    const muxer = format === 'vtt' ? 'webvtt' : format;
+    const args = [
+      '-hide_banner', '-loglevel', 'error',
+      '-i', videoPath,
+      '-map', `0:s:${track.ordinal}`,
+      '-f', muxer,
+      'pipe:1',
+    ];
+    let child;
+    try {
+      child = spawn(tools.ffmpeg, args, { windowsHide: true });
+    } catch (error) {
+      resolve({ text: '', timedOut: false, error: error.message });
+      return;
+    }
+    let out = '';
+    let settled = false;
+    let timedOut = false;
+    let complete = false;
+    let errorMessage = null;
+    let abortHandler = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (signal && abortHandler) {
+        try {
+          signal.removeEventListener('abort', abortHandler);
+        } catch {
+          // ignore
+        }
+        abortHandler = null;
+      }
+      try {
+        child.stdout?.removeAllListeners();
+        child.stderr?.removeAllListeners();
+        child.removeAllListeners();
+        child.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      resolve({ text: out, timedOut, error: errorMessage, complete });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      finish();
+    }, timeoutMs);
+    const countCues = (text) => (format === 'ass'
+      ? (text.match(/^Dialogue:/gm) ?? []).length
+      : (text.match(/\n\s*\n/g) ?? []).length);
+    child.stdout?.on('data', (chunk) => {
+      out += chunk.toString('utf8');
+      if (countCues(out) >= maxCues || out.length > maxChars) finish();
+    });
+    child.stderr?.on('data', () => {});
+    child.on('error', (error) => {
+      errorMessage = error.message;
+      finish();
+    });
+    child.on('close', () => {
+      complete = true;
+      finish();
+    });
+    if (signal) {
+      if (signal.aborted) finish();
+      else {
+        abortHandler = () => finish();
+        signal.addEventListener('abort', abortHandler, { once: true });
+      }
+    }
+  });
+}
+
+class TrackLoader {
+  constructor({ tools, cacheDir } = {}) {
+    this.tools = tools;
+    this.cacheDir = cacheDir;
+    this.cache = new Map();
+  }
+
+  cacheKey(track) {
+    let mtime = 0;
+    try {
+      const target = track.source === 'sidecar' ? track.path : track.videoPath;
+      mtime = fs.statSync(target).mtimeMs;
+    } catch {
+      mtime = 0;
+    }
+    return `${track.id}|${mtime}`;
+  }
+
+  async loadTrack(track, { signal, previewLines = 4 } = {}) {
+    if (signal?.aborted) throw new Error('cancelled');
+    const cacheKey = this.cacheKey(track);
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached;
+
+    if (!track.translatable) throw new Error(track.reason || 'track cannot be translated');
+
+    let text;
+    let format;
+    if (track.source === 'sidecar') {
+      format = track.format;
+      text = fs.readFileSync(track.path, 'utf8');
+    } else {
+      if (!this.tools?.ffmpeg) throw new Error(this.tools?.error ?? 'ffmpeg not available');
+      format = track.format ?? 'srt';
+      fs.mkdirSync(this.cacheDir, { recursive: true });
+      const ext = format === 'ass' ? 'ass' : format === 'vtt' ? 'vtt' : 'srt';
+      const temp = path.join(
+        this.cacheDir,
+        `extract-${crypto.randomBytes(8).toString('hex')}.${ext}`,
+      );
+      try {
+        text = await extractStream(track.videoPath, track, temp, this.tools, { signal });
+      } finally {
+        fs.rmSync(temp, { force: true });
+      }
+    }
+
+    const parsed = subtitle.parse(text, format);
+    const loaded = {
+      id: track.id,
+      format,
+      subtitle: parsed,
+      chars: subtitle.estimateChars(parsed),
+      preview: subtitle.preview(parsed, previewLines),
+      guess: detectLanguage(subtitle.preview(parsed, 12)),
+      empty: parsed.events.length === 0,
+    };
+    this.cache.set(cacheKey, loaded);
+    return loaded;
+  }
+
+  clearCache() {
+    this.cache.clear();
+  }
+
+  /**
+   * Preview a track: sidecars are read directly; embedded streams are streamed
+   * from ffmpeg until enough cues arrive (or until all lines for 0, the stream
+   * ends, or the time/byte budget is reached). `previewLines: 0` means all
+   * lines, otherwise the returned list is capped at the requested count.
+   */
+  async previewTrack(track, { signal, previewLines = 6, timeoutMs, maxChars } = {}) {
+    if (!track || !track.translatable) throw new Error(track?.reason || 'track cannot be previewed');
+    const requested = Number.isFinite(previewLines) ? Math.round(previewLines) : 6;
+    const limit = Math.max(0, requested);
+    const allLines = limit === 0;
+    const embedded = track.source !== 'sidecar';
+    let text;
+    let timedOut = false;
+    let complete = true;
+    if (!embedded) {
+      text = fs.readFileSync(track.path, 'utf8');
+    } else {
+      if (!this.tools?.ffmpeg) throw new Error(this.tools?.error ?? 'ffmpeg not available');
+      const effectiveTimeout = timeoutMs ?? (allLines
+        ? 60_000
+        : Math.min(60_000, Math.max(15_000, 15_000 + limit * 150)));
+      const effectiveMaxChars = maxChars ?? (allLines
+        ? 5_000_000
+        : Math.max(200_000, Math.min(5_000_000, limit * 1000)));
+      const streamed = await streamEmbeddedPreview(track.videoPath, track, this.tools, {
+        maxCues: allLines ? Infinity : Math.max(10, limit + 4),
+        maxChars: effectiveMaxChars,
+        timeoutMs: effectiveTimeout,
+        signal,
+      });
+      if (streamed.error && !streamed.text) throw new Error(streamed.error);
+      text = streamed.text;
+      timedOut = streamed.timedOut;
+      complete = Boolean(streamed.complete);
+    }
+    let parsed;
+    try {
+      parsed = subtitle.parse(text, track.format ?? 'srt');
+    } catch (error) {
+      if (!embedded || !text.trim()) throw error;
+      parsed = { events: [] };
+    }
+    const preview = subtitle.preview(parsed, allLines ? Infinity : limit);
+    return {
+      format: track.format ?? 'srt',
+      chars: embedded ? null : subtitle.estimateChars(parsed),
+      preview,
+      guess: detectLanguage(subtitle.preview(parsed, 12)),
+      empty: parsed.events.length === 0,
+      partial: embedded && !complete,
+      timedOut,
+      lineLimit: limit,
+    };
+  }
+
+  /**
+   * Collect unique subtitle lines across tracks, preferring dialogue-styled
+   * events, capped by line count and total characters. Tracks that fail to
+   * load are skipped.
+   */
+  async sampleLines(tracks, { maxLines = 400, maxChars = 12000, signal } = {}) {
+    const list = Array.isArray(tracks) ? tracks : [];
+    const lines = [];
+    const seen = new Set();
+    let chars = 0;
+
+    for (const track of list) {
+      if (signal?.aborted) throw new Error('cancelled');
+      if (lines.length >= maxLines) break;
+      let loaded;
+      try {
+        loaded = await this.loadTrack(track, { signal, previewLines: 0 });
+      } catch (error) {
+        if (signal?.aborted || error.message === 'cancelled') throw error;
+        continue;
+      }
+      if (signal?.aborted) throw new Error('cancelled');
+
+      const events = loaded.subtitle?.events ?? [];
+      const dialogueEvents = events.filter((event) => !event.style || SAMPLE_STYLE.test(String(event.style)));
+      const chosen = dialogueEvents.length > 0 ? dialogueEvents : events;
+      for (const event of chosen) {
+        for (const raw of event.lines) {
+          const line = String(raw ?? '').trim();
+          if (!line || line.length > MAX_SAMPLE_LINE_CHARS) continue;
+          const key = line.toLowerCase();
+          if (seen.has(key)) continue;
+          if (lines.length >= maxLines) return lines;
+          if (chars + line.length > maxChars) return lines;
+          seen.add(key);
+          lines.push(line);
+          chars += line.length;
+        }
+      }
+    }
+    return lines;
+  }
+}
+
+module.exports = {
+  classifyDialogueHints,
+  detectAssDialogue,
+  probeVideoFile,
+  selectSourceTrack,
+  hasTargetSubtitle,
+  episodeLabel,
+  findVideoFiles,
+  TrackLoader,
+};

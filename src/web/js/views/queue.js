@@ -1,0 +1,230 @@
+// Queue page: active jobs (in-place progress updates) and history table.
+
+import {
+  h, clear, badge, formatDate, buildProgress,
+  typeLabel, typeBadgeClass, stateLabel, stateBadgeClass, kindLabel,
+} from '../dom.js';
+import { state } from '../store.js';
+
+let refs = null;
+
+export function renderQueueView(ctx) {
+  const viewEl = document.getElementById('view');
+  if (!viewEl) return;
+  clear(viewEl);
+  refs = null;
+
+  const refreshBtn = h('button', {
+    type: 'button', class: 'btn', id: 'queue-refresh-btn',
+    onclick: async () => {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = 'Refreshing…';
+      try { await ctx.refreshOverview(); } finally {
+        if (refreshBtn.isConnected) { refreshBtn.disabled = false; refreshBtn.textContent = 'Refresh'; }
+      }
+    },
+  }, 'Refresh');
+  const scanHost = h('div', { class: 'scan-task-host', id: 'scan-task' });
+  const activeHost = h('div', { class: 'jobs-list', id: 'active-jobs' });
+  const historyHost = h('div', { class: 'history-host', id: 'job-history' });
+
+  viewEl.appendChild(h('div', { class: 'page queue-page' },
+    h('div', { class: 'page-head' },
+      h('div', null,
+        h('h1', null, 'Queue'),
+        h('p', { class: 'subtitle' }, 'Active translation, context, and file scan tasks, plus recent history.')),
+      refreshBtn),
+    h('section', { class: 'form-section' }, h('h2', null, 'Active jobs'), scanHost, activeHost),
+    h('section', { class: 'form-section' }, h('h2', null, 'History'), historyHost)));
+
+  refs = {
+    ctx,
+    scanHost,
+    scanSig: null,
+    activeHost,
+    historyHost,
+    activeSig: null,
+    historySig: null,
+    jobRefs: new Map(),
+  };
+  state.activeView = { type: 'queue', onOverview: updateQueueView };
+  document.title = 'Queue · Subtitle Translator';
+  updateQueueView();
+  window.scrollTo(0, 0);
+}
+
+function buildScanTaskCard(scan) {
+  const percent = scan.total > 0 ? Math.max(0, Math.min(100, Math.floor((scan.done / scan.total) * 100))) : null;
+  const cancelling = Boolean(scan.cancelling);
+  const barWrap = h('div', {
+    class: `progress${percent === null ? ' indeterminate' : ''}`,
+    role: 'progressbar',
+    'aria-valuemin': '0',
+    'aria-valuemax': '100',
+    'aria-label': 'File scan progress',
+  });
+  if (percent !== null) barWrap.setAttribute('aria-valuenow', String(percent));
+  const bar = h('div', { class: 'progress-bar' });
+  if (percent !== null) bar.style.width = `${percent}%`;
+  barWrap.appendChild(bar);
+  const metaBits = [];
+  if (percent !== null) metaBits.push(`${percent}%`);
+  if (scan.total > 0) metaBits.push(`${scan.done}/${scan.total} files`);
+  metaBits.push(cancelling
+    ? 'stopping scan — finished files are saved; unfinished files stay unscanned'
+    : 'probing subtitle tracks and sidecar files');
+  const cancelBtn = h('button', {
+    type: 'button', class: 'btn btn-sm btn-danger', id: 'cancel-scan-btn',
+    disabled: cancelling,
+    onclick: () => {
+      if (cancelBtn.disabled) return;
+      refs?.ctx?.cancelScan?.(cancelBtn);
+    },
+  }, cancelling ? 'Cancelling…' : 'Cancel');
+  return h('article', { class: 'card job-card scan-card', dataset: { jobId: 'library-scan' } },
+    h('div', { class: 'job-head' },
+      h('div', { class: 'job-head-main' },
+        h('div', { class: 'job-title' },
+          badge('File scan', 'badge-info'),
+          h('span', null, 'Library files')),
+        h('div', { class: 'badge-row' }, badge(cancelling ? 'Cancelling' : 'Running', 'badge-running')),
+        h('div', { class: 'job-details' },
+          h('span', null, 'Fast ffprobe + sidecar scan for all unscanned media files'))),
+      h('div', { class: 'actions' }, cancelBtn)),
+    h('div', { class: 'job-card-progress' },
+      h('div', { class: 'job-progress' },
+        barWrap,
+        h('div', { class: 'progress-meta' }, metaBits.join(' · ')))));
+}
+
+function buildActiveJobCard(job) {
+  const active = job.state === 'queued' || job.state === 'running';
+  const cancelBtn = active ? h('button', {
+    type: 'button', class: 'btn btn-sm btn-danger', id: `cancel-${job.id}`,
+    onclick: () => refs.ctx.cancelJob(job.id, cancelBtn),
+  }, 'Cancel') : null;
+
+  const progressHost = h('div', { class: 'job-card-progress' }, buildProgress(job));
+  const card = h('article', { class: 'card job-card', dataset: { jobId: job.id } },
+    h('div', { class: 'job-head' },
+      h('div', { class: 'job-head-main' },
+        h('div', { class: 'job-title' },
+          badge(typeLabel(job.type), typeBadgeClass(job.type)),
+          job.manual ? badge('manual', 'badge-accent') : null,
+          h('span', null, `${job.titleName || 'Untitled'}${job.episodeLabel ? ` — ${job.episodeLabel}` : ''}`)),
+        h('div', { class: 'badge-row' },
+          badge(stateLabel(job.state), stateBadgeClass(job.state)),
+          job.kind ? badge(kindLabel(job.kind), 'badge-muted') : null),
+        h('div', { class: 'job-details' },
+          job.trackLabel ? h('span', null, job.trackLabel) : null,
+          job.filePath ? h('span', { class: 'mono' }, job.filePath) : null),
+        h('div', { class: 'job-details' },
+          job.createdAt ? h('span', null, `Created ${formatDate(job.createdAt)}`) : null,
+          job.startedAt ? h('span', null, `Started ${formatDate(job.startedAt)}`) : null)),
+      cancelBtn ? h('div', { class: 'actions' }, cancelBtn) : null),
+    progressHost,
+    job.error ? h('p', { class: 'job-error' }, job.error) : null,
+    job.reason && job.state !== 'running' ? h('p', { class: 'small muted' }, job.reason) : null);
+  return { card, progressHost };
+}
+
+function updateQueueView() {
+  if (!state.activeView || state.activeView.type !== 'queue' || !refs) return;
+  const overview = state.overview;
+  if (!overview) {
+    if (refs.activeSig !== '__loading__') {
+      refs.activeSig = '__loading__';
+      clear(refs.activeHost);
+      refs.activeHost.appendChild(h('div', { class: 'card loading-card' }, 'Loading queue…'));
+    }
+    return;
+  }
+
+  const activeJobs = Array.isArray(overview.activeJobs) ? overview.activeJobs : [];
+  const history = Array.isArray(overview.history) ? overview.history : [];
+  const scan = overview.libraryScan || { running: false, cancelling: false, done: 0, total: 0 };
+  const scanRunning = Boolean(scan.running);
+  const scanSig = JSON.stringify({
+    running: scanRunning,
+    cancelling: Boolean(scan.cancelling),
+    done: scan.done,
+    total: scan.total,
+  });
+  if (scanSig !== refs.scanSig) {
+    refs.scanSig = scanSig;
+    clear(refs.scanHost);
+    if (scanRunning) refs.scanHost.appendChild(buildScanTaskCard(scan));
+  }
+
+  // Active jobs: rebuild only when structure changes; update progress in place.
+  const activeSig = JSON.stringify({ scanRunning, jobs: activeJobs.map((job) => ({
+    id: job.id, type: job.type, state: job.state, titleId: job.titleId, titleName: job.titleName,
+    kind: job.kind, episodeLabel: job.episodeLabel, filePath: job.filePath, trackLabel: job.trackLabel,
+    manual: job.manual, createdAt: job.createdAt, startedAt: job.startedAt, error: job.error, reason: job.reason,
+  })) });
+  if (activeSig !== refs.activeSig) {
+    const activeEl = document.activeElement;
+    const activeInList = activeEl && refs.activeHost.contains(activeEl);
+    const activeId = activeInList ? activeEl.id : null;
+    refs.activeSig = activeSig;
+    clear(refs.activeHost);
+    refs.jobRefs = new Map();
+    if (activeJobs.length === 0) {
+      if (!scanRunning) {
+        refs.activeHost.appendChild(h('div', { class: 'card empty-state' }, h('p', null, 'No active jobs.')));
+      }
+    } else {
+      for (const job of activeJobs) {
+        const built = buildActiveJobCard(job);
+        refs.jobRefs.set(job.id, built);
+        refs.activeHost.appendChild(built.card);
+      }
+    }
+    if (activeId) {
+      const restore = document.getElementById(activeId);
+      if (restore && refs.activeHost.contains(restore)) restore.focus({ preventScroll: true });
+    }
+  } else {
+    for (const job of activeJobs) {
+      const ref = refs.jobRefs.get(job.id);
+      if (!ref) continue;
+      clear(ref.progressHost);
+      ref.progressHost.appendChild(buildProgress(job));
+    }
+  }
+
+  // History: rebuild only when its data changes.
+  const historySig = JSON.stringify(history);
+  if (historySig === refs.historySig) return;
+  refs.historySig = historySig;
+  clear(refs.historyHost);
+  if (history.length === 0) {
+    refs.historyHost.appendChild(h('div', { class: 'card empty-state' },
+      h('p', null, 'No completed jobs yet.')));
+    return;
+  }
+  const tbody = h('tbody', null, history.map((job) => {
+    const details = h('td', { class: 'details' });
+    if (job.error) details.appendChild(h('span', { class: 'detail-line form-error' }, job.error));
+    if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
+    if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
+    if (!job.error && !job.reason && !job.outputPath) details.appendChild(h('span', { class: 'muted' }, '—'));
+    return h('tr', null,
+      h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),
+      h('td', { class: 'nowrap' }, badge(typeLabel(job.type), typeBadgeClass(job.type))),
+      h('td', null,
+        h('div', { class: 'cell-stack' },
+          h('span', { class: 'track-title' }, job.titleName || 'Untitled'),
+          h('span', { class: 'sub' }, job.episodeLabel || ''),
+          job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
+          job.filePath ? h('span', { class: 'sub mono' }, job.filePath) : null)),
+      h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),
+      details,
+      h('td', { class: 'nowrap' }, job.manual ? badge('manual', 'badge-accent') : h('span', { class: 'muted' }, '—')));
+  }));
+  const table = h('table', { class: 'table history-table' },
+    h('thead', null, h('tr', null,
+      ['State', 'Type', 'Title / episode', 'Finished', 'Details', 'Manual'].map((label) => h('th', { scope: 'col' }, label)))),
+    tbody);
+  refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, table));
+}

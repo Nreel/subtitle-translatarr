@@ -1,0 +1,283 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { SettingsStore } = require('../src/core/config');
+const { verifyCredentials } = require('../src/core/auth');
+
+function tmpStore(env = { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-config-'));
+  const store = new SettingsStore({ path: path.join(dir, 'settings.json'), env });
+  store.load();
+  return { dir, store, path: path.join(dir, 'settings.json') };
+}
+
+test('first load seeds credentials, tokens and defaults', () => {
+  const { store, path: settingsPath } = tmpStore();
+  const data = store.getSettings();
+  assert.equal(data.auth.username, 'admin');
+  assert.equal(verifyCredentials(data.auth, 'admin', 'secret'), true);
+  assert.equal(store.verifyLogin('admin', 'wrong'), false);
+  for (const source of ['sonarr', 'radarr', 'bazarr']) {
+    assert.ok(store.getWebhookToken(source).length >= 16);
+  }
+  const snapshot = store.snapshot();
+  assert.equal(snapshot.output.format, 'ass');
+  assert.equal(snapshot.languageProfile.preferDialogue, true);
+  assert.equal(snapshot.queue.autoTranslate, true);
+  assert.equal(snapshot.queue.autoContext, true);
+  assert.equal(snapshot.queue.backendCheckSeconds, 10);
+  assert.ok(snapshot.arr.webhooks.sonarr.startsWith('/hooks/sonarr/'));
+  assert.ok(Array.isArray(snapshot.languages) && snapshot.languages.length > 10);
+  assert.equal(snapshot.auth, undefined);
+  assert.equal(snapshot.sessionSecret, undefined);
+  assert.equal(fs.existsSync(settingsPath), true);
+});
+
+test('legacy queue.retrySeconds settings migrate to backendCheckSeconds on load', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-legacy-check-'));
+  const settingsPath = path.join(dir, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({ version: 2, queue: { retrySeconds: 30 } }), 'utf8');
+  const store = new SettingsStore({ path: settingsPath, env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' } });
+  store.load();
+  assert.equal(store.getQueueSettings().backendCheckSeconds, 30);
+  assert.equal(store.getQueueSettings().retrySeconds, undefined);
+});
+
+test('default credentials fall back to admin/admin when env is missing', () => {
+  const { store } = tmpStore({});
+  assert.equal(store.verifyLogin('admin', 'admin'), true);
+});
+
+test('reload keeps stored credentials even if env changes', () => {
+  const { dir, store } = tmpStore();
+  store.changeAccount({ currentPassword: 'secret', username: 'owner', password: 'newpass' });
+  const reloaded = new SettingsStore({
+    path: path.join(dir, 'settings.json'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'other' },
+  });
+  reloaded.load();
+  assert.equal(reloaded.verifyLogin('owner', 'newpass'), true);
+  assert.equal(reloaded.verifyLogin('admin', 'other'), false);
+});
+
+test('language profile normalizes target and source priority', () => {
+  const { store } = tmpStore();
+  store.save({
+    languageProfile: {
+      targetLang: 'ru',
+      sourceLanguages: ['ja', 'JA', 'en-us', 'ru', 'de'],
+      preferDialogue: false,
+    },
+  });
+  const profile = store.getLanguageProfile();
+  assert.equal(profile.targetLang, 'RU');
+  assert.deepEqual(profile.sourceLanguages, ['JA', 'EN-US', 'DE']);
+  assert.equal(profile.preferDialogue, false);
+});
+
+test('backends preserve stored apiKey when omitted and clear when explicit', () => {
+  const { store } = tmpStore();
+  store.save({
+    backends: [{
+      id: 'b1',
+      name: 'Desktop GPU',
+      baseUrl: 'http://192.168.1.20:1234',
+      apiKey: 'secret-key',
+      model: 'qwen',
+      enabled: true,
+    }],
+  });
+  let snapshot = store.snapshot();
+  assert.equal(snapshot.backends[0].baseUrl, 'http://192.168.1.20:1234/v1');
+  assert.equal(snapshot.backends[0].hasApiKey, true);
+  assert.equal('apiKey' in snapshot.backends[0], false);
+
+  // Editing without apiKey keeps the stored one.
+  store.save({
+    backends: [{
+      id: 'b1',
+      name: 'Desktop GPU',
+      baseUrl: 'http://192.168.1.20:1234',
+      model: 'qwen2',
+    }],
+  });
+  assert.equal(store.getBackends()[0].apiKey, 'secret-key');
+  assert.equal(store.getBackends()[0].model, 'qwen2');
+
+  // Explicit empty key clears it.
+  store.save({
+    backends: [{
+      id: 'b1',
+      name: 'Desktop GPU',
+      baseUrl: 'http://192.168.1.20:1234',
+      apiKey: '',
+    }],
+  });
+  assert.equal(store.getBackends()[0].apiKey, '');
+  snapshot = store.snapshot();
+  assert.equal(snapshot.backends[0].hasApiKey, false);
+});
+
+test('queue, output and context settings clamp and sanitize', () => {
+  const { store } = tmpStore();
+  store.save({
+    output: { format: 'vtt' },
+    queue: { concurrency: 99, backendCheckSeconds: 1, autoContext: false },
+    context: { temperature: 5, reasoning: 'low' },
+  });
+  assert.equal(store.getOutputSettings().format, 'ass');
+  assert.equal(store.getQueueSettings().concurrency, 1);
+  assert.equal(store.getQueueSettings().backendCheckSeconds, 5);
+  assert.equal(store.getQueueSettings().retrySeconds, undefined);
+  assert.equal(store.getQueueSettings().autoContext, false);
+  assert.equal(store.getContextSettings().temperature, 1);
+  assert.equal(new SettingsStore({ path: path.join(require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'st-cfg-')), 'settings.json'), env: {} }).load().context.temperature, 0.2);
+  assert.equal(store.getContextSettings().reasoning, 'low');
+  assert.equal(store.getContextSettings().extraJson, '');
+  assert.equal(store.getContextSettings().seed, null);
+
+  store.save({
+    context: {
+      presencePenalty: 0.5, frequencyPenalty: -0.25, seed: 12.6,
+      extraJson: '  {"min_p":0.05}  ',
+    },
+  });
+  const broad = store.getContextSettings();
+  assert.equal(broad.presencePenalty, 0.5);
+  assert.equal(broad.frequencyPenalty, -0.25);
+  assert.equal(broad.seed, 13);
+  assert.equal(broad.extraJson, '{"min_p":0.05}');
+  assert.equal(Array.isArray(store.snapshot().modelPresets), true);
+  assert.equal(store.snapshot().modelPresets[0].id, 'gemma4');
+});
+
+test('metadata providers and credentials merge', () => {
+  const { store } = tmpStore();
+  store.save({
+    metadata: {
+      providers: ['tmdb', 'unknown', 'anilist', 'tmdb'],
+      credentials: { tmdb: { apiKey: 'key-1' } },
+    },
+  });
+  assert.deepEqual(store.getMetadataProviders(), ['tmdb', 'anilist']);
+  assert.deepEqual(store.getMetadataCredentials('tmdb'), { apiKey: 'key-1' });
+  const snapshot = store.snapshot();
+  const tmdb = snapshot.metadata.availableProviders.find((provider) => provider.id === 'tmdb');
+  assert.equal(tmdb.configured, true);
+  assert.equal('credentials' in snapshot.metadata, false);
+
+  // Updating one field keeps the others; empty clears.
+  store.save({ metadata: { credentials: { tmdb: { apiKey: '' } } } });
+  assert.deepEqual(store.getMetadataCredentials('tmdb'), {});
+});
+
+test('path mappings normalize and persist', () => {
+  const { dir, store } = tmpStore();
+  store.save({
+    arr: {
+      pathMappings: [
+        { from: '/tv/', to: '/media/tv/' },
+        { from: '', to: '/x' },
+      ],
+    },
+  });
+  assert.deepEqual(store.getPathMappings(), [{ from: '/tv', to: '/media/tv' }]);
+  const reloaded = new SettingsStore({ path: path.join(dir, 'settings.json'), env: {} });
+  reloaded.load();
+  assert.deepEqual(reloaded.getPathMappings(), [{ from: '/tv', to: '/media/tv' }]);
+});
+
+test('changeAccount verifies current password and requires a change', () => {
+  const { store } = tmpStore();
+  assert.throws(
+    () => store.changeAccount({ currentPassword: 'wrong', password: 'newpass' }),
+    (error) => error.statusCode === 401,
+  );
+  assert.throws(
+    () => store.changeAccount({ currentPassword: 'secret' }),
+    (error) => error.statusCode === 400,
+  );
+  const result = store.changeAccount({ currentPassword: 'secret', username: 'owner' });
+  assert.equal(result.username, 'owner');
+  assert.equal(store.verifyLogin('owner', 'secret'), true);
+  store.changeAccount({ currentPassword: 'secret', password: 'next-secret' });
+  assert.equal(store.verifyLogin('owner', 'next-secret'), true);
+  assert.equal(store.verifyLogin('owner', 'secret'), false);
+});
+
+test('webhook token regeneration replaces only the chosen source', () => {
+  const { store } = tmpStore();
+  const before = store.getWebhookToken('sonarr');
+  const radarr = store.getWebhookToken('radarr');
+  store.regenerateWebhookToken('sonarr');
+  assert.notEqual(store.getWebhookToken('sonarr'), before);
+  assert.equal(store.getWebhookToken('radarr'), radarr);
+});
+
+test('arr API connections preserve stored keys and are redacted in snapshots', () => {
+  const { store } = tmpStore();
+  store.save({
+    arr: {
+      sonarr: { url: '192.168.1.212:8989', apiKey: 'sonarr-key' },
+      radarr: { url: 'http://192.168.1.212:7878/', apiKey: 'radarr-key' },
+    },
+  });
+  let snapshot = store.snapshot();
+  assert.equal(snapshot.arr.sonarr.url, 'http://192.168.1.212:8989');
+  assert.equal(snapshot.arr.sonarr.hasApiKey, true);
+  assert.equal('apiKey' in snapshot.arr.sonarr, false);
+  assert.equal(JSON.stringify(snapshot).includes('sonarr-key'), false);
+  assert.equal(store.getArrConnection('sonarr').apiKey, 'sonarr-key');
+
+  store.save({ arr: { sonarr: { url: 'http://192.168.1.212:9000' } } });
+  assert.equal(store.getArrConnection('sonarr').url, 'http://192.168.1.212:9000');
+  assert.equal(store.getArrConnection('sonarr').apiKey, 'sonarr-key');
+  assert.equal(store.getArrConnection('radarr').apiKey, 'radarr-key');
+
+  assert.throws(
+    () => store.save({ arr: { radarr: { url: 'ftp://bad' } } }),
+    (error) => error.statusCode === 400,
+  );
+});
+
+test('preview line setting defaults, normalizes and persists', () => {
+  const { store, dir } = tmpStore();
+  assert.equal(store.snapshot().preview.lines, 100);
+  store.save({ preview: { lines: 0 } });
+  assert.equal(store.getPreviewSettings().lines, 0);
+  store.save({ preview: { lines: 12.6 } });
+  assert.equal(store.getPreviewSettings().lines, 13);
+  store.save({ preview: { lines: -5 } });
+  assert.equal(store.getPreviewSettings().lines, 0);
+  store.save({ preview: { lines: 'not-a-number' } });
+  assert.equal(store.getPreviewSettings().lines, 100);
+  store.save({ preview: { lines: 999999 } });
+  assert.equal(store.getPreviewSettings().lines, 100000);
+  store.save({ preview: { lines: 25 } });
+  const reloaded = new SettingsStore({ path: path.join(dir, 'settings.json'), env: {} });
+  reloaded.load();
+  assert.equal(reloaded.getPreviewSettings().lines, 25);
+});
+
+test('Bazarr API connection is stored separately from the Bazarr webhook token', () => {
+  const { store } = tmpStore();
+  const tokenBefore = store.getWebhookToken('bazarr');
+  store.save({ arr: { bazarr: { url: '192.168.1.212:6767', apiKey: 'bz-api-secret' } } });
+  let snap = store.snapshot();
+  assert.equal(snap.arr.bazarr.url, 'http://192.168.1.212:6767');
+  assert.equal(snap.arr.bazarr.hasApiKey, true);
+  assert.equal(JSON.stringify(snap).includes('bz-api-secret'), false);
+  assert.equal(store.getArrConnection('bazarr').apiKey, 'bz-api-secret');
+  assert.equal(store.getWebhookToken('bazarr'), tokenBefore);
+  assert.notEqual(store.getWebhookToken('bazarr'), 'bz-api-secret');
+
+  store.save({ arr: { bazarr: { url: 'http://192.168.1.212:6767/' } } });
+  assert.equal(store.getArrConnection('bazarr').apiKey, 'bz-api-secret', 'omitted key preserves saved key');
+  store.save({ arr: { bazarr: { apiKey: '' } } });
+  assert.equal(store.getArrConnection('bazarr').apiKey, '', 'explicit empty key clears');
+});

@@ -1,0 +1,149 @@
+# Queue and backends
+
+## Job model
+
+A job (`src/core/queue.js`) is one of two types:
+
+- `translate` — translates one file's selected source track to a target-language sidecar.
+- `context` — generates the per-title context/glossary profile from metadata + subtitle
+  samples.
+
+Fields include `id`, `type`, `titleId`, `titleName`, `kind`, `filePath` (translate),
+`episodeLabel`, `trackId`/`trackLabel`, `manual`, `state`, `progress`, `error`, `reason`,
+`outputPath`, cancel flags, and timestamps.
+
+States:
+
+- `queued` — waiting for worker/backend; progress phase may be `queued` or `waiting`.
+- `running` — a backend is executing the job (only one LLM job at a time).
+- `done`, `failed`, `cancelled`, `skipped` — terminal; moved into history (max 200).
+
+Scheduling rules:
+
+- LLM work is strictly serialized: `Worker.pump()` concurrency limit = 1; `client.sequential`
+  true; one model request at a time (settings concurrency is fixed at 1).
+- A queued `context` job blocks translation jobs for the same title (`pickNext` checks
+  active context via `hasActiveContext`), so context is generated before translation.
+- Only one active translate job per file path; manual selection can supersede a running
+  auto job (old job canceled/skipped and replacement queued); duplicate enqueues dedupe.
+- At most one active context job per title.
+
+### Durable state and restarts
+
+- Active queue, history, titles, and events are persisted in `state.json` with atomic
+  temp-file writes.
+- On load, a job left `running` is converted back to `queued` (`Queued after server
+  restart`) and re-run by the worker; cancel-requested jobs interrupted before settling are
+  moved to history as `cancelled`/`skipped` instead of requeuing.
+- `progress.live` is cleared when a job finishes; active progress is persisted with
+  debounced writes (700ms).
+
+## Waiting for backends
+
+`BackendPool` (`src/core/backends.js`) resolves the first healthy enabled backend in
+priority order:
+
+- Probes `GET <baseUrl>/models` (or LM Studio catalogue) with an 8s timeout; selects the
+  configured model or first chat model.
+- Health cache TTL default **10 s**; failed backend cooldown default **15 s**; any backend
+  config change changes its fingerprint and invalidates cached state.
+- Runtime failures (`markFailure`) start cooldown and requeue the current job; the worker
+  then tries other backends/returns to waiting.
+- When no backend is available, `Worker` marks queued jobs waiting (not failed), records
+  `workerState.lastError`, persists state, and schedules `scheduleRetry()`.
+
+### Backend online check interval
+
+Setting: **Settings → Queue → Backend online check interval (seconds)**,
+`queue.backendCheckSeconds`:
+
+- Default **10 seconds**, allowed 5–300 seconds; legacy `queue.retrySeconds` migrates on
+  load.
+- While jobs are waiting, the timer invalidates pool health and re-runs resolution at this
+  interval. New jobs trigger an immediate attempt when queued.
+- `overview.worker.nextRetryAt` exposes the next check timestamp; the UI waiting banner
+  displays it, and waiting job messages include `checking again every Ns`.
+
+## Backend configuration and model settings
+
+See [Configuration](configuration.md#backends) for full field reference. Key behavior:
+
+- Translation jobs use the backend's top-level sampling fields
+  (`temperature`, `topP`, `topK`, `presencePenalty`, `frequencyPenalty`, `seed`,
+  `extraJson`, `reasoning`, `maxLines`, `contextTokens`, `contextMode`, `historyLines`).
+- Context/glossary jobs use per-backend `contextSettings` when present, otherwise the
+  global settings `context` object; other fields (model, context mode, context tokens,
+  max lines, base URL) still come from the backend.
+- Backends are tried in list order; **Test** probes reachability/model list and fills the
+  model datalist. Backend API keys are redacted from snapshots (`hasApiKey`).
+- Model presets (Gemma 4) and task presets are exposed in the Translation and Context /
+  glossary tabs; presets update sampling fields and clear penalties/seed/extra JSON;
+  thinking selection is preserved.
+
+## Progress and live monitoring
+
+Job progress (`job.progress`) fields:
+
+- `phase` (`queued`, `waiting`, `starting`, `preparing`, `metadata`, `model`, `working`,
+  `translating`, `writing subtitle files`, `cancelling`, `done`, `failed`, `skipped`,
+  `cancelled`, etc.)
+- `percent` 0–100 where known, `done`/`total` (source characters for translation context),
+  `message`, `backendName`, `updatedAt`
+- `live` — for active translations:
+
+```json
+{
+  "active": {
+    "from": 142,
+    "to": 153,
+    "total": 1800,
+    "count": 12,
+    "source": "You promised you would take back the government office!"
+  },
+  "results": [
+    { "line": 141, "source": "We finally made it here.", "target": "Мы наконец-то добрались сюда." }
+  ]
+}
+```
+
+- `active` is the in-flight batch range and its first source line; `results` keeps the last
+  4 line results in state (the overview view returns the latest 3; UI renders the latest 2
+  plus current batch). Strings are truncated to 400 chars.
+- Queue page and title progress cards render current batch range/source and recent
+  source → translated results via `buildProgress` (`src/web/js/dom.js`).
+- Context jobs have progress/phase messages but no live line translation preview.
+
+Overview (`GET /api/overview`) polling every 1.5s drives:
+- active job cards with in-place progress/live updates;
+- queue badge, header backend status, waiting banner with next check time;
+- activity bar (bottom-right) up to 4 rows: active jobs/scan, state, subtask/phase, model,
+  progress, elapsed time, cancel controls;
+- title detail active job progress and context job progress.
+
+## Dynamic queue management
+
+Arr/Bazarr updates actively trim/adapt the queue:
+
+- Bazarr target-subtitle arrival → prune waiting translation job for that file; cancel
+  running translation (abort; no output); prune automatic context job if no files need
+  translation.
+- Sonarr/Radarr title delete → remove all title jobs (translation + context); file delete
+  → remove file jobs; rename → remove old-path jobs and queue/retain based on new path.
+- Arr API sync deletion → remove titles missing upstream and their queued jobs.
+- Track selection changes/file missing/manual context edit → adapt/remove affected jobs.
+- Worker also double-checks target sidecars before starting and after writing; target
+  subtitles appearing mid-run cause the job to be skipped rather than duplicate output.
+
+See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the event table.
+
+## Failure handling summary
+
+| Situation | Result |
+| --- | --- |
+| Backend unreachable at resolve | Job stays queued/waiting; retry timer; no history failure. |
+| Backend fails mid-job (retryable/unavailable) | Backend cooldown; job requeued with reason; worker tries again/waits. |
+| Job-level translation/context error | Job finishes `failed` with message; history preserves error. |
+| User cancel | Queued job removed to history `cancelled`; running job aborted and settled. |
+| Pruned by Arr/Bazarr | Job moved to history `skipped` with reason; running aborted. |
+| Restart during running job | Persisted; next load requeues as `queued` and runs again. |
+| Bazarr scan-disk request fails | Logged/ignored; translation still succeeds. |

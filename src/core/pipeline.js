@@ -1,0 +1,483 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const { chunkUnits, mapLimit } = require('./batch');
+const {
+  normalizeContextProfile,
+  isContextEmpty,
+  effectiveGlossary,
+  formatLLMContext,
+  contextWindowLines,
+  groupIntoScenes,
+  validateGlossary,
+  correctionNote,
+} = require('./context');
+const { embedStream, verifyMux, embedPlan } = require('./ffmpeg');
+const { sidecarPath } = require('./naming');
+const { toSourceCode, iso3ForCode, languageName } = require('./lang');
+const subtitle = require('./subtitle');
+
+/**
+ * Build the batch list with global unit ranges.
+ * Scene gaps split batches only when continuity history needs a reset at scene
+ * boundaries; otherwise lines pack continuously to avoid tiny per-scene requests.
+ */
+function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds = null) {
+  const scenes = sceneGapSeconds == null
+    ? [units.map((_, index) => index)]
+    : groupIntoScenes(units, loadedSubtitle, sceneGapSeconds);
+  const groups = Array.isArray(scenes) && scenes.length > 0
+    ? scenes
+    : [units.map((_, index) => index)];
+  const batches = [];
+  for (let sceneIndex = 0; sceneIndex < groups.length; sceneIndex += 1) {
+    const scene = groups[sceneIndex];
+    if (!Array.isArray(scene) || scene.length === 0) continue;
+    const keyed = scene
+      .filter((index) => Number.isInteger(index) && index >= 0 && index < units.length)
+      .map((index) => ({ unit: units[index], index, text: units[index].text }));
+    if (keyed.length === 0) continue;
+    for (const chunk of chunkUnits(keyed, maxBytes, maxLines)) {
+      batches.push({
+        units: chunk.map((entry) => entry.unit),
+        startIndex: chunk[0].index,
+        endIndexExclusive: chunk[chunk.length - 1].index + 1,
+        sceneIndex,
+      });
+    }
+  }
+  if (batches.length === 0) {
+    for (const chunk of chunkUnits(units.map((unit, index) => ({ unit, index, text: unit.text })), maxBytes, maxLines)) {
+      batches.push({
+        units: chunk.map((entry) => entry.unit),
+        startIndex: chunk[0].index,
+        endIndexExclusive: chunk[chunk.length - 1].index + 1,
+        sceneIndex: 0,
+      });
+    }
+  }
+  return batches;
+}
+
+/**
+ * Translate selected subtitle tracks.
+ *
+ * Per track: load text -> translate batches -> serialize -> write sidecar or mux
+ * into the container. Failures are isolated per track so one bad track cannot
+ * kill the batch. `emit` receives progress and error events.
+ *
+ * The engine is whatever object `client` is (an OpenAI-compatible LLM client);
+ * only `client.translate()` is engine-specific, and it must return one line per
+ * requested line. `client.sequential` serialises batches within a track, which
+ * continuity mode needs to keep history in order.
+ *
+ * @param {{
+ *   jobs: Array<{track: object, sourceLang: string|null}>,
+ *   targetLang: string,
+ *   context?: string,
+ *   contextProfile?: object,
+ *   fileContextProfiles?: Record<string, object>,
+ *   outputMode: 'sidecar'|'embed'|'folder',
+ *   outputFolder?: string|null,
+ *   format: 'srt'|'ass',
+ *   scan: object,
+ *   client: object,
+ *   tools: object,
+ *   concurrency?: number,
+ *   batchBytes?: number|null,
+ *   batchLines?: number|null,
+ *   historyLines?: number,
+ *   engineLabel?: string,
+ *   signal?: AbortSignal,
+ *   emit?: (event: object) => void,
+ * }} options
+ */
+async function runTranslation(options) {
+  const {
+    jobs,
+    targetLang,
+    context = '',
+    contextProfile = null,
+    fileContextProfiles = null,
+    outputMode,
+    outputFolder,
+    format,
+    scan,
+    client,
+    tools,
+    concurrency = 3,
+    batchBytes = null,
+    batchLines = null,
+    historyLines = 12,
+    engineLabel = client?.label ?? 'OpenAI-compatible',
+    signal,
+    emit = () => {},
+  } = options;
+
+  if (!targetLang) throw new Error('no target language selected');
+  if (jobs.length === 0) throw new Error('no subtitle tracks selected');
+  if (outputMode === 'folder' && !outputFolder) throw new Error('output folder not set');
+  if (outputMode === 'embed' && !tools?.ffmpeg) throw new Error(tools?.error ?? 'ffmpeg not available for embedding');
+  if (outputMode === 'folder') fs.mkdirSync(outputFolder, { recursive: true });
+
+  const taken = new Set();
+  const results = [];
+  const errors = [];
+  const warnings = [];
+  const legacyContext = typeof context === 'string' && context.length > 0 ? context : '';
+  let billedChars = 0;
+  let tokensUsed = 0;
+
+  const totalTracks = jobs.length;
+  let tracksDone = 0;
+
+  emit({ type: 'state', state: 'extracting subtitles' });
+  emit({ type: 'step', step: 'output', done: 0, total: totalTracks, label: `${totalTracks} track(s)` });
+
+  for (const job of jobs) {
+    if (signal?.aborted) break;
+
+    const { track } = job;
+    const label = track.source === 'embedded' ? `${track.fileName} #${track.ordinal}` : track.fileName;
+
+    let loaded;
+    try {
+      loaded = await scan.loadTrack(track, { signal });
+    } catch (error) {
+      if (error.message === 'cancelled' || signal?.aborted) break;
+      errors.push({ id: track.id, label, phase: 'extract', message: error.message });
+      emit({ type: 'track:error', id: track.id, label, phase: 'extract', message: error.message });
+      tracksDone += 1;
+      emit({ type: 'step', step: 'output', done: tracksDone, total: totalTracks });
+      continue;
+    }
+
+    if (loaded.empty) {
+      const message = 'track has no readable subtitle lines';
+      errors.push({ id: track.id, label, phase: 'extract', message });
+      emit({ type: 'track:error', id: track.id, label, phase: 'extract', message });
+      tracksDone += 1;
+      emit({ type: 'step', step: 'output', done: tracksDone, total: totalTracks });
+      continue;
+    }
+
+    if (signal?.aborted) break;
+
+    const sourceLang = job.sourceLang ? toSourceCode(job.sourceLang) : null;
+    const targetName = languageName(targetLang);
+    const sourceName = sourceLang ? languageName(sourceLang) : null;
+
+    const fileKey = track.videoPath ?? track.filePath ?? track.path ?? null;
+    const hasFileOverride = fileContextProfiles != null && fileKey != null
+      && Object.prototype.hasOwnProperty.call(fileContextProfiles, fileKey)
+      && fileContextProfiles[fileKey] != null;
+    const profile = normalizeContextProfile(
+      hasFileOverride ? fileContextProfiles[fileKey] : contextProfile,
+    );
+    const profileEmpty = isContextEmpty(profile);
+    const useLegacyContext = profileEmpty && legacyContext.length > 0;
+    const glossary = effectiveGlossary(profile);
+    const formality = profile.style?.formality ?? 'default';
+    const window = profile.window ?? {};
+
+    const units = subtitle.toUnits(loaded.subtitle);
+    const totalLines = units.length;
+    // Continuity history is per track: each track is its own conversation, and
+    // 'window' mode needs batches in order, so they run one at a time. Scene
+    // gaps only matter when continuity resets at boundaries; otherwise pack
+    // lines continuously so every scene does not become a tiny request.
+    const keepHistory = client.contextMode === 'window';
+    const resetContinuityAtScene = window.resetContinuityAtScene !== false;
+    const splitScenes = keepHistory && resetContinuityAtScene;
+    const batches = buildBatches(
+      units,
+      loaded.subtitle,
+      batchBytes ?? 96_000,
+      batchLines ?? Infinity,
+      splitScenes ? (window.sceneGapSeconds ?? 3) : null,
+    );
+    const totalChars = loaded.chars;
+    let translatedChars = 0;
+    const history = [];
+    const contextDisabled = client.contextMode === 'none';
+    const historyWindow = Number.isFinite(historyLines) && historyLines > 0 ? Math.floor(historyLines) : 0;
+    let historySceneIndex = null;
+
+    emit({ type: 'state', state: `contacting ${engineLabel}` });
+    emit({ type: 'translate', id: track.id, label, done: 0, total: totalChars, batches: batches.length, totalLines });
+
+    const batchLimit = client.sequential
+      ? 1
+      : (Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1);
+
+    let texts;
+    try {
+      emit({ type: 'state', state: 'translating' });
+      const outputs = await mapLimit(
+        batches,
+        batchLimit,
+        async (batch, _index, batchSignal) => {
+          const sourceTexts = batch.units.map((unit) => unit.text);
+          const { previous, following } = contextWindowLines(units, batch.startIndex, batch.endIndexExclusive, {
+            previousLines: window.previousLines ?? 0,
+            followingLines: window.followingLines ?? 0,
+          });
+          let batchContext;
+          if (useLegacyContext) {
+            batchContext = legacyContext;
+          } else {
+            batchContext = formatLLMContext(profile, { previousLines: previous, followingLines: following });
+          }
+          batchContext = batchContext || null;
+
+          if (keepHistory) {
+            if (resetContinuityAtScene && historySceneIndex !== null && batch.sceneIndex !== historySceneIndex) {
+              history.length = 0;
+            }
+            historySceneIndex = batch.sceneIndex;
+          }
+          const request = {
+            texts: sourceTexts,
+            targetLang,
+            sourceLang,
+            context: batchContext,
+            history: keepHistory ? (historyWindow > 0 ? history.slice(-historyWindow) : []) : null,
+            targetName,
+            sourceName,
+            signal: batchSignal ?? signal,
+          };
+
+          const callClient = async (options) => {
+            const response = await client.translate(options);
+            if (!Array.isArray(response?.texts) || response.texts.length !== batch.units.length) {
+              const returned = Array.isArray(response?.texts) ? response.texts.length : 0;
+              throw new Error(`${engineLabel} returned ${returned} lines for ${batch.units.length} requested`);
+            }
+            billedChars += response.billed ?? 0;
+            tokensUsed += response.tokens ?? 0;
+            return response;
+          };
+
+          emit({
+            type: 'line:start',
+            id: track.id,
+            label,
+            from: batch.startIndex + 1,
+            to: batch.endIndexExclusive,
+            totalLines,
+            count: sourceTexts.length,
+            source: sourceTexts[0] ?? '',
+          });
+          let response = await callClient(request);
+          if (glossary.length > 0 && !contextDisabled) {
+            let violations = validateGlossary(profile, sourceTexts, response.texts);
+            let note = '';
+            if (violations.length > 0) {
+              note = correctionNote(violations);
+              const retryContext = batchContext ? `${batchContext}\n\n${note}` : note;
+              response = await callClient({ ...request, context: retryContext });
+              violations = validateGlossary(profile, sourceTexts, response.texts);
+            }
+            if (violations.length > 0) {
+              const warning = {
+                id: track.id,
+                label,
+                phase: 'terms',
+                message: `Terminology not preserved after retry: ${note || correctionNote(violations)}`,
+              };
+              warnings.push(warning);
+              emit({ type: 'track:warning', ...warning });
+            }
+          }
+
+          // Progress is measured against the same character count as totalChars,
+          // not the engine's billed amount (which can differ from source length).
+          translatedChars += batch.units.reduce((sum, unit) => sum + subtitle.countChars(unit.text), 0);
+          if (keepHistory) {
+            for (let index = 0; index < sourceTexts.length; index += 1) {
+              history.push({ source: sourceTexts[index], target: response.texts[index] });
+            }
+            if (historyWindow > 0) {
+              if (history.length > historyWindow) history.splice(0, history.length - historyWindow);
+            } else {
+              history.length = 0;
+            }
+          }
+          emit({
+            type: 'lines:done',
+            id: track.id,
+            label,
+            results: response.texts.map((target, index) => ({
+              line: batch.startIndex + index + 1,
+              source: sourceTexts[index],
+              target,
+            })),
+          });
+          emit({ type: 'translate', id: track.id, label, done: translatedChars, total: totalChars, totalLines });
+          return response.texts;
+        },
+        signal,
+      );
+      texts = outputs.flat();
+    } catch (error) {
+      if (error.message === 'cancelled' || signal?.aborted) break;
+      errors.push({ id: track.id, label, phase: 'translate', message: error.message });
+      emit({ type: 'track:error', id: track.id, label, phase: 'translate', message: error.message });
+      tracksDone += 1;
+      emit({ type: 'step', step: 'output', done: tracksDone, total: totalTracks });
+      continue;
+    }
+
+    if (signal?.aborted) break;
+
+    const rebuilt = subtitle.fromUnits(loaded.subtitle, texts);
+
+    let writeFormat = format;
+    let embedContainer = null;
+    if (outputMode === 'embed') {
+      const plan = embedPlan(track.videoPath);
+      if (plan.error) {
+        errors.push({ id: track.id, label, phase: 'output', message: plan.error });
+        emit({ type: 'track:error', id: track.id, label, phase: 'output', message: plan.error });
+        tracksDone += 1;
+        emit({ type: 'step', step: 'output', done: tracksDone, total: totalTracks });
+        continue;
+      }
+      // ffmpeg keeps subrip cue times exactly when muxing; .ass/.vtt file input
+      // loses per-cue durations, so embeds always carry a .srt track.
+      writeFormat = 'srt';
+      embedContainer = plan.container;
+    }
+
+    try {
+      emit({ type: 'state', state: outputMode === 'embed' ? 'embedding subtitles' : 'writing subtitle files' });
+      const serialized = subtitle.serialize(rebuilt, writeFormat);
+      const target =
+        outputMode === 'embed'
+          ? await embedIntoVideo(track, serialized, targetLang, tools, signal)
+          : writeSidecar(track, serialized, outputMode, outputFolder, writeFormat, taken, targetLang);
+      results.push({
+        id: track.id,
+        label,
+        mode: outputMode,
+        target,
+        note: writeFormat !== format
+          ? embedContainer?.subtitleCodec
+            ? `embedded as .srt (this container only carries mov_text)`
+            : `embedded as .srt (ffmpeg keeps cue times exactly for subrip tracks)`
+          : null,
+      });
+      emit({ type: 'track:done', id: track.id, label, target });
+    } catch (error) {
+      if (error.message === 'cancelled' || signal?.aborted) break;
+      errors.push({ id: track.id, label, phase: 'output', message: error.message });
+      emit({ type: 'track:error', id: track.id, label, phase: 'output', message: error.message });
+    }
+
+    tracksDone += 1;
+    emit({ type: 'step', step: 'output', done: tracksDone, total: totalTracks });
+  }
+
+  emit({ type: 'state', state: signal?.aborted ? 'stopped' : errors.length > 0 ? 'finished with errors' : 'idle' });
+  emit({ type: 'done', results, errors, warnings, billedChars, tokensUsed });
+  return { results, errors, warnings, billedChars, tokensUsed, cancelled: signal?.aborted === true };
+}
+
+/**
+ * mpv-compatible sidecar name: `<video>.<lang>.<ext>` next to the video, or the
+ * same naming inside a chosen folder. Duplicates get a numeric suffix.
+ */
+function writeSidecar(track, text, outputMode, outputFolder, format, taken, targetLang) {
+  const dir = outputMode === 'folder' ? String(outputFolder) : path.dirname(track.videoPath);
+
+  // Subtitle files already in the directory (for example from an earlier run)
+  // must not be overwritten, so treat them as taken names.
+  for (const name of fs.readdirSync(dir)) {
+    if (/\.(srt|ass|ssa|vtt)$/.test(name.toLowerCase())) {
+      taken.add(`${dir.toLowerCase()}|${name.toLowerCase()}`);
+    }
+  }
+
+  const target = sidecarPath(track.videoPath, targetLang, format, taken, dir);
+  // Write beside the final path and atomically rename so a crash mid-write
+  // cannot leave a truncated "target" subtitle that later scans treat as done.
+  const temp = `${target}.subtitle-translator-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(temp, text, 'utf8');
+    fs.renameSync(temp, target);
+  } catch (error) {
+    try {
+      fs.rmSync(temp, { force: true });
+    } catch {
+      // best-effort cleanup
+    }
+    throw error;
+  }
+  return target;
+}
+
+/**
+ * Mux translated subtitles into the container with `-c copy` (video and audio
+ * are byte-copied, never re-encoded), verify no stream was dropped, then replace
+ * the original file.
+ */
+async function embedIntoVideo(track, text, targetLang, tools, signal) {
+  if (signal?.aborted) throw new Error('cancelled');
+  const dir = path.dirname(track.videoPath);
+  const base = path.basename(track.videoPath, path.extname(track.videoPath));
+  const plan = embedPlan(track.videoPath);
+  if (plan.error) throw new Error(plan.error);
+
+  const stamp = `${Date.now()}-${track.ordinal ?? 0}`;
+  const subTemp = path.join(dir, `${base}.subtitle-translator-${stamp}.${plan.tempExt}`);
+  // ffmpeg picks the muxer from the output extension, so the temp file must carry
+  // the source container's extension.
+  const videoTemp = path.join(dir, `${base}.subtitle-translator-${stamp}.tmp.${plan.outputExt}`);
+  const options = { signal, languageTag: iso3ForCode(targetLang), title: `Subtitle Translator (${targetLang})` };
+
+  try {
+    fs.writeFileSync(subTemp, text, 'utf8');
+    try {
+      await embedStream(track.videoPath, subTemp, videoTemp, tools, options);
+      await verifyMux(track.videoPath, videoTemp, tools, { signal });
+    } finally {
+      removeFile(subTemp);
+    }
+    try {
+      fs.renameSync(videoTemp, track.videoPath);
+    } catch (replaceError) {
+      // Keep the verified muxed file rather than throwing the work away if
+      // replacing the original fails (for example, the player has it open).
+      const kept = path.join(dir, `${base}.translated${path.extname(track.videoPath)}`);
+      let moved = false;
+      try {
+        fs.renameSync(videoTemp, kept);
+        moved = true;
+      } catch {
+        // fall through: the temp file is removed below
+      }
+      if (moved) throw new Error(`${replaceError.message} - muxed file kept as ${path.basename(kept)}`);
+      throw replaceError;
+    }
+    return track.videoPath;
+  } catch (error) {
+    removeFile(subTemp);
+    // Never leave a failed/aborted/partial mux behind; a kept verified file was
+    // already moved out of videoTemp.
+    removeFile(videoTemp);
+    throw error;
+  }
+}
+
+function removeFile(file) {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    // best-effort temp cleanup must not mask the real error
+  }
+}
+
+module.exports = { runTranslation, writeSidecar, embedIntoVideo };
