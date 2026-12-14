@@ -39,7 +39,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.0.0 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.0.1 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source

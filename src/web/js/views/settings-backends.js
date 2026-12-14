@@ -37,7 +37,12 @@ const DEFAULT_CONTEXT_SAMPLING = {
   reasoning: 'off',
 };
 
-const CONTEXT_MODE_INFO = 'How translation context reaches the model. system puts the title brief, glossary and style rules in the system prompt. window also carries recent source/translated line pairs between batches for continuity. none sends no context or continuity history.';
+const CONTEXT_MODE_INFO = 'How translation context reaches the model. system puts the title brief, characters, glossary and style rules in the system prompt on every request (default, fastest). window also carries up to History lines recent source/translated pairs between batches for continuity, resetting at scene gaps when enabled. none sends only the current batch (no title context, glossary/style or continuity history).';
+const CONTEXT_MODE_HELP = [
+  ['system', 'Default. Sends the title brief, characters, glossary and style rules in the system prompt with every translation request. No cross-batch history; fastest and lowest token use.'],
+  ['window', 'Sends the same brief plus up to History lines recent source→translated line pairs between batches for continuity (names, formality, tone). Resets at scene gaps when enabled; slower and uses more tokens.'],
+  ['none', 'Sends only the subtitle batch being translated. Title context, glossary/style rules and continuity history are omitted; glossary validation is disabled.'],
+];
 const HISTORY_LINES_INFO = 'Number of recent source/translated line pairs kept for continuity when Context mode is window. Ignored in system and none modes.';
 const MAX_LINES_INFO = 'Maximum subtitle lines sent in one translation request. Smaller batches reduce dropped or renumbered lines and memory use; requests also split to fit the context budget.';
 const EXTRA_JSON_INFO = 'Extra fields merged into every chat-completions request body for provider-specific options such as min_p or repetition_penalty. Must be a JSON object; reserved fields (model, messages, stream, response_format, max_tokens, max_completion_tokens) are rejected.';
@@ -497,7 +502,9 @@ function renderBackendCards() {
     });
 
     const contextModeSelect = makeSelect([
-      { value: 'system', label: 'system' }, { value: 'window', label: 'window' }, { value: 'none', label: 'none' },
+      { value: 'system', label: 'system — brief in system prompt (default)' },
+      { value: 'window', label: 'window — brief + continuity history' },
+      { value: 'none', label: 'none — current batch only (no context)' },
     ], b.contextMode || 'system', { id: inputId('contextMode'), class: 'input', 'data-field': 'contextMode' });
     const historyInput = h('input', {
       type: 'number', id: inputId('historyLines'), class: 'input', 'data-field': 'historyLines',
@@ -627,6 +634,11 @@ function appendBackendCardContent(card, parts) {
       fieldWrap('Context budget', parts.contextTokensSelect, {
         hint: "Model's default uses the model-reported context window; pick a value to cap batching.",
       })),
+    h('div', { class: 'context-mode-help' },
+      h('div', { class: 'context-mode-help-title' }, 'Context mode options'),
+      h('ul', null, CONTEXT_MODE_HELP.map(([name, description]) => h('li', null,
+        h('code', null, name),
+        ` — ${description}`)))),
     parts.modelTabs.node,
     parts.datalist,
     h('div', { class: 'backend-test-row' }, parts.testBtn, parts.testResultEl),

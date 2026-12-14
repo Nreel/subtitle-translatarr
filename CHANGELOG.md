@@ -2,6 +2,16 @@
 
 Versions follow semver.
 
+## 2.0.1
+
+- **Context mode guidance in Settings** — Backends settings now label `system`, `window`
+  and `none` options with short meanings and show a visible **Context mode options** help
+  panel explaining how each mode reaches the model, when to use it, and its speed/token
+  tradeoffs; the Context mode `?` tooltip is expanded to match.
+- **Release/docs packaging fixes** — GHCR image and repository references use
+  `ghcr.io/nreel/subtitle-translatarr` and `Nreel/subtitle-translatarr`; image tag examples
+  correctly use tags without the git `v` prefix (for example `2.0.1`).
+
 ## 2.0.0
 
 Complete redesign from an Electron desktop app to a Docker-hosted web app driven by

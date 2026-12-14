@@ -7,7 +7,7 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.0.0   (from tag v2.0.0)
+ghcr.io/nreel/subtitle-translatarr:2.0.1   (from tag v2.0.1)
 ghcr.io/nreel/subtitle-translatarr:2.0
 ghcr.io/nreel/subtitle-translatarr:2
 ```
@@ -45,7 +45,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.0.0 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.0.1 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
