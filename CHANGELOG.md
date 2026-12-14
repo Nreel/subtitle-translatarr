@@ -2,6 +2,24 @@
 
 Versions follow semver.
 
+## 2.0.2
+
+- **ASS visual-effect filtering (major speed fix)** — ASS particle/effect styles
+  (`Glow`, `FX`, `Particle`, `Spark`, `Flare`, `Beam`, `Ray`, `Mask`, etc.) and vector
+  drawing events (`\p1`…`\p9`) are no longer parsed as translatable subtitle lines.
+  On the live Re:ZERO S03E04 "Full Subtitles [FLE]" track this removes 37,827 animated
+  `Glow` digit events: translatable units drop from **39,046 to 1,219** (55,003 → 17,176
+  chars), cutting model requests by ~32×. Dialogue track classification now weights
+  dialogue/non-dialogue by text length instead of event count so thousands of tiny sign/
+  karaoke fragments cannot outvote real dialogue. Inspired by SubtitleEdit's handling of
+  ASS vector drawings/nothing-to-translate lines and `\p` drawing detection.
+- **Settings Context mode documentation** — visible option descriptions in Backends
+  settings plus expanded tooltip. Settings changes (backend/model/context/batching) apply
+  to the next job picked from the queue (including already-waiting jobs); a currently
+  running job finishes with the settings it started with.
+- **GHCR/release packaging fixes** — image/repo references point to
+  `ghcr.io/nreel/subtitle-translatarr` and `Nreel/subtitle-translatarr`.
+
 ## 2.0.1
 
 - **Context mode guidance in Settings** — Backends settings now label `system`, `window`

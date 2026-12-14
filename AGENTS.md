@@ -86,7 +86,10 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - **Subtitle/path safety**: outputs are sidecars next to the video, unique names, atomic
   write (temp+rename); never overwrite an existing target subtitle; embedded tracks are
   not replaced. Store normalized POSIX paths; Arr path mappings use longest prefix
-  (`mapArrPath`). Image-based subtitle codecs are unsupported (no OCR).
+  (`mapArrPath`). Image-based subtitle codecs are unsupported (no OCR). ASS particle/effect
+  styles (`Glow`, `FX`, particles, etc.) and vector drawings (`\p1`) are filtered in
+  `src/core/subtitle/ass.js` and must never become translation units; dialogue
+  classification weights text length in `tracks.js`.
 - **Secrets**: never expose backend `apiKey`, `sessionSecret`, Arr API keys, metadata
   credentials, or webhook tokens in public settings snapshots, logs, docs, or commits.
   `.env` and `data/` are gitignored; webhook URLs are displayed to authenticated UI only.

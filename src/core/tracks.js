@@ -37,19 +37,20 @@ function classifyDialogueHints(track) {
 function detectAssDialogue(text) {
   const parsed = subtitle.parse(text, 'ass');
   if (parsed.events.length === 0) return null;
-  let dialogueCount = 0;
-  let nonDialogueCount = 0;
+  let dialogueChars = 0;
+  let nonDialogueChars = 0;
   for (const event of parsed.events) {
     const style = String(event.style ?? '').trim();
+    const chars = event.lines.reduce((sum, line) => sum + [...String(line ?? '')].length, 0);
     if (!style || DIALOGUE_STYLE.test(style)) {
-      dialogueCount += 1;
+      dialogueChars += chars;
     } else if (NON_DIALOGUE_STYLE.test(style)) {
-      nonDialogueCount += 1;
+      nonDialogueChars += chars;
     } else {
-      dialogueCount += 1;
+      dialogueChars += chars;
     }
   }
-  return dialogueCount > 0 && dialogueCount >= nonDialogueCount;
+  return dialogueChars > 0 && dialogueChars >= nonDialogueChars;
 }
 
 function embeddedLanguage(stream) {

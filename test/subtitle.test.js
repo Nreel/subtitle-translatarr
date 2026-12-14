@@ -42,6 +42,22 @@ test('ASS parse drops override and HTML markup, keeps timing', () => {
   assert.equal(parsed.info.playresx, '1280');
 });
 
+test('ASS parse skips particle/effect styles and vector drawings', () => {
+  const ass = `[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Real dialogue
+Dialogue: 0,0:00:01.00,0:00:01.10,Glow,,0,0,0,fx,{\\an5}7
+Dialogue: 0,0:00:01.00,0:00:01.10,Glow 2,,0,0,0,fx,9
+Dialogue: 0,0:00:01.00,0:00:02.00,Signs,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}
+Dialogue: 0,0:00:02.00,0:00:03.00,Signs,,0,0,0,,A readable sign
+`;
+  const parsed = subtitle.parse(ass, 'ass');
+  assert.deepEqual(parsed.events.map((event) => event.lines), [['Real dialogue'], ['A readable sign']]);
+});
+
 test('SRT parse handles multi-line cues and index-free files', () => {
   const parsed = subtitle.parse(SRT, 'srt');
   assert.equal(parsed.events.length, 2);

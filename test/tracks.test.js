@@ -60,6 +60,18 @@ test('detectAssDialogue classifies ASS styles', () => {
   assert.equal(detectAssDialogue(makeAss(['Custom'])), true);
   assert.equal(detectAssDialogue(makeAss([''])), true);
   assert.equal(detectAssDialogue('[Script Info]\nScriptType: v4.00+\n\n[Events]\n'), null);
+  const mixed = `[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,This is a real dialogue line with words
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Another real dialogue line
+Dialogue: 0,0:00:01.00,0:00:01.10,Glow,,0,0,0,fx,7
+Dialogue: 0,0:00:01.00,0:00:01.10,ED-TL,,0,0,0,,x
+Dialogue: 0,0:00:01.00,0:00:01.10,ED-TL,,0,0,0,,y
+`;
+  assert.equal(detectAssDialogue(mixed), true, 'effect particles are ignored and longer dialogue outweighs tiny sign fragments');
 });
 
 test('selectSourceTrack handles missing target and present target including images', () => {

@@ -34,9 +34,9 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.0.1` (and `2.0`, `2` for a `v2.0.1` tag) — pinned release tags
+- `2.0.2` (and `2.0`, `2` for a `v2.0.2` tag) — pinned release tags
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.0.1` in the environment or edit `docker-compose.yml` to
+Set `SUBTITLE_TRANSLATOR_TAG=2.0.2` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 

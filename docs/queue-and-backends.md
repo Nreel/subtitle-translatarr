@@ -28,6 +28,17 @@ Scheduling rules:
   auto job (old job canceled/skipped and replacement queued); duplicate enqueues dedupe.
 - At most one active context job per title.
 
+### When settings changes take effect
+
+- A **currently running job** finishes with the backend/client and settings it started
+  with; settings are not hot-swapped mid-request.
+- The **next job picked from the queue** — including jobs that were already queued or
+  waiting while a backend was offline, not only newly added jobs — resolves the current
+  settings when it starts. Saving backend/context settings invalidates the backend health
+  cache and immediately kicks the worker so queued work can pick up the new configuration.
+- Translation output format, sampling/context mode, max lines, backend order/model/presets,
+  and per-backend context sampling all take effect on that next job start.
+
 ### Durable state and restarts
 
 - Active queue, history, titles, and events are persisted in `state.json` with atomic

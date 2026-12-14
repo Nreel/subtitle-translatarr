@@ -23,6 +23,19 @@ const STYLE_DEFAULT = {
   alignment: 2,
 };
 
+// Particle/lighting effect styles are visual animation, not translatable text.
+// They can occur tens of thousands of times in anime "Full Subtitles" tracks.
+const EFFECT_STYLE = /^(?:glow|fx|effects?|particles?|sparks?|sparkles?|flares?|beams?|rays?|dust|orbs?|shapes?|masks?|drawings?)(?:[\s_-]*\d+)?$/i;
+const DRAWING_OVERRIDE = /\\p[1-9](?!\d)/i;
+
+function isEffectStyle(style) {
+  return EFFECT_STYLE.test(String(style ?? '').trim());
+}
+
+function isVectorDrawing(rawText) {
+  return DRAWING_OVERRIDE.test(String(rawText ?? ''));
+}
+
 /**
  * ASS/SSA parser. Reads script info, styles (kept for reference) and events.
  * `Format:` lines define field order, so trailing Text may contain commas.
@@ -63,6 +76,7 @@ function parse(text) {
         const fields = splitFields(value, format);
         const obj = fieldsToObject(fields, format);
         const raw = obj.text ?? fields[fields.length - 1] ?? '';
+        if (key === 'Dialogue' && (isEffectStyle(obj.style) || isVectorDrawing(raw))) continue;
         events.push({
           start: parseTime(obj.start ?? ''),
           end: parseTime(obj.end ?? ''),

@@ -41,6 +41,15 @@ Supported inputs are parsed into a neutral model:
 
 - Markup (ASS override tags, HTML tags) is stripped; ASS `\N` becomes multi-line split;
   empty lines are dropped.
+- ASS visual-effect/particle styles (`Glow`, `FX`, `Effect`, `Particle`, `Spark`, `Sparkle`,
+  `Flare`, `Beam`, `Ray`, `Dust`, `Orb`, `Shape`, `Mask`, `Drawing`, optionally numbered)
+  and vector drawing events (`{\p1}...{\p0}`) are skipped during parsing: they are
+  animation/shape data, not translatable words, and can appear tens of thousands of times
+  in anime "Full Subtitles" tracks. ASS dialogue classification (`detectAssDialogue`)
+  compares dialogue vs non-dialogue by text length, not raw event count, so tiny sign/
+  karaoke fragments cannot outvote real dialogue. (Similar in spirit to SubtitleEdit's
+  ASSA tag stripper/drawing handling, which keeps drawings and nothing-to-translate lines
+  away from translation engines.)
 - Translation units are one per subtitle line (`toUnits`), so multi-line cues stay grouped
   and timing is preserved exactly when rebuilding (`fromUnits`).
 - Output is written next to the video as `<base>.<lang-code>.<ass|srt>`; existing target
