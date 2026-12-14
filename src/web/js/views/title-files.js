@@ -13,7 +13,7 @@ export function chosenTrackFor(file, selections) {
   return tracks.find((t) => t.id === chosen && t.translatable) || null;
 }
 
-export function renderFilesSection(detail, selections, handlers) {
+export function renderFilesSection(detail, selections, handlers, selectedFileIds = new Set()) {
   const files = Array.isArray(detail.files) ? detail.files : [];
   const section = h('section', { class: 'files-section' }, h('h2', null, `Files (${files.length})`));
   const jobHosts = new Map();
@@ -24,17 +24,72 @@ export function renderFilesSection(detail, selections, handlers) {
     return { section, jobHosts };
   }
 
+  const chosenByFile = new Map();
+  const eligibleIds = new Set();
   for (const file of files) {
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
-    const targetTracks = Array.isArray(file.targetTracks) ? file.targetTracks : [];
-
     let chosen = selections[file.id];
-    const chosenValid = chosen && tracks.some((t) => t.id === chosen && t.translatable);
+    const chosenValid = chosen && tracks.some((track) => track.id === chosen && track.translatable);
     if (!chosenValid) {
-      const selected = file.selectedTrackId && tracks.find((t) => t.id === file.selectedTrackId);
+      const selected = file.selectedTrackId && tracks.find((track) => track.id === file.selectedTrackId && track.translatable);
       chosen = selected ? selected.id : null;
     }
     selections[file.id] = chosen;
+    chosenByFile.set(file.id, chosen);
+    const scanned = file.scanned !== false;
+    if (file.exists && scanned && !file.hasTargetSub && chosen) eligibleIds.add(file.id);
+  }
+  for (const id of [...selectedFileIds]) {
+    if (!eligibleIds.has(id)) selectedFileIds.delete(id);
+  }
+
+  const fileChecks = new Map();
+  const selectAllBox = h('input', { type: 'checkbox', id: 'select-all-files' });
+  const queueSelectedBtn = h('button', {
+    type: 'button', class: 'btn btn-primary', id: 'queue-selected-files', disabled: true,
+  }, 'Queue selected');
+  const selectionHint = h('span', { class: 'small muted files-selection-hint' });
+  const toolbar = h('div', { class: 'files-toolbar' },
+    h('label', { class: 'checkbox files-select-all', for: 'select-all-files' },
+      selectAllBox, h('span', null, 'Select all missing')),
+    queueSelectedBtn,
+    selectionHint);
+
+  const updateSelectionUi = () => {
+    const eligible = [...eligibleIds];
+    const selectedCount = eligible.filter((id) => selectedFileIds.has(id)).length;
+    selectAllBox.disabled = eligible.length === 0;
+    selectAllBox.checked = eligible.length > 0 && selectedCount === eligible.length;
+    selectAllBox.indeterminate = selectedCount > 0 && selectedCount < eligible.length;
+    queueSelectedBtn.disabled = selectedCount === 0;
+    queueSelectedBtn.textContent = selectedCount > 0 ? `Queue selected (${selectedCount})` : 'Queue selected';
+    selectionHint.textContent = eligible.length === 0
+      ? 'No scanned files need translation / have a source track.'
+      : `${selectedCount} of ${eligible.length} missing file${eligible.length === 1 ? '' : 's'} selected`;
+    for (const [id, box] of fileChecks) {
+      box.checked = eligibleIds.has(id) && selectedFileIds.has(id);
+    }
+  };
+
+  selectAllBox.addEventListener('change', () => {
+    for (const id of eligibleIds) {
+      if (selectAllBox.checked) selectedFileIds.add(id);
+      else selectedFileIds.delete(id);
+    }
+    updateSelectionUi();
+  });
+  queueSelectedBtn.addEventListener('click', () => {
+    const selected = files
+      .filter((file) => eligibleIds.has(file.id) && selectedFileIds.has(file.id))
+      .map((file) => ({ file, track: chosenTrackFor(file, selections) }));
+    if (selected.length > 0) handlers.onQueueSelected?.(selected, queueSelectedBtn);
+  });
+  section.appendChild(toolbar);
+
+  for (const file of files) {
+    const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+    const targetTracks = Array.isArray(file.targetTracks) ? file.targetTracks : [];
+    const chosen = chosenByFile.get(file.id) || null;
 
     const scanned = file.scanned !== false;
     const fileBadges = h('div', { class: 'badge-row' });
@@ -57,6 +112,40 @@ export function renderFilesSection(detail, selections, handlers) {
     };
     setQueueButtonState();
     queueBtn.addEventListener('click', () => handlers.onQueue(file, queueBtn));
+
+    let selectTitle = 'Select for Queue selected';
+    if (!file.exists) selectTitle = 'File is missing';
+    else if (!scanned) selectTitle = 'Scan this file first';
+    else if (file.hasTargetSub) selectTitle = 'Target-language subtitle already exists';
+    else if (!chosenTrackFor(file, selections)) selectTitle = 'Select a translatable source track first';
+    const selectBox = h('input', {
+      type: 'checkbox',
+      id: `select-file-${file.id}`,
+      disabled: !eligibleIds.has(file.id),
+      checked: eligibleIds.has(file.id) && selectedFileIds.has(file.id),
+      title: selectTitle,
+      'aria-label': `Select ${file.episodeLabel || baseName(file.path) || 'file'} for translation`,
+    });
+    const selectLabel = h('label', {
+      class: 'checkbox file-select-check', for: `select-file-${file.id}`, title: selectTitle,
+    }, selectBox, h('span', null, 'Select'));
+    fileChecks.set(file.id, selectBox);
+    selectBox.addEventListener('change', () => {
+      if (selectBox.checked) selectedFileIds.add(file.id);
+      else selectedFileIds.delete(file.id);
+      updateSelectionUi();
+    });
+    fileBadges.appendChild(selectLabel);
+
+    const refreshFileSelectionState = () => {
+      const selectedTrack = chosenTrackFor(file, selections);
+      if (file.exists && scanned && !file.hasTargetSub && selectedTrack) eligibleIds.add(file.id);
+      else eligibleIds.delete(file.id);
+      selectBox.disabled = !eligibleIds.has(file.id);
+      if (selectBox.disabled) selectedFileIds.delete(file.id);
+      setQueueButtonState();
+      updateSelectionUi();
+    };
 
     const fileCard = h('article', { class: 'card file-card', id: `file-card-${file.id}` });
 
@@ -107,7 +196,7 @@ export function renderFilesSection(detail, selections, handlers) {
               selections[file.id] = track.id;
               const rows = tbody.querySelectorAll('tr[data-track-id]');
               for (const row of rows) row.classList.toggle('selected', row.getAttribute('data-track-id') === track.id);
-              setQueueButtonState();
+              refreshFileSelectionState();
             },
           });
           selectCell = h('td', { class: 'nowrap' }, radio);
@@ -120,8 +209,13 @@ export function renderFilesSection(detail, selections, handlers) {
         else if (track.dialogue === false) dialogueBadge = badge('NOT DIALOGUE', 'badge-muted');
         else dialogueBadge = badge('dialogue unknown', 'badge-warning');
 
+        const trackFlags = [];
+        if (track.forced) trackFlags.push(badge('FORCED', 'badge-warning'));
+        if (track.sdh) trackFlags.push(badge('SDH/HI', 'badge-warning'));
+        if (track.commentary) trackFlags.push(badge('COMMENTARY', 'badge-muted'));
         const trackCell = h('td', null,
           h('div', { class: 'cell-stack' },
+            trackFlags.length > 0 ? h('div', { class: 'badge-row' }, trackFlags) : null,
             h('span', { class: 'track-title' }, track.fileName || track.title || '—'),
             track.fileName && track.title ? h('span', { class: 'sub' }, track.title) : null,
             track.reason ? h('span', { class: 'sub' }, track.reason) : null));
@@ -238,5 +332,6 @@ export function renderFilesSection(detail, selections, handlers) {
     section.appendChild(fileCard);
   }
 
+  updateSelectionUi();
   return { section, jobHosts };
 }

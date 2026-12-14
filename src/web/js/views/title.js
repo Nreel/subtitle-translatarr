@@ -3,7 +3,7 @@
 import {
   h, clear, deepClone, parseOptionalNumber, parseOptionalInt, badge,
   typeLabel, typeBadgeClass, stateLabel, stateBadgeClass, kindLabel,
-  buildProgress, toast,
+  buildProgress, toast, queueMissingSummary,
 } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
@@ -16,6 +16,7 @@ import { renderFilesSection, chosenTrackFor } from './title-files.js';
 let refs = null;
 let detail = null;
 let detailSelections = {};
+let detailFileSelection = new Set();
 let detailEditing = false;
 let detailForm = null;
 let detailInFlight = null;
@@ -30,6 +31,7 @@ export function renderTitleDetailView(ctx, titleId) {
   refs = null;
   detail = null;
   detailSelections = {};
+  detailFileSelection = new Set();
   detailEditing = false;
   detailForm = null;
   detailInFlight = null;
@@ -358,7 +360,10 @@ function renderFiles(d) {
 
   refs.filesSig = sig;
   clear(refs.filesHost);
-  const built = renderFilesSection(d, detailSelections, { onQueue: queueTranslation });
+  const built = renderFilesSection(d, detailSelections, {
+    onQueue: queueTranslation,
+    onQueueSelected: queueSelectedFiles,
+  }, detailFileSelection);
   refs.fileJobHosts = built.jobHosts;
   refs.filesHost.appendChild(built.section);
 
@@ -385,6 +390,31 @@ async function queueTranslation(file, button) {
     if (button && button.isConnected) {
       button.disabled = false;
       button.textContent = 'Queue translation';
+    }
+  }
+}
+
+async function queueSelectedFiles(selected, button) {
+  if (!Array.isArray(selected) || selected.length === 0 || !state.activeView || state.activeView.type !== 'title') return;
+  const titleId = state.activeView.id;
+  if (button) { button.disabled = true; button.textContent = 'Queueing…'; }
+  try {
+    const files = selected.map(({ file, track }) => ({
+      fileId: file.id,
+      ...(track ? { trackId: track.id } : {}),
+    }));
+    const result = await api(`/api/titles/${encodeURIComponent(titleId)}/queue`, {
+      method: 'POST', body: { files },
+    });
+    const summary = queueMissingSummary(result);
+    toast(summary.text, summary.variant);
+    detailFileSelection.clear();
+    await Promise.allSettled([refreshDetail(true), ctxRef.refreshOverview()]);
+  } catch (err) {
+    toast(err.message, 'error');
+    if (button && button.isConnected) {
+      button.disabled = false;
+      button.textContent = `Queue selected (${selected.length})`;
     }
   }
 }

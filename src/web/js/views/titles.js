@@ -1,6 +1,6 @@
 // Titles page: client-side search/kind filter, sorting, posters and arr pull.
 
-import { h, clear, badge, formatDate, kindLabel, toast } from '../dom.js';
+import { h, clear, badge, formatDate, kindLabel, toast, queueMissingSummary } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
 
@@ -255,9 +255,42 @@ function updateTitlesGrid() {
     if (title.queuedCount > 0) badges.appendChild(badge(`${title.queuedCount} queued`, 'badge-info'));
     if (title.runningCount > 0) badges.appendChild(badge(`${title.runningCount} running`, 'badge-running'));
 
-    const card = h('a', {
-      class: 'title-card', href: `#/titles/${encodeURIComponent(title.id)}`,
-      dataset: { titleId: title.id },
+    const queueable = Number(title.queueableMissingCount ?? 0);
+    const unscanned = Number(title.unscannedCount ?? 0);
+    const queueBtn = h('button', {
+      type: 'button', class: 'btn btn-sm title-card-queue-btn',
+      id: `queue-title-${title.id}`,
+      disabled: queueable === 0,
+      title: queueable > 0
+        ? `Queue ${queueable} file${queueable === 1 ? '' : 's'} missing a target-language subtitle for this title`
+        : (unscanned > 0 && title.missingTargetCount > 0
+          ? `${unscanned} unscanned file(s) — run "Scan all files" first`
+          : (title.missingTargetCount > 0
+            ? 'Missing files have no matching source-language track'
+            : 'No missing target-language subtitles')),
+    }, queueable > 0 ? `Queue missing (${queueable})` : 'Queue missing');
+    queueBtn.addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (queueBtn.disabled) return;
+      queueBtn.disabled = true;
+      queueBtn.textContent = 'Queueing…';
+      try {
+        const result = await api('/api/queue/missing', { method: 'POST', body: { titleId: title.id } });
+        const summary = queueMissingSummary(result);
+        toast(summary.text, summary.variant);
+        await ctxRef?.refreshOverview?.();
+      } catch (err) {
+        toast(err.message, 'error');
+        if (queueBtn.isConnected) {
+          queueBtn.disabled = false;
+          queueBtn.textContent = `Queue missing (${queueable})`;
+        }
+      }
+    });
+
+    const link = h('a', {
+      class: 'title-card-link', href: `#/titles/${encodeURIComponent(title.id)}`,
     },
     buildPoster(title),
     h('div', { class: 'title-card-top' },
@@ -267,6 +300,10 @@ function updateTitlesGrid() {
     h('h3', null, title.title || 'Untitled'),
     badges,
     title.lastEventAt ? h('div', { class: 'title-card-foot' }, `Last event: ${formatDate(title.lastEventAt)}`) : null);
+    const card = h('article', {
+      class: 'title-card',
+      dataset: { titleId: title.id },
+    }, link, h('div', { class: 'title-card-actions' }, queueBtn));
     gridRefs.set(title.id, card);
     grid.appendChild(card);
   }

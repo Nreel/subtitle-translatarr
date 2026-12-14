@@ -70,6 +70,29 @@
   box-shadow: var(--shadow-lg);
 }
 
+.title-card-link {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+  min-width: 0;
+  color: var(--text);
+}
+
+.title-card-link:hover { text-decoration: none; }
+
+.title-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.title-card-queue-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 .title-card-top {
   display: flex;
   align-items: center;

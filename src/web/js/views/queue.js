@@ -1,9 +1,10 @@
 // Queue page: active jobs (in-place progress updates) and history table.
 
 import {
-  h, clear, badge, formatDate, buildProgress,
+  h, clear, badge, formatDate, buildProgress, queueMissingSummary, toast,
   typeLabel, typeBadgeClass, stateLabel, stateBadgeClass, kindLabel,
 } from '../dom.js';
+import { api } from '../api.js';
 import { state } from '../store.js';
 
 let refs = null;
@@ -14,6 +15,28 @@ export function renderQueueView(ctx) {
   clear(viewEl);
   refs = null;
 
+  const queueMissingBtn = h('button', {
+    type: 'button', class: 'btn btn-primary', id: 'queue-missing-btn',
+    title: 'Queue translations for all scanned files missing a target-language subtitle (unscanned files are skipped)',
+  }, 'Queue missing translations');
+  queueMissingBtn.addEventListener('click', async () => {
+    if (queueMissingBtn.disabled) return;
+    queueMissingBtn.disabled = true;
+    queueMissingBtn.textContent = 'Queueing…';
+    try {
+      const result = await api('/api/queue/missing', { method: 'POST', body: {} });
+      const summary = queueMissingSummary(result);
+      toast(summary.text, summary.variant);
+      await ctx.refreshOverview();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (queueMissingBtn.isConnected) {
+        queueMissingBtn.disabled = false;
+        queueMissingBtn.textContent = 'Queue missing translations';
+      }
+    }
+  });
   const refreshBtn = h('button', {
     type: 'button', class: 'btn', id: 'queue-refresh-btn',
     onclick: async () => {
@@ -33,7 +56,7 @@ export function renderQueueView(ctx) {
       h('div', null,
         h('h1', null, 'Queue'),
         h('p', { class: 'subtitle' }, 'Active translation, context, and file scan tasks, plus recent history.')),
-      refreshBtn),
+      h('div', { class: 'actions' }, queueMissingBtn, refreshBtn)),
     h('section', { class: 'form-section' }, h('h2', null, 'Active jobs'), scanHost, activeHost),
     h('section', { class: 'form-section' }, h('h2', null, 'History'), historyHost)));
 

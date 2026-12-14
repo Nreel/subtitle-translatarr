@@ -131,6 +131,27 @@ Overview (`GET /api/overview`) polling every 1.5s drives:
   progress, elapsed time, cancel controls;
 - title detail active job progress and context job progress.
 
+## Bulk queueing all missing translations
+
+- **Queue page → Queue missing translations** queues translations for every scanned file
+  across all titles that is missing a target-language subtitle and has a usable source
+  track.
+- **Each title card → Queue missing (N)** queues the same for that title only (button
+  disabled when no scanned file is queueable; tooltip explains unscanned/no-source cases).
+- **Title detail → Files / episodes list**: each eligible file has a **Select** checkbox;
+  the files toolbar has **Select all missing** and **Queue selected (N)**. Selected files
+  are queued using their currently chosen track (the language-profile auto-selected track
+  unless a radio track was manually chosen), via `POST /api/titles/:id/queue`.
+- Both call `POST /api/queue/missing` (optionally `{ "titleId": "sonarr:101" }`). Response
+  summary:
+  `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned,
+  noSourceTrack, missing }`.
+- Unscanned files are skipped (run **Scan all files** / **Rescan title** first); existing
+  jobs are deduped or updated; manual queue/selection is respected. Toasts report queued,
+  already-queued, already-target, unscanned, no-source and missing counts.
+- Bulk queueing only creates translation jobs; automatic context generation still follows
+  your queue settings (use **Generate context** or enable auto context on events/titles).
+
 ## Dynamic queue management
 
 Arr/Bazarr updates actively trim/adapt the queue:

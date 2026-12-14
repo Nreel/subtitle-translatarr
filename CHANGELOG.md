@@ -2,6 +2,29 @@
 
 Versions follow semver.
 
+## 2.1.0
+
+- **Bulk queue missing translations** — new **Queue missing translations** button on the
+  Queue page and **Queue missing (N)** button on every title card enqueue translations
+  for all scanned files missing a target-language subtitle. Unscanned files, files already
+  having target subtitles, and files without a matching source track are skipped and
+  reported in the result toast. Existing queued work is deduped/updated. New endpoints:
+  `POST /api/queue/missing` (optional `{ titleId }`) and `POST /api/titles/:id/queue`
+  for selected files. Title detail Files list now has per-file **Select** checkboxes,
+  **Select all missing**, and **Queue selected (N)** using the language-profile/selected
+  track per file.
+- **Subtitle track preference setting** — Language profile now has **Subtitle track
+  preference**: `standard` (prefer normal dialogue, avoid SDH/HI, forced, signs/songs,
+  commentary), `sdh` (prefer hearing-impaired/SDH), `dialogue` (any dialogue, SDH equal),
+  or `first` (first matching track in file order, ignore type). Ties still use file order
+  (embedded streams by stream order, then sidecars alphabetically); manual selection on a
+  title page always overrides.
+- **Forced / SDH / commentary detection** — ffprobe subtitle disposition flags
+  (`forced`, `hearing_impaired`, `comment`, `default`) plus track titles and sidecar name
+  suffixes now mark tracks as FORCED / SDH-HI / COMMENTARY in title views. Forced and
+  commentary tracks are treated as non-dialogue; SDH tracks are deprioritized under
+  `standard` and preferred under `sdh`/`dialogue` as configured.
+
 ## 2.0.2
 
 - **ASS visual-effect filtering (major speed fix)** — ASS particle/effect styles

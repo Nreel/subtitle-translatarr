@@ -773,6 +773,17 @@ class App {
     return this.library.queueContext(titleId);
   }
 
+  queueMissingTranslations(options = {}) {
+    const titleId = options && typeof options.titleId === 'string' && options.titleId.trim()
+      ? options.titleId.trim()
+      : null;
+    return this.library.queueMissingTranslations({ titleId });
+  }
+
+  queueSelectedTranslations(titleId, files) {
+    return this.library.queueSelectedTranslations(titleId, files);
+  }
+
   saveContext(titleId, profile) {
     this.library.saveContext(titleId, profile);
     return this.titleView(titleId);

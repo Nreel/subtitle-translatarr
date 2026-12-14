@@ -8,7 +8,7 @@ const { normalizeOpenAIBaseUrl } = require('./openai');
 const { normalizeBackends, publicBackends } = require('./backends');
 const { normalizeMappings } = require('./arr');
 const { normalizeArrUrl } = require('./arr-sync');
-const { normalizeSourceLanguages } = require('./language-profile');
+const { normalizeSourceLanguages, normalizeTrackPreference } = require('./language-profile');
 const { normalizeReasoning } = require('./lmstudio');
 const { LM_TARGETS } = require('./lang');
 const { listProviders } = require('./metadata');
@@ -26,6 +26,7 @@ const DEFAULTS = {
     targetLang: null,
     sourceLanguages: [],
     preferDialogue: true,
+    trackPreference: 'standard',
   },
   output: { format: 'ass' },
   preview: { lines: 100 },
@@ -119,10 +120,15 @@ function normalizeLanguageProfile(value) {
   const targetLang = normalizeLanguageCode(source.targetLang);
   const sources = normalizeSourceLanguages(source.sourceLanguages)
     .filter((code) => code !== targetLang);
+  const preferDialogue = source.preferDialogue !== false;
+  const trackPreference = preferDialogue
+    ? normalizeTrackPreference(source.trackPreference, true)
+    : 'first';
   return {
     targetLang,
     sourceLanguages: sources,
-    preferDialogue: source.preferDialogue !== false,
+    preferDialogue: trackPreference !== 'first',
+    trackPreference,
   };
 }
 

@@ -39,7 +39,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.0.2 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.1.0 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source
@@ -116,9 +116,12 @@ sudo chown -R 1000:1000 /path/to/media
 - **Target language** — the language subtitles are translated into.
 - **Source language priority** — ordered list used to choose which existing subtitle
   track to translate when a file has several.
-- **Prefer dialogue** — prefer dialogue subtitle tracks over signs/songs/typesetting tracks;
-  when several dialogue tracks exist, the first track in file order is used. Turn off to
-  always pick the first matching track.
+- **Subtitle track preference** — when several tracks share a source language: `standard`
+  (prefer normal dialogue, avoid SDH/HI/forced/commentary), `sdh` (prefer SDH/HI), `dialogue`
+  (any dialogue), or `first` (first matching track in file order). Ties pick embedded
+  streams by stream order then sidecar files alphabetically; manual selection overrides.
+  Forced and commentary tracks are treated as non-dialogue; SDH/HI is detected from
+  embedded dispositions, titles, or sidecar filename suffixes and shown as badges.
 - **Output format** — `.ass` (default) or `.srt`. Output is always written as a sidecar
   file next to the video; existing target-language subtitles in any format are detected and
   skip translation.
@@ -150,6 +153,12 @@ sudo chown -R 1000:1000 /path/to/media
   immediately when queued.
 - **Live line monitor** — active translation cards show the line/batch currently being
   translated and the most recent returned source → translated results.
+- **Bulk queue missing translations** — **Queue missing translations** on the Queue page
+  queues every scanned file across all titles missing a target subtitle; each title card
+  has a **Queue missing (N)** button for that title only. On a title page, the Files list
+  has per-file **Select** checkboxes, **Select all missing**, and **Queue selected (N)**
+  using each file's language-profile/auto-selected (or manually chosen) track. Unscanned/
+  no-source files are skipped and reported.
 - **Dynamic queue management** — waiting/running jobs are pruned when Sonarr/Radarr
   delete titles or files, rename files, or when Bazarr reports a target-language
   subtitle arrived; a full Sonarr/Radarr sync also removes titles deleted upstream and

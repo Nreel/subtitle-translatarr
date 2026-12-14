@@ -2,7 +2,7 @@
 
 import { h, clear, makeSelect, parseOptionalInt, toast } from '../dom.js';
 import { state } from '../store.js';
-import { fieldWrap, checkboxWrap, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
+import { fieldWrap, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
 
 export function renderLanguageSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -19,10 +19,14 @@ export function renderLanguageSettings(host, sctx) {
     lp.targetLang || '',
     { id: 'lp-target', class: 'input' });
 
-  const preferBox = checkboxWrap(
-    'lp-prefer-dialogue',
-    'Prefer dialogue track (ties pick first track in file order)',
-    lp.preferDialogue === true);
+  const trackPreferenceSelect = makeSelect([
+    { value: 'standard', label: 'Standard dialogue — prefer normal dialogue, avoid SDH/HI, forced, signs/songs, commentary' },
+    { value: 'sdh', label: 'Hearing-impaired (SDH/HI) — prefer SDH dialogue when available' },
+    { value: 'dialogue', label: 'Any dialogue — SDH treated equally with normal dialogue' },
+    { value: 'first', label: 'First matching track — ignore subtitle type, use file order' },
+  ], lp.trackPreference || (lp.preferDialogue === false ? 'first' : 'standard'), {
+    id: 'lp-track-preference', class: 'input',
+  });
 
   const formatSelect = makeSelect([
     { value: 'ass', label: '.ass — Advanced SubStation Alpha (default)' },
@@ -123,7 +127,7 @@ export function renderLanguageSettings(host, sctx) {
     }
   });
 
-  refs.language = { targetSelect, preferBox, formatSelect, previewLinesInput, addSelect, addBtn, langListHost };
+  refs.language = { targetSelect, trackPreferenceSelect, formatSelect, previewLinesInput, addSelect, addBtn, langListHost };
 
   host.appendChild(h('div', { class: 'settings-panel' },
     sectionHead('Language profile', 'Choose the language subtitles are translated into, the languages expected in your library, and the output format.'),
@@ -140,7 +144,9 @@ export function renderLanguageSettings(host, sctx) {
         h('span', { class: 'field-label' }, 'Source languages (priority order)'),
         langListHost,
         h('div', { class: 'lang-add-row' }, addSelect, addBtn)),
-      preferBox.label,
+      fieldWrap('Subtitle track preference', trackPreferenceSelect, {
+        hint: 'Used when several tracks share the same source language: standard dialogue, SDH/HI, any dialogue, or first matching track in file order (embedded streams by stream index, then sidecars alphabetically). Forced, signs/songs, commentary and credits are treated as non-dialogue. Manual selection on a title page always overrides this.',
+      }),
       h('div', { class: 'settings-save-row' },
         saveButton('Save language profile', () => saveLanguageSettings(sctx))))));
 
@@ -154,7 +160,11 @@ export function collectLanguageProfile() {
   const draft = ensureDraftShape();
   const lang = refs.language;
   draft.languageProfile.targetLang = lang.targetSelect.value || null;
-  draft.languageProfile.preferDialogue = lang.preferBox.input.checked;
+  const trackPreference = ['standard', 'sdh', 'dialogue', 'first'].includes(lang.trackPreferenceSelect.value)
+    ? lang.trackPreferenceSelect.value
+    : 'standard';
+  draft.languageProfile.trackPreference = trackPreference;
+  draft.languageProfile.preferDialogue = trackPreference !== 'first';
   draft.languageProfile.sourceLanguages = Array.isArray(draft.languageProfile.sourceLanguages)
     ? draft.languageProfile.sourceLanguages : [];
   draft.output.format = lang.formatSelect.value === 'srt' ? 'srt' : 'ass';
@@ -179,6 +189,7 @@ async function saveLanguageSettings(sctx) {
       targetLang: lp.targetLang,
       sourceLanguages: lp.sourceLanguages.slice(),
       preferDialogue: Boolean(lp.preferDialogue),
+      trackPreference: lp.trackPreference || 'standard',
     },
     output: { format: draft.output.format === 'srt' ? 'srt' : 'ass' },
     preview: { lines: draft.preview.lines },

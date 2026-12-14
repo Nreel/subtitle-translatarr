@@ -77,6 +77,13 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - **Settings migrations**: normalize/clamp/migrate in `src/core/config.js`
   (`SettingsStore`), not in UI. Example: legacy `queue.retrySeconds` migrates to
   `queue.backendCheckSeconds` (default 10s, 5–300s). Never drop existing stored credentials.
+- **Track selection**: `languageProfile.trackPreference` (`standard` default, `sdh`,
+  `dialogue`, `first`) governs automatic picks among same-language tracks; ties use file
+  order (embedded ordinal then sidecar filename). Forced/commentary dispositions/tokens
+  mark non-dialogue; SDH/HI flags come from disposition/title/sidecar suffix and UI badges.
+  Manual `manualTrackId` always wins. Bulk queueing uses
+  `Library.queueMissingTranslations` / `POST /api/queue/missing` and only queues scanned
+  files with a selected source track, deduping existing jobs.
 - **Batching and live progress**: `buildBatches` in `pipeline.js` splits at scene gaps only
   for `contextMode === 'window'` with `resetContinuityAtScene`; otherwise pack across scene
   gaps up to `maxLines`/byte caps (removing per-scene tiny requests is a key speed fix).

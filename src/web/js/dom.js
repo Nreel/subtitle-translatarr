@@ -201,6 +201,18 @@ export function buildProgress(job) {
   return wrap;
 }
 
+export function queueMissingSummary(result) {
+  const queued = Number(result?.queued || 0) + Number(result?.updated || 0);
+  const parts = [];
+  parts.push(queued > 0 ? `Queued ${queued} translation${queued === 1 ? '' : 's'}` : 'Nothing new to queue');
+  if (result?.alreadyQueued) parts.push(`${result.alreadyQueued} already queued`);
+  if (result?.alreadyTarget) parts.push(`${result.alreadyTarget} already have target subs`);
+  if (result?.unscanned) parts.push(`${result.unscanned} unscanned skipped`);
+  if (result?.noSourceTrack) parts.push(`${result.noSourceTrack} without source track skipped`);
+  if (result?.missing) parts.push(`${result.missing} missing file${result.missing === 1 ? '' : 's'} skipped`);
+  return { text: parts.join(' · '), variant: queued > 0 ? 'success' : 'info' };
+}
+
 export function toast(message, variant) {
   if (!message) return;
   const container = document.getElementById('toasts');

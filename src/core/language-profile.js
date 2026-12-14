@@ -11,9 +11,23 @@
   if (root) root.LanguageProfile = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createLanguageProfile() {
   const MAX_SOURCE_LANGUAGES = 20;
+  const TRACK_PREFERENCES = ['standard', 'sdh', 'dialogue', 'first'];
 
   function normalizeCode(value) {
     return typeof value === 'string' ? value.trim().toUpperCase() : '';
+  }
+
+  /**
+   * Auto selection preference when several tracks share a source language:
+   * - standard: prefer normal dialogue (avoid SDH/HI when a standard track exists)
+   * - sdh: prefer hearing-impaired/SDH dialogue
+   * - dialogue: prefer any dialogue, SDH treated equally
+   * - first: first matching track in file order, ignore type
+   * Legacy `preferDialogue:false` maps to `first`.
+   */
+  function normalizeTrackPreference(value, preferDialogue = true) {
+    if (TRACK_PREFERENCES.includes(value)) return value;
+    return preferDialogue === false ? 'first' : 'standard';
   }
 
   /**
@@ -87,6 +101,8 @@
 
   return {
     MAX_SOURCE_LANGUAGES,
+    TRACK_PREFERENCES,
+    normalizeTrackPreference,
     normalizeSourceLanguages,
     languageProfileKey,
     selectProfileTracks,

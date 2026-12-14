@@ -28,6 +28,7 @@ test('first load seeds credentials, tokens and defaults', () => {
   const snapshot = store.snapshot();
   assert.equal(snapshot.output.format, 'ass');
   assert.equal(snapshot.languageProfile.preferDialogue, true);
+  assert.equal(snapshot.languageProfile.trackPreference, 'standard');
   assert.equal(snapshot.queue.autoTranslate, true);
   assert.equal(snapshot.queue.autoContext, true);
   assert.equal(snapshot.queue.backendCheckSeconds, 10);
@@ -78,6 +79,11 @@ test('language profile normalizes target and source priority', () => {
   assert.equal(profile.targetLang, 'RU');
   assert.deepEqual(profile.sourceLanguages, ['JA', 'EN-US', 'DE']);
   assert.equal(profile.preferDialogue, false);
+  assert.equal(profile.trackPreference, 'first', 'legacy preferDialogue=false maps to first-track preference');
+
+  store.save({ languageProfile: { trackPreference: 'sdh', preferDialogue: true } });
+  assert.equal(store.getLanguageProfile().trackPreference, 'sdh');
+  assert.equal(store.getLanguageProfile().preferDialogue, true);
 });
 
 test('backends preserve stored apiKey when omitted and clear when explicit', () => {

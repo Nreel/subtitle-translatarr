@@ -42,6 +42,11 @@ function buildTitleSummary(title, queue) {
   const files = Object.values(title.files || {});
   const scannedFiles = files.filter((file) => file.exists && file.scanned !== false);
   const jobs = queue.jobs();
+  const queueableMissingCount = scannedFiles.filter((file) => {
+    if (file.hasTargetSub || !file.selectedTrackId) return false;
+    const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+    return tracks.some((track) => track.id === file.selectedTrackId && track.translatable);
+  }).length;
   return {
     id: title.id,
     source: title.source,
@@ -50,6 +55,7 @@ function buildTitleSummary(title, queue) {
     year: title.year ?? null,
     fileCount: files.length,
     missingTargetCount: scannedFiles.filter((file) => !file.hasTargetSub).length,
+    queueableMissingCount,
     targetPresentCount: scannedFiles.filter((file) => file.hasTargetSub).length,
     unscannedCount: files.filter((file) => file.exists && file.scanned === false).length,
     hasContext: Boolean(title.context?.profile),
@@ -75,6 +81,10 @@ function trackView(track) {
     format: track.format ?? null,
     translatable: Boolean(track.translatable),
     dialogue: track.dialogue === true ? true : track.dialogue === false ? false : null,
+    forced: Boolean(track.forced),
+    sdh: Boolean(track.sdh),
+    commentary: Boolean(track.commentary),
+    default: Boolean(track.default),
     reason: track.reason ?? null,
   };
 }

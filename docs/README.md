@@ -34,9 +34,9 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.0.2` (and `2.0`, `2` for a `v2.0.2` tag) — pinned release tags
+- `2.1.0` (and `2.1`, `2` for a `v2.1.0` tag) — pinned release tags
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.0.2` in the environment or edit `docker-compose.yml` to
+Set `SUBTITLE_TRANSLATOR_TAG=2.1.0` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 
@@ -54,7 +54,10 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
   queued work.
 - **Subtitle probing** — ffprobe detects embedded text/image subtitle streams and sibling
   sidecar files; text subtitles are parsed as SRT/ASS/VTT and rebuilt with original cue
-  timings.
+  timings. Tracks are classified as dialogue/non-dialogue, forced, SDH/HI and commentary;
+  the language profile chooses a track preference (`standard`, `sdh`, `dialogue`, `first`).
+- **Bulk queueing** — Queue page **Queue missing translations** and per-title card
+  **Queue missing (N)** queue all scanned files missing target subtitles.
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
   sampled subtitle lines generate editable per-title context, characters, terminology and
   style rules.

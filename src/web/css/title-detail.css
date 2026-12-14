@@ -237,6 +237,27 @@
   flex-wrap: wrap;
 }
 
+.files-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.files-selection-hint {
+  margin-left: auto;
+}
+
+.file-select-check {
+  margin-left: auto;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 .inline-job {
   display: grid;
   gap: 8px;

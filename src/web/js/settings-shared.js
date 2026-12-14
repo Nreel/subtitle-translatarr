@@ -63,8 +63,11 @@ export function saveButton(label, action) {
 export function ensureDraftShape() {
   const draft = state.settingsDraft;
   if (!draft) return null;
-  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: false };
+  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: true, trackPreference: 'standard' };
   if (!Array.isArray(draft.languageProfile.sourceLanguages)) draft.languageProfile.sourceLanguages = [];
+  if (!draft.languageProfile.trackPreference) {
+    draft.languageProfile.trackPreference = draft.languageProfile.preferDialogue === false ? 'first' : 'standard';
+  }
   if (!draft.output) draft.output = { format: 'ass' };
   if (!draft.preview || typeof draft.preview !== 'object') draft.preview = { lines: 100 };
   if (!Number.isFinite(Number(draft.preview.lines))) draft.preview.lines = 100;

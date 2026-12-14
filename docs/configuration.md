@@ -29,8 +29,18 @@ credentials; use **Settings → Account** or reset the data directory.
 - **Source languages** — ordered priority list used to auto-select a source subtitle track
   per file. Lower entries are fallbacks. Empty list means only manually selected tracks
   can be queued.
-- **Prefer dialogue track** — prefer dialogue tracks over signs/songs/typesetting tracks
-  when choosing a source track. Ties pick the first track in file order.
+- **Subtitle track preference** (`languageProfile.trackPreference`, default `standard`) —
+  decides among multiple tracks sharing the same source language:
+  - `standard` — prefer normal dialogue; avoid SDH/HI when a standard dialogue track
+    exists; forced/commentary/signs/songs/credits are treated as non-dialogue.
+  - `sdh` — prefer hearing-impaired/SDH dialogue when available (falls back to other
+    dialogue/unknown tracks).
+  - `dialogue` — prefer any dialogue track, treating SDH and normal dialogue equally.
+  - `first` — first matching track in file order, ignoring subtitle type (legacy
+    `preferDialogue:false` migrates to `first`).
+  Ties still pick the first track in file order: embedded streams ordered by stream
+  ordinal, then sidecar files alphabetically. Manual track selection on a title page
+  always overrides this setting.
 - **Output format** — `ass` (default) or `srt`; output is always a sidecar next to the
   video.
 - **Track preview lines** — number of lines requested by the UI track preview (default
@@ -147,7 +157,12 @@ Defaults (normalized on load/save):
 ```json
 {
   "version": 2,
-  "languageProfile": { "targetLang": null, "sourceLanguages": [], "preferDialogue": true },
+  "languageProfile": {
+    "targetLang": null,
+    "sourceLanguages": [],
+    "preferDialogue": true,
+    "trackPreference": "standard"
+  },
   "output": { "format": "ass" },
   "preview": { "lines": 100 },
   "queue": {

@@ -771,6 +771,210 @@ class Library {
     return { jobId: result.job.id, created: result.created };
   }
 
+  /**
+   * Queue translations for all eligible scanned files missing a target-language
+   * subtitle (optionally limited to one title). Unscanned files, files already
+   * having target subtitles, and files without a source track are counted and
+   * skipped; existing queued jobs are deduped/updated by enqueueTranslate.
+   */
+  queueMissingTranslations({ titleId = null } = {}) {
+    const titles = titleId
+      ? [this.state.titles[titleId]]
+      : Object.values(this.state.titles || {});
+    if (titleId && !titles[0]) throw httpError(404, 'Title not found');
+    const profile = this.settings.getLanguageProfile();
+    const summary = {
+      ok: true,
+      titles: 0,
+      files: 0,
+      queued: 0,
+      updated: 0,
+      alreadyQueued: 0,
+      alreadyTarget: 0,
+      unscanned: 0,
+      noSourceTrack: 0,
+      missing: 0,
+    };
+    let changed = false;
+
+    for (const title of titles) {
+      if (!title) continue;
+      // Refresh target detection/track selection and prune obsolete work without
+      // auto-enqueueing context or duplicating evaluateTitle's auto queue.
+      this.evaluateTitle(title, { kick: false, autoQueue: false });
+      let queuedForTitle = 0;
+
+      for (const file of Object.values(title.files || {})) {
+        if (!file || !file.path) continue;
+        if (!file.exists) {
+          summary.missing += 1;
+          continue;
+        }
+        if (file.scanned === false) {
+          summary.unscanned += 1;
+          continue;
+        }
+        if (file.hasTargetSub) {
+          summary.alreadyTarget += 1;
+          continue;
+        }
+        const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+        let track = file.selectedTrackId
+          ? tracks.find((entry) => entry.id === file.selectedTrackId && entry.translatable)
+          : null;
+        if (!track) {
+          const choice = selectSourceTrack(tracks, profile);
+          if (choice.action === 'translate') track = choice.track;
+        }
+        if (!track) {
+          summary.noSourceTrack += 1;
+          continue;
+        }
+        file.selectedTrackId = track.id;
+        if (!file.selectedSource) file.selectedSource = file.manualTrackId === track.id ? 'manual' : 'auto';
+        if (file.selectionReason === 'no-source-track') file.selectionReason = null;
+        summary.files += 1;
+
+        const result = this.queue.enqueueTranslate({
+          titleId: title.id,
+          titleName: title.title,
+          kind: title.kind,
+          filePath: file.path,
+          episodeLabel: file.episodeLabel || null,
+          trackId: track.id,
+          trackLabel: trackLabel(track),
+          manual: Boolean(file.manualTrackId && track.id === file.manualTrackId),
+        });
+        if (result.created) {
+          summary.queued += 1;
+          queuedForTitle += 1;
+          changed = true;
+        } else if (result.updated) {
+          summary.updated += 1;
+          queuedForTitle += 1;
+          changed = true;
+        } else {
+          summary.alreadyQueued += 1;
+        }
+      }
+
+      if (queuedForTitle > 0) {
+        summary.titles += 1;
+        title.updatedAt = new Date().toISOString();
+      }
+    }
+
+    if (changed) this.persistNow();
+    this.kick();
+    return summary;
+  }
+
+  /**
+   * Queue explicitly selected files/tracks for one title (title detail page
+   * "Queue selected"). `items` is [{ fileId, trackId? }]; missing trackId uses
+   * the file's current auto/profile-selected track. Uses the same eligibility
+   * rules and summary counters as queueMissingTranslations.
+   */
+  queueSelectedTranslations(titleId, items) {
+    const title = this.state.titles[titleId];
+    if (!title) throw httpError(404, 'Title not found');
+    if (!Array.isArray(items)) throw httpError(400, 'files must be an array');
+    this.evaluateTitle(title, { kick: false, autoQueue: false });
+    const profile = this.settings.getLanguageProfile();
+    const summary = {
+      ok: true,
+      titles: 0,
+      files: 0,
+      queued: 0,
+      updated: 0,
+      alreadyQueued: 0,
+      alreadyTarget: 0,
+      unscanned: 0,
+      noSourceTrack: 0,
+      missing: 0,
+    };
+    let changed = false;
+    const seen = new Set();
+
+    for (const item of items) {
+      if (!item || typeof item !== 'object' || typeof item.fileId !== 'string' || !item.fileId) {
+        throw httpError(400, 'files entries must include fileId');
+      }
+      if (seen.has(item.fileId)) continue;
+      seen.add(item.fileId);
+      const file = title.files?.[item.fileId]
+        ?? Object.values(title.files || {}).find((entry) => entry.id === item.fileId);
+      if (!file) throw httpError(404, 'File not found');
+      if (!file.exists) {
+        summary.missing += 1;
+        continue;
+      }
+      if (file.scanned === false) {
+        summary.unscanned += 1;
+        continue;
+      }
+      if (file.hasTargetSub) {
+        summary.alreadyTarget += 1;
+        continue;
+      }
+      const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+      const explicitTrackId = typeof item.trackId === 'string' && item.trackId ? item.trackId : null;
+      const explicitTrack = explicitTrackId
+        ? tracks.find((entry) => entry.id === explicitTrackId && entry.translatable)
+        : null;
+      if (explicitTrack && explicitTrack.id !== file.selectedTrackId) {
+        // Respect a manually chosen radio track in the title page UI.
+        file.manualTrackId = explicitTrack.id;
+        file.selectedTrackId = explicitTrack.id;
+        file.selectedSource = 'manual';
+        file.selectionReason = null;
+        title.updatedAt = new Date().toISOString();
+        changed = true;
+      }
+      let track = explicitTrack
+        || (file.selectedTrackId
+          ? tracks.find((entry) => entry.id === file.selectedTrackId && entry.translatable)
+          : null);
+      if (!track) {
+        const choice = selectSourceTrack(tracks, profile);
+        if (choice.action === 'translate') track = choice.track;
+      }
+      if (!track) {
+        summary.noSourceTrack += 1;
+        continue;
+      }
+      file.selectedTrackId = track.id;
+      if (!file.selectedSource) file.selectedSource = file.manualTrackId === track.id ? 'manual' : 'auto';
+      if (file.selectionReason === 'no-source-track') file.selectionReason = null;
+      summary.files += 1;
+
+      const result = this.queue.enqueueTranslate({
+        titleId: title.id,
+        titleName: title.title,
+        kind: title.kind,
+        filePath: file.path,
+        episodeLabel: file.episodeLabel || null,
+        trackId: track.id,
+        trackLabel: trackLabel(track),
+        manual: Boolean(file.manualTrackId && track.id === file.manualTrackId),
+      });
+      if (result.created) {
+        summary.queued += 1;
+        changed = true;
+      } else if (result.updated) {
+        summary.updated += 1;
+        changed = true;
+      } else {
+        summary.alreadyQueued += 1;
+      }
+    }
+
+    if (summary.queued + summary.updated > 0) summary.titles = 1;
+    if (changed) this.persistNow();
+    this.kick();
+    return summary;
+  }
+
   queueContext(titleId) {
     const title = this.state.titles[titleId];
     if (!title) throw httpError(404, 'Title not found');

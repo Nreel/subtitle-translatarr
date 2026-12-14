@@ -10,7 +10,7 @@ const { isVideoFile, probeSubtitles, extractStream } = require('./ffmpeg');
 const { fromTag, variantFromTitle, detectLanguage } = require('./lang');
 const { isSidecarOf, sidecarLanguageToken } = require('./naming');
 const subtitle = require('./subtitle');
-const { normalizeSourceLanguages, languageProfileKey } = require('./language-profile');
+const { normalizeSourceLanguages, normalizeTrackPreference, languageProfileKey } = require('./language-profile');
 const { createCancelledError, isCancelledError } = require('./util');
 
 const SIDECAR_FORMAT = { srt: 'srt', ass: 'ass', ssa: 'ass', vtt: 'vtt' };
@@ -23,6 +23,7 @@ const DIALOGUE_STYLE = /default|dialog|main|talk|speech/i;
 const NON_DIALOGUE_STYLE = /sign|song|karaoke|typeset|op|ed|title|credit|note/i;
 const SAMPLE_STYLE = /default|dialog|main|talk/i;
 const MAX_SAMPLE_LINE_CHARS = 500;
+const SDH_TOKENS = new Set(['sdh', 'hi', 'cc', 'hearing', 'impaired', 'closed', 'captions']);
 
 /** True/false when filename/title hints at the track type, null when unknown. */
 function classifyDialogueHints(track) {
@@ -31,6 +32,31 @@ function classifyDialogueHints(track) {
   if (tokens.some((token) => POSITIVE_DIALOGUE_TOKENS.has(token))) return true;
   if (tokens.some((token) => NEGATIVE_DIALOGUE_TOKENS.has(token))) return false;
   return null;
+}
+
+/**
+ * Detect forced, commentary and SDH/HI track flags.
+ * Embedded dispositions are authoritative; titles and sidecar name suffixes
+ * (after the video basename) are hints. The video's own filename is excluded to
+ * avoid false positives from words in the show/movie title.
+ */
+function classifyTrackFlags(track, videoBase = null) {
+  let hintText = String(track?.title ?? '').toLowerCase();
+  if (track?.source === 'sidecar' && videoBase) {
+    const lower = String(track.fileName ?? '').toLowerCase();
+    const stem = lower.slice(0, lower.lastIndexOf('.'));
+    const prefix = `${String(videoBase).toLowerCase()}.`;
+    if (stem.startsWith(prefix)) hintText += ` ${stem.slice(prefix.length)}`;
+  }
+  const tokens = hintText.split(/[^a-z0-9]+/).filter(Boolean);
+  const tokenSet = new Set(tokens);
+  return {
+    forced: Boolean(track?.forced) || tokenSet.has('forced'),
+    commentary: Boolean(track?.commentary) || tokenSet.has('commentary') || tokenSet.has('comment'),
+    sdh: Boolean(track?.hearingImpaired)
+      || tokens.some((token) => SDH_TOKENS.has(token))
+      || /hearing[\s_-]*impaired/i.test(hintText),
+  };
 }
 
 /** Classify an ASS subtitle as dialogue (true) or signs/songs/etc. (false). */
@@ -147,6 +173,11 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
         translatable: kind === 'embedded',
         reason: null,
         dialogue: null,
+        forced: Boolean(stream.forced),
+        hearingImpaired: Boolean(stream.hearingImpaired),
+        commentary: Boolean(stream.commentary),
+        default: Boolean(stream.default),
+        sdh: false,
         order: 0,
       };
       track.reason = unsupportedReason(track);
@@ -189,6 +220,11 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
       translatable: true,
       reason: null,
       dialogue: null,
+      forced: false,
+      hearingImpaired: false,
+      commentary: false,
+      default: false,
+      sdh: false,
       order: 0,
     });
   }
@@ -204,7 +240,11 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
 
   for (const track of tracks) {
     if (signal?.aborted) throw createCancelledError();
-    track.dialogue = classifyDialogueHints(track);
+    const flags = classifyTrackFlags(track, base);
+    track.forced = Boolean(track.forced || flags.forced);
+    track.commentary = Boolean(track.commentary || flags.commentary);
+    track.sdh = Boolean(flags.sdh);
+    track.dialogue = (track.forced || track.commentary) ? false : classifyDialogueHints(track);
     if (track.dialogue !== null) continue;
     if (!inspectDialogue) continue;
     if (track.format !== 'ass' || !track.translatable) continue;
@@ -273,13 +313,27 @@ function selectSourceTrack(tracks, profile = {}) {
     if (matches.length === 0) continue;
 
     let pool = matches;
-    if (profile?.preferDialogue !== false) {
-      const dialogue = matches.filter((track) => track.dialogue === true);
-      if (dialogue.length > 0) {
-        pool = dialogue;
-      } else {
-        const unknown = matches.filter((track) => track.dialogue === null || track.dialogue === undefined);
-        if (unknown.length > 0) pool = unknown;
+    const preference = normalizeTrackPreference(profile?.trackPreference, profile?.preferDialogue !== false);
+    const isSdh = (track) => track.sdh === true;
+    const dialogue = matches.filter((track) => track.dialogue === true);
+    const unknown = matches.filter((track) => track.dialogue === null || track.dialogue === undefined);
+    if (preference === 'sdh') {
+      const sdh = matches.filter((track) => track.dialogue !== false && isSdh(track));
+      if (sdh.length > 0) pool = sdh;
+      else if (dialogue.length > 0) pool = dialogue;
+      else if (unknown.length > 0) pool = unknown;
+    } else if (preference === 'dialogue') {
+      if (dialogue.length > 0) pool = dialogue;
+      else if (unknown.length > 0) pool = unknown;
+    } else if (preference !== 'first') {
+      // standard: prefer normal dialogue, avoid SDH/HI when a standard track exists.
+      const standardDialogue = dialogue.filter((track) => !isSdh(track));
+      if (standardDialogue.length > 0) pool = standardDialogue;
+      else if (dialogue.length > 0) pool = dialogue;
+      else {
+        const standardUnknown = unknown.filter((track) => !isSdh(track));
+        if (standardUnknown.length > 0) pool = standardUnknown;
+        else if (unknown.length > 0) pool = unknown;
       }
     }
     const track = sortByOrder(pool)[0];
@@ -604,6 +658,7 @@ class TrackLoader {
 
 module.exports = {
   classifyDialogueHints,
+  classifyTrackFlags,
   detectAssDialogue,
   probeVideoFile,
   selectSourceTrack,

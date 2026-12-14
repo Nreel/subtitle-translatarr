@@ -17,16 +17,56 @@ mapped container paths. Track probing (`src/core/tracks.js`, `src/core/ffmpeg.js
   rescan); fast bulk/Bazarr scans skip dialogue extraction to avoid blocking webhooks.
 - Optional track preview extracts only enough cues (or time/byte budget) for the UI.
 
+### Subtitle types and flags
+
+Tracks carry classification metadata used for auto-selection and UI badges:
+
+- **Dialogue vs non-dialogue**:
+  - Track titles/filenames with `dialogue`/`dialog` are dialogue; tokens `signs`, `sign`,
+    `songs`, `song`, `karaoke`, `typesetting`, `typeset`, `forced`, `commentary`, `credits`,
+    `credit`, `op`, `ed`, `ncop`, `nced` mark non-dialogue.
+  - Embedded ASS tracks are also inspected by style (`Default`/dialog/main/talk/speech vs
+    sign/song/karaoke/typeset/op/ed/title/credit/note), weighting dialogue vs non-dialogue
+    by text length rather than event count, so tiny effects/karaoke fragments cannot
+    outvote real dialogue.
+- **FFprobe dispositions**: embedded subtitle streams record `default`, `forced`,
+  `hearing_impaired` and `comment` flags. Forced/commentary dispositions force the track
+  to non-dialogue.
+- **SDH/HI**: detected from `hearing_impaired` disposition, track title tokens
+  (`sdh`, `hi`, `cc`, `hearing`, `impaired`, `closed`, `captions`) or sidecar filename
+  suffix tokens after the video base (e.g. `show.S01E01.en.sdh.srt`). The video's own
+  basename is excluded from these hint tokens to avoid false positives.
+- Title detail shows track badges: `DIALOGUE` / `NOT DIALOGUE` / `dialogue unknown`,
+  plus `FORCED`, `SDH/HI`, `COMMENTARY` when detected. Manual radio selection overrides
+  all automatic behavior for that file.
+
 Track selection (`selectSourceTrack` in `src/core/tracks.js`):
 
-1. Manual track selection (`file.manualTrackId`) wins if still translatable.
+1. Manual track selection (`file.manualTrackId`, set by queuing a track on the title page)
+   wins if still translatable.
 2. Otherwise choose the highest-priority source language from the profile with available
    translatable tracks.
-3. With **Prefer dialogue**, dialogue tracks (ASS style/dialogue heuristics or filename
-   hints) are preferred over signs/songs/typesetting/forced/commentary tracks; ties pick
-   the first track in file order.
-4. If no source track matches/available, file gets no translation job and an explanatory
-   selection reason.
+3. Apply the language profile's **Subtitle track preference**
+   (`standard` default, `sdh`, `dialogue`, `first`):
+   - `standard`: normal dialogue (non-SDH) → any dialogue → unknown non-SDH → unknown →
+     all matching; forced/commentary/signs/song tracks are non-dialogue and act as last
+     resort when no dialogue/unknown track exists.
+   - `sdh`: SDH/HI dialogue (not marked non-dialogue) → any dialogue → unknown → all.
+   - `dialogue`: any dialogue (SDH equal to normal) → unknown → all.
+   - `first`: first matching track in file order regardless of type.
+4. Ties still select the first track in file order: embedded streams sorted by stream
+   ordinal, then sidecar files sorted alphabetically by filename.
+5. If no source track matches/available, the file gets no translation job and an
+   explanatory selection reason.
+
+Example with two English tracks: `English (SDH)` and plain `English (Default)`:
+- `standard` selects the plain track (avoids SDH).
+- `sdh` selects the SDH track.
+- `dialogue` selects whichever appears first in file order.
+- `first` selects the first matching English track regardless of forced/SDH/sign type.
+A forced-only track is ignored when a normal dialogue track is available under
+`standard`/`sdh`/`dialogue`, but is selected if it is the only matching track (or under
+`first`). For manual control, select the radio button on the title page and queue it.
 
 A target-language subtitle already present (embedded or sidecar, any supported format)
 sets `hasTargetSub=true`, clears selection, and prevents/prunes translation jobs.

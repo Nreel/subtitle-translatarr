@@ -9,6 +9,7 @@ const path = require('node:path');
 const { resolveTools } = require('../src/core/ffmpeg');
 const {
   classifyDialogueHints,
+  classifyTrackFlags,
   detectAssDialogue,
   probeVideoFile,
   selectSourceTrack,
@@ -160,6 +161,38 @@ test('selectSourceTrack prefers dialogue, then unknown, and honors preferDialogu
     preferDialogue: false,
   });
   assert.equal(noPreference.track.id, 'signs');
+});
+
+test('classifyTrackFlags detects SDH, forced, and commentary hints/flags', () => {
+  assert.deepEqual(classifyTrackFlags({ title: 'English (SDH)' }), { forced: false, commentary: false, sdh: true });
+  assert.deepEqual(classifyTrackFlags({ forced: true, hearingImpaired: true }), { forced: true, commentary: false, sdh: true });
+  assert.deepEqual(classifyTrackFlags({ title: 'English Commentary', commentary: true }), { forced: false, commentary: true, sdh: false });
+  assert.deepEqual(
+    classifyTrackFlags({ source: 'sidecar', fileName: 'Show.S01E01.en.forced.srt' }, 'Show.S01E01'),
+    { forced: true, commentary: false, sdh: false },
+  );
+  assert.deepEqual(
+    classifyTrackFlags({ source: 'sidecar', fileName: 'Show.S01E01.en.sdh.srt' }, 'Show.S01E01'),
+    { forced: false, commentary: false, sdh: true },
+  );
+  assert.equal(
+    classifyTrackFlags({ source: 'embedded', fileName: 'Hi.Score.Girl.mkv' }, 'Hi.Score.Girl').sdh,
+    false,
+    'the video filename is not treated as an SDH hint',
+  );
+});
+
+test('selectSourceTrack honors standard, sdh, dialogue, and first preferences', () => {
+  const tracks = [
+    makeTrack({ id: 'signs', dialogue: false, order: 0 }),
+    makeTrack({ id: 'sdh', dialogue: true, sdh: true, order: 1 }),
+    makeTrack({ id: 'normal', dialogue: true, sdh: false, order: 2 }),
+  ];
+  const base = { targetLang: 'DE', sourceLanguages: ['EN'] };
+  assert.equal(selectSourceTrack(tracks, { ...base, trackPreference: 'standard' }).track.id, 'normal');
+  assert.equal(selectSourceTrack(tracks, { ...base, trackPreference: 'sdh' }).track.id, 'sdh');
+  assert.equal(selectSourceTrack(tracks, { ...base, trackPreference: 'dialogue' }).track.id, 'sdh');
+  assert.equal(selectSourceTrack(tracks, { ...base, trackPreference: 'first' }).track.id, 'signs');
 });
 
 test('selectSourceTrack breaks order ties by original order', () => {
@@ -357,6 +390,9 @@ test('probeVideoFile detects embedded streams, sidecars, languages, order, and d
   assert.equal(ass.translatable, true);
   assert.equal(ass.reason, null);
   assert.equal(ass.dialogue, true);
+  assert.equal(ass.forced, false);
+  assert.equal(ass.sdh, false);
+  assert.equal(ass.commentary, false);
   assert.equal(ass.order, 0);
 
   assert.equal(srt.id, `${video}::s1`);

@@ -213,7 +213,7 @@ async function probeSubtitles(videoPath, tools, { signal } = {}) {
       '-select_streams',
       's',
       '-show_entries',
-      'stream=index,codec_name,codec_type:stream_tags=language,title',
+      'stream=index,codec_name,codec_type:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,comment',
       '-of',
       'json',
       videoPath,
@@ -232,6 +232,9 @@ async function probeSubtitles(videoPath, tools, { signal } = {}) {
     const codec = String(stream.codec_name ?? '').toLowerCase();
     const tags = stream.tags ?? {};
     const format = TEXT_FORMATS[codec] ?? null;
+    const disposition = stream.disposition && typeof stream.disposition === 'object'
+      ? stream.disposition
+      : {};
     return {
       ordinal,
       streamIndex: Number(stream.index ?? ordinal),
@@ -240,6 +243,10 @@ async function probeSubtitles(videoPath, tools, { signal } = {}) {
       format,
       languageTag: tags.language ?? null,
       title: tags.title ?? null,
+      default: Boolean(disposition.default),
+      forced: Boolean(disposition.forced),
+      hearingImpaired: Boolean(disposition.hearing_impaired),
+      commentary: Boolean(disposition.comment),
     };
   });
 }

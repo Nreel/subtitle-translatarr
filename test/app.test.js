@@ -366,6 +366,107 @@ test('Bazarr target subtitle cancels an in-progress translation and prevents out
   }
 });
 
+test('queueMissingTranslations queues scanned missing files globally and by title with dedupe', { skip: integrationSkip }, async () => {
+  const dir1 = tempDir('translatarr-app-missing-1-');
+  const dir2 = tempDir('translatarr-app-missing-2-');
+  const { video: video1 } = await makeVideoFixtures(dir1);
+  const { video: video2 } = await makeVideoFixtures(dir2);
+  writeSidecar(dir2, 'video.ru.srt', SRT_EN);
+  const app = makeApp(dir1);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video1, seriesId: 1, tvdbId: 101, title: 'Missing One' }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video2, seriesId: 2, tvdbId: 202, title: 'Has Target' }));
+
+    const overview = app.overview();
+    const missingTitle = overview.titles.find((entry) => entry.id === 'sonarr:101');
+    const targetTitle = overview.titles.find((entry) => entry.id === 'sonarr:202');
+    assert.equal(missingTitle.queueableMissingCount, 1);
+    assert.equal(targetTitle.queueableMissingCount, 0);
+
+    const all = app.queueMissingTranslations();
+    assert.equal(all.queued, 1);
+    assert.equal(all.files, 1);
+    assert.equal(all.titles, 1);
+    assert.equal(all.alreadyTarget, 1);
+    assert.equal(app.state.queue.length, 1);
+    assert.match(app.state.queue[0].filePath, /video\.mkv$/);
+
+    const again = app.queueMissingTranslations();
+    assert.equal(again.queued, 0);
+    assert.equal(again.alreadyQueued, 1);
+    assert.equal(again.alreadyTarget, 1);
+    assert.equal(app.state.queue.length, 1, 're-running does not duplicate queued work');
+
+    const targetOnly = app.queueMissingTranslations({ titleId: 'sonarr:202' });
+    assert.equal(targetOnly.queued, 0);
+    assert.equal(targetOnly.alreadyTarget, 1);
+    assert.equal(app.state.queue.length, 1);
+    assert.throws(() => app.queueMissingTranslations({ titleId: 'sonarr:999' }), /Title not found/);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('queueSelectedTranslations queues chosen files/tracks for a title and validates input', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-selected-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video2.mkv');
+  fs.copyFileSync(video, video2);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, seriesId: 1, tvdbId: 101, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', {
+      ...sonarrDownloadPayload({ videoPath: video2, seriesId: 1, tvdbId: 101, episodeFileId: 11, episode: 3 }),
+    });
+    const titleId = 'sonarr:101';
+    const files = app.titleView(titleId).files;
+    assert.equal(files.length, 2);
+    const targets = new Map();
+    for (const file of files) {
+      const track = file.tracks.find((entry) => entry.translatable && entry.id !== file.selectedTrackId)
+        || file.tracks.find((entry) => entry.translatable);
+      assert.ok(track);
+      targets.set(file.id, track.id);
+    }
+    const [first, second] = files;
+    const result = app.queueSelectedTranslations(titleId, [
+      { fileId: first.id, trackId: targets.get(first.id) },
+      { fileId: second.id },
+    ]);
+    assert.equal(result.queued, 2);
+    assert.equal(result.files, 2);
+    assert.equal(app.state.queue.length, 2);
+    const firstJob = app.state.queue.find((job) => job.filePath === first.path);
+    assert.equal(firstJob.trackId, targets.get(first.id));
+    assert.equal(firstJob.manual, true, 'explicit track choice is recorded as manual');
+    const secondJob = app.state.queue.find((job) => job.filePath === second.path);
+    assert.equal(secondJob.trackId, second.selectedTrackId);
+
+    assert.throws(
+      () => app.queueSelectedTranslations(titleId, 'not-an-array'),
+      (error) => error.statusCode === 400,
+    );
+    assert.throws(
+      () => app.queueSelectedTranslations(titleId, [{ nope: true }]),
+      (error) => error.statusCode === 400,
+    );
+    assert.throws(
+      () => app.queueSelectedTranslations(titleId, [{ fileId: 'missing-file' }]),
+      (error) => error.statusCode === 404,
+    );
+  } finally {
+    await app.stop();
+  }
+});
+
 test('priority list fails over from an unavailable backend to the next healthy one', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-priority-');
   const { video } = await makeVideoFixtures(dir);

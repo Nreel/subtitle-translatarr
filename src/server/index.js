@@ -310,6 +310,16 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       return true;
     }
 
+    match = /^\/api\/titles\/([^/]+)\/queue$/.exec(pathname);
+    if (match && method === 'POST') {
+      const id = decodeSegment(match[1]);
+      const body = await readJsonBody(req);
+      if (!Array.isArray(body.files)) throw httpError(400, 'files must be an array');
+      const result = app.queueSelectedTranslations(id, body.files);
+      sendJson(res, 200, result);
+      return true;
+    }
+
     match = /^\/api\/titles\/([^/]+)\/files\/([^/]+)\/translate$/.exec(pathname);
     if (match && method === 'POST') {
       const id = decodeSegment(match[1]);
@@ -327,6 +337,18 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       const trackId = decodeSegment(match[3]);
       const preview = await app.previewTrack(id, fileId, trackId);
       sendJson(res, 200, { ok: true, ...preview });
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/queue/missing') {
+      const body = await readJsonBody(req);
+      if (body.titleId !== undefined && body.titleId !== null && typeof body.titleId !== 'string') {
+        throw httpError(400, 'titleId must be a string');
+      }
+      const result = app.queueMissingTranslations({
+        titleId: typeof body.titleId === 'string' ? body.titleId : null,
+      });
+      sendJson(res, 200, result);
       return true;
     }
 

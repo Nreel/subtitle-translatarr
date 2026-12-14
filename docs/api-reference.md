@@ -97,8 +97,10 @@ clears it. Backend fields are normalized/clamped; unknown fields are ignored. Us
 | POST | `/api/titles/:id/rescan` | — | `{ ok: true, files }` full track scan for title. |
 | PUT | `/api/titles/:id/context` | `{ profile }` | `{ ok: true, title }`; cancels queued context job for title and saves normalized profile. |
 | POST | `/api/titles/:id/context/generate` | — | `{ ok: true, jobId, queued, reason? }` (queues manual context job). |
+| POST | `/api/titles/:id/queue` | `{ files: [{ fileId, trackId? }] }` | Queue selected files for one title using explicit/selected/profile tracks; returns the same summary counters as `/api/queue/missing`. |
 | POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId }` | `{ ok: true, jobId }`; validates file/scanned/track/target-not-present, marks manual track, queues job. |
 | GET | `/api/titles/:id/files/:fileId/tracks/:trackId/preview` | — | `{ ok: true, ...preview }`; preview lines/cache for a translatable track. |
+| POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing }`. |
 | POST | `/api/queue/:jobId/cancel` | — | `{ ok: true }`; cancels queued/running job. |
 
 Title IDs and file IDs are URL-encoded path segments (title IDs like `sonarr:101`,
