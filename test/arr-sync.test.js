@@ -10,6 +10,7 @@ const {
   mapRadarrMovie,
   fetchArrTitles,
   fetchArrLibrary,
+  testArrConnection,
 } = require('../src/core/arr-sync');
 
 async function startMockArr({ series = [], movies = [], status = 200, requireKey = 'test-key' } = {}) {
@@ -186,6 +187,54 @@ test('fetchArrLibrary pulls Sonarr episode files and Radarr movie files as metad
       episodeTitle: null,
       size: 200,
     }]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+test('testArrConnection probes system status and reports auth and config errors', async () => {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    requests.push({ method: request.method, path: request.url, key: request.headers['x-api-key'] });
+    if (request.headers['x-api-key'] !== 'probe-key') {
+      response.writeHead(401, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ message: 'Unauthorized' }));
+      return;
+    }
+    if (request.url === '/api/v3/system/status') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ appName: 'Sonarr', version: '4.0.0' }));
+      return;
+    }
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ message: 'not found' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const ok = await testArrConnection('sonarr', { url: `${url}/`, apiKey: 'probe-key' });
+    assert.equal(ok.ok, true);
+    assert.equal(ok.error, null);
+    assert.deepEqual(ok.detail, { appName: 'Sonarr', version: '4.0.0' });
+    assert.ok(Number.isFinite(ok.latencyMs));
+    assert.equal(requests[0].method, 'GET');
+    assert.equal(requests[0].path, '/api/v3/system/status');
+    assert.equal(requests[0].key, 'probe-key');
+
+    const badKey = await testArrConnection('radarr', { url, apiKey: 'wrong' });
+    assert.equal(badKey.ok, false);
+    assert.match(badKey.error, /Radarr API returned 401: Unauthorized/);
+
+    const missingUrl = await testArrConnection('sonarr', { url: '', apiKey: 'probe-key' });
+    assert.equal(missingUrl.ok, false);
+    assert.match(missingUrl.error, /Sonarr URL is not configured/);
+
+    const missingKey = await testArrConnection('radarr', { url, apiKey: '' });
+    assert.equal(missingKey.ok, false);
+    assert.match(missingKey.error, /Radarr API key is not configured/);
+
+    await assert.rejects(() => testArrConnection('bazarr', { url, apiKey: 'x' }), /unknown arr source/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

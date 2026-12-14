@@ -11,8 +11,14 @@ const { BackendPool, probeBackend, normalizeBackend } = require('./backends');
 const { resolveTools } = require('./ffmpeg');
 const { TrackLoader } = require('./tracks');
 const { Library } = require('./library');
-const { fetchArrLibrary } = require('./arr-sync');
+const { fetchArrLibrary, testArrConnection } = require('./arr-sync');
 const { testBazarrConnection, requestBazarrScan } = require('./bazarr');
+const { probeMetadataProvider, getProvider } = require('./metadata');
+const { AvailabilityMonitor } = require('./availability');
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 const { Worker } = require('./worker');
 const { WebhookService, summarizeWebhook } = require('./webhooks');
 const {
@@ -135,6 +141,92 @@ class App {
       recordEvent: (event) => this.recordEvent(event),
       logger: this.logger,
     });
+
+    this.metadataMonitor = new AvailabilityMonitor({
+      name: 'metadata',
+      getTargets: () => this.settings.getMetadataProviders(),
+      getIntervalSeconds: () => this.settings.getMetadataCheckIntervalSeconds(),
+      probeTarget: (providerId, { override }) => this.probeMetadataProviderHealth(providerId, override),
+      logger: this.logger,
+    });
+    this.arrMonitor = new AvailabilityMonitor({
+      name: 'arr',
+      getTargets: () => ['sonarr', 'radarr', 'bazarr'].filter((source) => {
+        const connection = this.settings.getArrConnection(source);
+        return Boolean(connection.url || connection.apiKey);
+      }),
+      getIntervalSeconds: () => this.settings.getArrCheckIntervalSeconds(),
+      probeTarget: (source, { override }) => this.probeArrConnectionHealth(source, override),
+      logger: this.logger,
+    });
+  }
+
+  metadataCredentialsFor(providerId, override) {
+    const stored = this.settings.getMetadataCredentials(providerId);
+    const provider = getProvider(providerId);
+    const out = { ...stored };
+    if (override && typeof override === 'object' && !Array.isArray(override) && provider) {
+      for (const field of provider.credentialFields || []) {
+        const raw = override[field.key];
+        if (typeof raw !== 'string') continue;
+        const trimmed = raw.trim().slice(0, 4000);
+        if (trimmed) out[field.key] = trimmed;
+      }
+    }
+    return out;
+  }
+
+  async probeMetadataProviderHealth(providerId, override = null) {
+    return probeMetadataProvider({
+      providerId,
+      credentials: this.metadataCredentialsFor(providerId, override),
+      fetchImpl: this.fetchImpl,
+      timeoutMs: 8000,
+    });
+  }
+
+  async probeArrConnectionHealth(source, override = null) {
+    const saved = this.settings.getArrConnection(source);
+    const ov = override && typeof override === 'object' && !Array.isArray(override) ? override : {};
+    const connection = {
+      url: typeof ov.url === 'string' && ov.url.trim() ? ov.url.trim() : saved.url,
+      apiKey: typeof ov.apiKey === 'string' && ov.apiKey.trim() ? ov.apiKey.trim() : saved.apiKey,
+    };
+    if (source === 'sonarr' || source === 'radarr') {
+      return testArrConnection(source, connection, { fetchImpl: this.fetchImpl, timeoutMs: 8000 });
+    }
+    if (source === 'bazarr') {
+      const startedAt = Date.now();
+      const checkedAt = new Date().toISOString();
+      if (!connection.url) {
+        return { ok: false, error: 'Bazarr URL is not configured', latencyMs: 0, checkedAt, detail: null };
+      }
+      if (!connection.apiKey) {
+        return { ok: false, error: 'Bazarr API key is not configured', latencyMs: 0, checkedAt, detail: null };
+      }
+      const result = await testBazarrConnection(connection, { fetchImpl: this.fetchImpl, timeoutMs: 8000 });
+      const total = Number.isFinite(result?.total) ? result.total : null;
+      return {
+        ok: Boolean(result?.ok),
+        error: result?.ok ? null : (result?.error || 'Bazarr API unavailable'),
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        checkedAt,
+        detail: result?.ok ? { total } : null,
+        total,
+      };
+    }
+    throw httpError(400, 'Invalid arr source');
+  }
+
+  async testMetadataProvider(providerId, credentialsOverride = null) {
+    const provider = getProvider(providerId);
+    if (!provider) throw httpError(404, 'Unknown metadata provider');
+    return this.metadataMonitor.test(provider.id, credentialsOverride);
+  }
+
+  async testArrConnection(source, override = null) {
+    if (!['sonarr', 'radarr', 'bazarr'].includes(source)) throw httpError(400, 'Invalid arr source');
+    return this.arrMonitor.test(source, override);
   }
 
   // ---------------------------------------------------------------------------
@@ -169,6 +261,8 @@ class App {
   start() {
     this.worker.closed = false;
     this.scanClosed = false;
+    this.metadataMonitor.start();
+    this.arrMonitor.start();
     this.cleanupStaleTempFiles();
     for (const title of Object.values(this.state.titles)) {
       this.library.evaluateTitle(title, { kick: false });
@@ -593,6 +687,8 @@ class App {
   }
 
   async stop() {
+    this.metadataMonitor.stop();
+    this.arrMonitor.stop();
     this.scanClosed = true;
     this.scanPending = false;
     this.scanPendingForce = false;
@@ -645,11 +741,14 @@ class App {
   }
 
   settingsView() {
-    return buildSettingsView(this.settings, this.tools);
+    const view = buildSettingsView(this.settings, this.tools);
+    if (view && view.metadata) view.metadata.health = this.metadataMonitor.view();
+    if (view && view.arr) view.arr.health = this.arrMonitor.view();
+    return view;
   }
 
   overview() {
-    return buildOverview({
+    const view = buildOverview({
       state: this.state,
       settings: this.settings,
       queue: this.queue,
@@ -658,6 +757,11 @@ class App {
       worker: this.worker,
       libraryScan: this.scanProgress,
     });
+    if (view) {
+      view.metadataHealth = this.metadataMonitor.view();
+      view.arrHealth = this.arrMonitor.view();
+    }
+    return view;
   }
 
   titleView(id) {
@@ -740,7 +844,39 @@ class App {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
       throw httpError(400, 'invalid settings patch');
     }
+    const before = this.settings.getSettings();
+    const beforeMeta = {
+      providers: JSON.stringify(before.metadata?.providers ?? []),
+      credentials: JSON.stringify(before.metadata?.credentials ?? {}),
+      interval: before.metadata?.checkIntervalSeconds,
+    };
+    const beforeArr = {};
+    for (const source of ['sonarr', 'radarr', 'bazarr']) {
+      beforeArr[source] = JSON.stringify(this.settings.getArrConnection(source));
+    }
     this.settings.save(patch);
+    const after = this.settings.getSettings();
+    const metaChanged = beforeMeta.providers !== JSON.stringify(after.metadata?.providers ?? [])
+      || beforeMeta.credentials !== JSON.stringify(after.metadata?.credentials ?? {});
+    const metaIntervalChanged = beforeMeta.interval !== after.metadata?.checkIntervalSeconds;
+    if (metaChanged) {
+      for (const target of ['anilist', 'jikan', 'tmdb', 'tvmaze', 'omdb']) {
+        this.metadataMonitor.clearTarget(target);
+      }
+    }
+    let arrChanged = false;
+    for (const source of ['sonarr', 'radarr', 'bazarr']) {
+      if (beforeArr[source] !== JSON.stringify(this.settings.getArrConnection(source))) {
+        this.arrMonitor.clearTarget(source);
+        arrChanged = true;
+      }
+    }
+    if (isPlainObject(patch.metadata)) {
+      if (metaChanged || metaIntervalChanged) this.metadataMonitor.refreshSchedule();
+    }
+    if (isPlainObject(patch.arr)) {
+      if (arrChanged || patch.arr.checkIntervalSeconds !== undefined) this.arrMonitor.refreshSchedule();
+    }
     if (Object.prototype.hasOwnProperty.call(patch, 'backends')
       || Object.prototype.hasOwnProperty.call(patch, 'context')) {
       this.pool.invalidate();

@@ -79,13 +79,21 @@ export function ensureDraftShape() {
       frequencyPenalty: null, seed: null, extraJson: '', reasoning: 'off',
     };
   }
-  if (!draft.metadata) draft.metadata = { providers: [], availableProviders: [] };
+  if (!draft.metadata) draft.metadata = { providers: [], availableProviders: [], health: {}, checkIntervalSeconds: 300 };
   if (!Array.isArray(draft.metadata.providers)) draft.metadata.providers = [];
   if (!Array.isArray(draft.metadata.availableProviders)) draft.metadata.availableProviders = [];
-  if (!draft.arr) draft.arr = { pathMappings: [], webhooks: {} };
+  if (!draft.metadata.health || typeof draft.metadata.health !== 'object') draft.metadata.health = {};
+  if (draft.metadata.checkIntervalSeconds === undefined || draft.metadata.checkIntervalSeconds === null) {
+    draft.metadata.checkIntervalSeconds = 300;
+  }
+  if (!draft.arr) draft.arr = { pathMappings: [], webhooks: {}, health: {}, checkIntervalSeconds: 300 };
   if (!Array.isArray(draft.arr.pathMappings)) draft.arr.pathMappings = [];
   if (!draft.arr.webhooks) draft.arr.webhooks = {};
-  for (const source of ['sonarr', 'radarr']) {
+  if (!draft.arr.health || typeof draft.arr.health !== 'object') draft.arr.health = {};
+  if (draft.arr.checkIntervalSeconds === undefined || draft.arr.checkIntervalSeconds === null) {
+    draft.arr.checkIntervalSeconds = 300;
+  }
+  for (const source of ['sonarr', 'radarr', 'bazarr']) {
     if (!draft.arr[source] || typeof draft.arr[source] !== 'object') {
       draft.arr[source] = { url: null, hasApiKey: false };
     }

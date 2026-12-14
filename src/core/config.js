@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { normalizeOpenAIBaseUrl } = require('./openai');
 const { normalizeBackends, publicBackends } = require('./backends');
 const { normalizeMappings } = require('./arr');
+const { normalizeIntervalSeconds } = require('./availability');
 const { normalizeArrUrl } = require('./arr-sync');
 const { normalizeSourceLanguages, normalizeTrackPreference } = require('./language-profile');
 const { normalizeReasoning } = require('./lmstudio');
@@ -42,8 +43,9 @@ const DEFAULTS = {
     reasoning: 'off',
   },
   backends: [],
-  metadata: { providers: ['anilist'], credentials: {} },
+  metadata: { providers: ['anilist'], credentials: {}, checkIntervalSeconds: 300 },
   arr: {
+    checkIntervalSeconds: 300,
     pathMappings: [],
     tokens: { sonarr: null, radarr: null, bazarr: null },
     sonarr: { url: null, apiKey: '' },
@@ -244,10 +246,12 @@ class SettingsStore {
     this.data.metadata = {
       providers: normalizeMetadataProviders(this.data.metadata?.providers),
       credentials: normalizeCredentialMap(this.data.metadata?.credentials),
+      checkIntervalSeconds: normalizeIntervalSeconds(this.data.metadata?.checkIntervalSeconds),
     };
     const arr = isPlainObject(this.data.arr) ? this.data.arr : {};
     const tokens = isPlainObject(arr.tokens) ? arr.tokens : {};
     this.data.arr = {
+      checkIntervalSeconds: normalizeIntervalSeconds(arr.checkIntervalSeconds),
       pathMappings: normalizeMappings(arr.pathMappings),
       tokens: {
         sonarr: typeof tokens.sonarr === 'string' && tokens.sonarr.length >= 8 ? tokens.sonarr : null,
@@ -342,9 +346,17 @@ class SettingsStore {
     return [...this.data.metadata.providers];
   }
 
+  getMetadataCheckIntervalSeconds() {
+    return normalizeIntervalSeconds(this.data.metadata.checkIntervalSeconds);
+  }
+
   getMetadataCredentials(providerId) {
     const fields = this.data.metadata.credentials?.[providerId];
     return isPlainObject(fields) ? { ...fields } : {};
+  }
+
+  getArrCheckIntervalSeconds() {
+    return normalizeIntervalSeconds(this.data.arr.checkIntervalSeconds);
   }
 
   getPathMappings() {
@@ -437,8 +449,10 @@ class SettingsStore {
       metadata: {
         providers: [...this.data.metadata.providers],
         availableProviders: providers,
+        checkIntervalSeconds: this.getMetadataCheckIntervalSeconds(),
       },
       arr: {
+        checkIntervalSeconds: this.getArrCheckIntervalSeconds(),
         pathMappings: this.data.arr.pathMappings.map((mapping) => ({ ...mapping })),
         webhooks,
         sonarr: {
@@ -493,6 +507,9 @@ class SettingsStore {
         ? normalizeMetadataProviders(patch.metadata.providers)
         : this.data.metadata.providers;
       const credentials = cloneJson(this.data.metadata.credentials) || {};
+      const checkIntervalSeconds = patch.metadata.checkIntervalSeconds !== undefined
+        ? normalizeIntervalSeconds(patch.metadata.checkIntervalSeconds)
+        : this.data.metadata.checkIntervalSeconds;
       if (isPlainObject(patch.metadata.credentials)) {
         for (const [providerId, fields] of Object.entries(patch.metadata.credentials)) {
           if (!knownProviderIds().has(providerId) || !isPlainObject(fields)) continue;
@@ -507,10 +524,17 @@ class SettingsStore {
           else delete credentials[providerId];
         }
       }
-      next.metadata = { providers, credentials: normalizeCredentialMap(credentials) };
+      next.metadata = {
+        providers,
+        credentials: normalizeCredentialMap(credentials),
+        checkIntervalSeconds,
+      };
     }
     if (isPlainObject(patch.arr)) {
       const arr = { ...this.data.arr };
+      if (patch.arr.checkIntervalSeconds !== undefined) {
+        arr.checkIntervalSeconds = normalizeIntervalSeconds(patch.arr.checkIntervalSeconds);
+      }
       if (patch.arr.pathMappings !== undefined) {
         arr.pathMappings = normalizeMappings(patch.arr.pathMappings);
       }

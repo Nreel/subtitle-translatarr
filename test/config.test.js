@@ -287,3 +287,43 @@ test('Bazarr API connection is stored separately from the Bazarr webhook token',
   store.save({ arr: { bazarr: { apiKey: '' } } });
   assert.equal(store.getArrConnection('bazarr').apiKey, '', 'explicit empty key clears');
 });
+
+test('availability check intervals default to 300s, clamp safely and allow disabling', () => {
+  const { store, path: settingsPath } = tmpStore();
+  let snapshot = store.snapshot();
+  assert.equal(snapshot.metadata.checkIntervalSeconds, 300);
+  assert.equal(snapshot.arr.checkIntervalSeconds, 300);
+
+  store.save({ metadata: { checkIntervalSeconds: 5 } });
+  assert.equal(store.snapshot().metadata.checkIntervalSeconds, 60);
+  assert.equal(store.getMetadataCheckIntervalSeconds(), 60);
+
+  store.save({ metadata: { checkIntervalSeconds: 0 } });
+  assert.equal(store.snapshot().metadata.checkIntervalSeconds, 0);
+
+  store.save({ metadata: { checkIntervalSeconds: 999999 } });
+  assert.equal(store.snapshot().metadata.checkIntervalSeconds, 86400);
+
+  store.save({ arr: { checkIntervalSeconds: 10 } });
+  assert.equal(store.snapshot().arr.checkIntervalSeconds, 60);
+  assert.equal(store.getArrCheckIntervalSeconds(), 60);
+
+  store.save({ arr: { checkIntervalSeconds: 0 } });
+  assert.equal(store.snapshot().arr.checkIntervalSeconds, 0);
+
+  store.save({ metadata: { checkIntervalSeconds: 'not-a-number' } });
+  assert.equal(store.snapshot().metadata.checkIntervalSeconds, 300);
+
+  // Metadata patch without an interval keeps the persisted interval.
+  store.save({ metadata: { checkIntervalSeconds: 120 } });
+  store.save({ metadata: { providers: ['tmdb'], credentials: { tmdb: { apiKey: 'k' } } } });
+  assert.equal(store.snapshot().metadata.checkIntervalSeconds, 120);
+
+  store.save({ arr: { pathMappings: [{ from: '/a', to: '/b' }] } });
+  assert.equal(store.snapshot().arr.checkIntervalSeconds, 0);
+
+  const reloaded = new SettingsStore({ path: settingsPath, env: {} });
+  reloaded.load();
+  assert.equal(reloaded.snapshot().metadata.checkIntervalSeconds, 120);
+  assert.equal(reloaded.snapshot().arr.checkIntervalSeconds, 0);
+});

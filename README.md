@@ -26,6 +26,10 @@ video file.
   automatic retry, and manual cancellation. Queue state survives restarts.
 - **Per-title context** — translation context, characters, and glossary are generated from
   metadata sources and can be edited per title before or after translation.
+- **Source availability monitoring** — Settings → Metadata and Settings → Connections can
+  test metadata providers and Sonarr/Radarr/Bazarr API connections on demand or on a safe
+  configurable interval (default 5 min, anti-spam guards) and show Available/Alive badges,
+  latency, last check and errors.
 - **Single-user login** — password-protected web UI with credentials hashed using scrypt.
 
 ## Quick start
@@ -39,7 +43,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.1.0 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.2.0 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source

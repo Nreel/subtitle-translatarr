@@ -97,6 +97,15 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   styles (`Glow`, `FX`, particles, etc.) and vector drawings (`\p1`) are filtered in
   `src/core/subtitle/ass.js` and must never become translation units; dialogue
   classification weights text length in `tracks.js`.
+- **Availability monitoring**: shared `AvailabilityMonitor` (`src/core/availability.js`)
+  backs both metadata providers and Arr connections. Keep safety guards: single-flight
+  per target, sequential probes with a gap, 8 s request timeout, `60–86400 s` interval
+  clamp (`0` disables), jitter, failure backoff up to 24 h, manual Test cooldown 5 s per
+  target, unref'd timers, no secrets in health. Settings keys:
+  `metadata.checkIntervalSeconds`, `arr.checkIntervalSeconds` (default 300). Health views:
+  `metadata.health`, `arr.health` (settings) and `metadataHealth`, `arrHealth` (overview).
+  New metadata providers must define a lightweight `probe`; Sonarr/Radarr probe
+  `/api/v3/system/status`, Bazarr `/api/series?start=0&length=1`.
 - **Secrets**: never expose backend `apiKey`, `sessionSecret`, Arr API keys, metadata
   credentials, or webhook tokens in public settings snapshots, logs, docs, or commits.
   `.env` and `data/` are gitignored; webhook URLs are displayed to authenticated UI only.
@@ -139,6 +148,6 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   `model-presets.js`, `pipeline.js`, `worker.js`.
 - Queue/state/settings: `src/core/queue.js`, `state.js`, `config.js`, `app.js`.
 - Library/tracks/context/metadata: `src/core/library.js`, `tracks.js`, `scan.js`,
-  `context.js`, `metadata.js`, `subtitle/`, `lang.js`.
+  `context.js`, `metadata.js`, `subtitle/`, `lang.js`; availability `availability.js`.
 - UI: `src/web/js/main.js`, `store.js`, `dom.js`, `views/`; CSS in `src/web/css/`.
 - Tests: `test/`; fixtures/helpers in `test/helpers/`.

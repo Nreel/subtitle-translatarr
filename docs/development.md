@@ -117,8 +117,8 @@ deploy.sh       SSH Docker deploy script
 
 ### New metadata provider
 
-1. Add adapter (search/fetch) and descriptor in `metadata.js` (`PROVIDER_CONFIGS`).
-2. Ensure credentials fields work with generic settings metadata credentials handling.
+1. Add adapter (search/fetch) and descriptor in `metadata.js` (`PROVIDER_CONFIGS`), including a lightweight `probe` function for availability checks.
+2. Ensure credentials fields work with generic settings metadata credentials handling and add probe tests in `test/metadata.test.js`.
 3. Update docs and tests.
 
 ### New API route

@@ -11,6 +11,7 @@ const {
   searchAllMetadata,
   fetchMetadata,
   mergeMetadata,
+  probeMetadataProvider,
 } = require('../src/core/metadata');
 
 function jsonResponse(data, { status = 200, ok } = {}) {
@@ -1845,4 +1846,74 @@ test('mergeMetadata rejects empty input', () => {
   assert.throws(() => mergeMetadata([]), /No metadata to merge/);
   assert.throws(() => mergeMetadata(null), /No metadata to merge/);
   assert.throws(() => mergeMetadata([null, {}]), /No metadata to merge/);
+});
+
+
+// ---------------------------------------------------------------------------
+// Availability probes
+// ---------------------------------------------------------------------------
+
+test('probeMetadataProvider performs lightweight checks for all five providers', async () => {
+  const fetchImpl = scriptedFetch((call) => {
+    const host = call.parsedUrl.hostname;
+    if (host === 'graphql.anilist.co') return jsonResponse({ data: { Media: { id: 1 } } });
+    if (host === 'api.jikan.moe') return jsonResponse({ data: { mal_id: 1 } });
+    if (host === 'api.themoviedb.org') return jsonResponse({ images: { base_url: 'https://image.tmdb.org/t/p/' } });
+    if (host === 'api.tvmaze.com') return jsonResponse({ id: 1, name: 'Under the Dome' });
+    if (host === 'www.omdbapi.com') return jsonResponse({ Response: 'True', Title: 'The Shawshank Redemption' });
+    throw new Error(`unexpected host ${host}`);
+  });
+
+  const anilist = await probeMetadataProvider({ providerId: 'anilist', fetchImpl });
+  const jikan = await probeMetadataProvider({ providerId: 'jikan', fetchImpl });
+  const tmdb = await probeMetadataProvider({ providerId: 'tmdb', credentials: { apiKey: 'tmdb-probe-key' }, fetchImpl });
+  const tvmaze = await probeMetadataProvider({ providerId: 'tvmaze', fetchImpl });
+  const omdb = await probeMetadataProvider({ providerId: 'omdb', credentials: { apiKey: 'omdb-probe-key' }, fetchImpl });
+
+  for (const result of [anilist, jikan, tmdb, tvmaze, omdb]) {
+    assert.equal(result.ok, true, `${result.providerId} probe ok`);
+    assert.equal(result.error, null);
+    assert.ok(Number.isFinite(result.latencyMs) && result.latencyMs >= 0);
+    assert.ok(Number.isFinite(Date.parse(result.checkedAt)));
+  }
+  assert.equal(fetchImpl.calls.length, 5);
+
+  const [anilistCall, jikanCall, tmdbCall, tvmazeCall, omdbCall] = fetchImpl.calls;
+  assert.equal(anilistCall.method, 'POST');
+  assert.equal(anilistCall.parsedUrl.hostname, 'graphql.anilist.co');
+  assert.match(String(anilistCall.body), /Media\(id: 1/);
+  assert.equal(jikanCall.parsedUrl.pathname, '/v4/anime/1');
+  assert.equal(tvmazeCall.parsedUrl.pathname, '/shows/1');
+  assert.equal(tmdbCall.parsedUrl.pathname, '/3/configuration');
+  assert.equal(tmdbCall.parsedUrl.searchParams.get('api_key'), 'tmdb-probe-key');
+  assert.equal(omdbCall.parsedUrl.searchParams.get('apikey'), 'omdb-probe-key');
+  assert.equal(omdbCall.parsedUrl.searchParams.get('i'), 'tt0111161');
+});
+
+test('probeMetadataProvider reports missing credentials, provider errors and invalid ids without throwing', async () => {
+  const fetchImpl = scriptedFetch(() => jsonResponse({}));
+  const tmdb = await probeMetadataProvider({ providerId: 'tmdb', credentials: {}, fetchImpl });
+  assert.equal(tmdb.ok, false);
+  assert.match(tmdb.error, /requires an API key/);
+  const omdb = await probeMetadataProvider({ providerId: 'omdb', credentials: {}, fetchImpl });
+  assert.equal(omdb.ok, false);
+  assert.match(omdb.error, /requires an API key/);
+  assert.equal(fetchImpl.calls.length, 0, 'missing credentials do not hit the network');
+
+  const failingFetch = scriptedFetch(() => jsonResponse({ message: 'overloaded' }, { status: 503 }));
+  const failed = await probeMetadataProvider({ providerId: 'jikan', fetchImpl: failingFetch });
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /HTTP 503/);
+
+  const omdbBadKeyFetch = scriptedFetch(() => jsonResponse({ Response: 'False', Error: 'Invalid API key!' }));
+  const badKey = await probeMetadataProvider({
+    providerId: 'omdb', credentials: { apiKey: 'wrong' }, fetchImpl: omdbBadKeyFetch,
+  });
+  assert.equal(badKey.ok, false);
+  assert.match(badKey.error, /rejected the API key/);
+
+  await assert.rejects(
+    () => probeMetadataProvider({ providerId: 'nope', fetchImpl }),
+    /Unknown metadata provider/,
+  );
 });

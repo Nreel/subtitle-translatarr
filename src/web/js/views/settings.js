@@ -6,8 +6,8 @@ import { state } from '../store.js';
 import { renderLanguageSettings, collectLanguageProfile } from './settings-profile.js';
 import { renderBackendsSettings, collectBackends } from './settings-backends.js';
 import { renderQueueSettings, collectQueueSettings } from './settings-queue.js';
-import { renderMetadataSettings, collectMetadataSettings } from './settings-metadata.js';
-import { renderConnectionsSettings, collectConnections, updateConnectionsEvents } from './settings-connections.js';
+import { renderMetadataSettings, collectMetadataSettings, updateMetadataHealth } from './settings-metadata.js';
+import { renderConnectionsSettings, collectConnections, updateConnectionsEvents, updateConnectionsHealth } from './settings-connections.js';
 import { renderAccountSettings } from './settings-account.js';
 
 const SETTINGS_TABS = [
@@ -109,7 +109,12 @@ function renderSettingsTab() {
 }
 
 function onSettingsOverview() {
-  if (state.activeView && state.activeView.type === 'settings' && state.settingsTab === 'connections') {
+  if (!state.activeView || state.activeView.type !== 'settings') return;
+  if (state.settingsTab === 'metadata') {
+    updateMetadataHealth(state.overview && state.overview.metadataHealth);
+  }
+  if (state.settingsTab === 'connections') {
+    updateConnectionsHealth(state.overview && state.overview.arrHealth);
     updateConnectionsEvents();
   }
 }

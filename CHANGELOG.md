@@ -2,6 +2,34 @@
 
 Versions follow semver.
 
+## 2.2.0
+
+- **Metadata source availability tests + background pings** — Settings → Metadata now
+  shows an availability badge per provider (Available / Unavailable / Not checked), last
+  checked time, latency, next check and error, plus a **Test** button that probes the
+  provider's lightweight endpoint (`AniList` tiny GraphQL query, `Jikan /anime/1`,
+  `TMDB /configuration`, `TVmaze /shows/1`, `OMDb` single-item lookup). Test uses
+  credentials typed in the form without saving, or the saved credentials when blank.
+  New `POST /api/metadata/test` route (`{ providerId, credentials? }`).
+- **Sonarr / Radarr / Bazarr availability tests + background pings** — Settings →
+  Connections shows **Alive / Unavailable / Not checked** badges and **Test** buttons for
+  each API connection (uses typed URL/API key without saving, or saved values when
+  blank). Sonarr/Radarr probe `GET /api/v3/system/status`; Bazarr probes
+  `GET /api/series?start=0&length=1`. New `POST /api/arr/test` route
+  (`{ source, url?, apiKey? }`); `/api/bazarr/test` remains for compatibility.
+- **Configurable check intervals** — `metadata.checkIntervalSeconds` and
+  `arr.checkIntervalSeconds` default to **300 s (5 min)**, allow **0 to disable**, and
+  clamp to **60–86400 s**. Health is exposed as `metadata.health` / `arr.health` in the
+  settings snapshot and `metadataHealth` / `arrHealth` in `/api/overview`; the settings
+  page updates badges live through the existing 1.5s overview poll. Changing credentials
+  or a connection URL clears that target's stale health; changing only the interval
+  reschedules the monitor and keeps health.
+- **Anti-spam / safety guards** — shared `AvailabilityMonitor`: single-flight per target,
+  sequential target probes with a 150 ms gap, 8 s request timeout, 60 s minimum interval,
+  jitter on scheduled checks/backoff, exponential failure backoff up to 24 h, manual
+  **Test** rate-limited to once per 5 s per target (returns `{ throttled: true,
+  retryAfterMs }`), and unref'd timers. Stopped cleanly with the app.
+
 ## 2.1.0
 
 - **Bulk queue missing translations** — new **Queue missing translations** button on the

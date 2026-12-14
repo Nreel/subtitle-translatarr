@@ -260,6 +260,33 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/metadata/test') {
+      const body = await readJsonBody(req);
+      const providerId = typeof body.providerId === 'string' ? body.providerId.trim() : '';
+      if (!providerId) throw httpError(400, 'providerId is required');
+      const override = body.credentials && typeof body.credentials === 'object' && !Array.isArray(body.credentials)
+        ? body.credentials
+        : null;
+      const result = await app.testMetadataProvider(providerId, override);
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/arr/test') {
+      const body = await readJsonBody(req);
+      const source = typeof body.source === 'string' ? body.source.trim() : '';
+      if (!['sonarr', 'radarr', 'bazarr'].includes(source)) throw httpError(400, 'source must be sonarr, radarr or bazarr');
+      const override = {};
+      if (typeof body.url === 'string' && body.url.trim()) override.url = body.url.trim();
+      if (typeof body.apiKey === 'string' && body.apiKey.trim()) override.apiKey = body.apiKey.trim();
+      const result = await app.testArrConnection(
+        source,
+        Object.keys(override).length ? override : null,
+      );
+      sendJson(res, 200, result);
+      return true;
+    }
+
     if (method === 'POST' && pathname === '/api/arr/tokens/regenerate') {
       const body = await readJsonBody(req);
       const source = typeof body.source === 'string' ? body.source.trim() : '';

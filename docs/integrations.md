@@ -106,9 +106,17 @@ Sync behavior:
 - A failed API call does not prune titles for that source (`summary.ok=false`, error per
   source).
 
-The optional Bazarr API connection (Settings → Connections, validated with
-`POST /api/bazarr/test`) is used after a translation writes a sidecar: the app calls
-Bazarr `PATCH /api/series?seriesid=<arrId>&action=scan-disk` or
+All three API connections (Sonarr, Radarr, Bazarr) have a **Test** button in
+Settings → Connections that probes the typed or saved connection (`POST /api/arr/test`)
+and reports **Alive** or **Unavailable** with latency/error. Sonarr/Radarr use
+`GET /api/v3/system/status`; Bazarr uses `GET /api/series?start=0&length=1`. The same
+lightweight probes run in the background every `arr.checkIntervalSeconds` (default 300 s;
+`0` disables; minimum 60 s; failure backoff up to 24 h; manual Test limited to once per
+5 s per source) so the UI shows whether each app is alive and available.
+
+The optional Bazarr API connection (Settings → Connections; also validated by
+`POST /api/bazarr/test` with `{ ok, total, error }`) is used after a translation writes a
+sidecar: the app calls Bazarr `PATCH /api/series?seriesid=<arrId>&action=scan-disk` or
 `PATCH /api/movies?radarrid=<arrId>&action=scan-disk`. Failures are logged and never fail
 the translation job; rapid requests for the same title are coalesced.
 

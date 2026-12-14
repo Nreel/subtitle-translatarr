@@ -233,6 +233,46 @@ function mapRadarrFiles(movie) {
   }];
 }
 
+
+/**
+ * Lightweight availability/credential probe for a Sonarr/Radarr connection.
+ * Uses /api/v3/system/status (small response, no library scan).
+ */
+async function testArrConnection(
+  source,
+  connection = {},
+  { fetchImpl = globalThis.fetch, timeoutMs = 8000, signal } = {},
+) {
+  if (source !== 'sonarr' && source !== 'radarr') throw new Error(`unknown arr source: ${source}`);
+  const label = source === 'sonarr' ? 'Sonarr' : 'Radarr';
+  const startedAt = Date.now();
+  const checkedAt = new Date().toISOString();
+  const base = (fields) => ({
+    ok: false,
+    error: null,
+    latencyMs: Math.max(0, Date.now() - startedAt),
+    checkedAt,
+    detail: null,
+    ...fields,
+  });
+  const url = normalizeArrUrl(connection?.url);
+  const apiKey = typeof connection?.apiKey === 'string' ? connection.apiKey.trim() : '';
+  if (!url) return base({ error: `${label} URL is not configured` });
+  if (!apiKey) return base({ error: `${label} API key is not configured` });
+  try {
+    const data = await fetchJson(`${url}/api/v3/system/status`, apiKey, { fetchImpl, timeoutMs, signal });
+    return base({
+      ok: true,
+      detail: {
+        appName: typeof data?.appName === 'string' && data.appName ? data.appName : label,
+        version: typeof data?.version === 'string' && data.version ? data.version : null,
+      },
+    });
+  } catch (error) {
+    return base({ error: `${label} API ${error?.message || String(error)}` });
+  }
+}
+
 async function fetchRawList(source, { url, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 15_000, signal } = {}) {
   const endpoint = source === 'sonarr' ? '/api/v3/series' : '/api/v3/movie';
   const label = source === 'sonarr' ? 'Sonarr' : 'Radarr';
@@ -346,4 +386,5 @@ module.exports = {
   mapRadarrFiles,
   fetchArrTitles,
   fetchArrLibrary,
+  testArrConnection,
 };

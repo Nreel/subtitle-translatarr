@@ -1276,6 +1276,12 @@ test('translation triggers Bazarr scan-disk and Bazarr API failures never fail t
     assert.equal(bzRequests[0].method, 'GET');
     assert.equal(bzRequests[0].key, 'bz-secret');
 
+    const monitored = await app.testArrConnection('bazarr');
+    assert.equal(monitored.ok, true);
+    assert.equal(monitored.detail.total, 2);
+    assert.equal(app.settingsView().arr.health.bazarr.ok, true);
+    assert.equal(app.overview().arrHealth.bazarr.ok, true);
+
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
     assert.equal(await app.waitFor(
       () => app.state.queue.length === 0
@@ -1574,4 +1580,88 @@ test('stop waits for accepted webhook processing before persisting restart state
   });
   assert.ok(app2.state.titles['sonarr:101']?.files?.f1, 'in-flight webhook event was applied and persisted before stop returned');
   assert.ok(app2.state.events.some((event) => event.source === 'sonarr'), 'webhook event recorded');
+});
+
+
+test('metadata and arr availability tests update health, respect manual cooldown and use credential overrides', async () => {
+  const dir = tempDir('subtitle-translator-avail-');
+  const fetchCalls = [];
+  const fetchImpl = async (url, options = {}) => {
+    const raw = String(url);
+    fetchCalls.push({ url: raw, method: options.method || 'GET', headers: options.headers || {}, body: options.body });
+    const parsed = new URL(raw);
+    if (parsed.hostname === 'graphql.anilist.co') {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ data: { Media: { id: 1 } } }); } };
+    }
+    if (parsed.hostname === 'api.themoviedb.org') {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ images: {} }); } };
+    }
+    if (parsed.hostname === 'sonarr.local') {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ appName: 'Sonarr', version: '4.0.0' }); } };
+    }
+    throw new Error(`unexpected fetch ${raw}`);
+  };
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools,
+    fetchImpl,
+    logger: silentLogger,
+  });
+  app.start();
+  try {
+    await app.updateSettings(baseSettings({
+      metadata: { providers: ['anilist'], checkIntervalSeconds: 120 },
+      arr: { checkIntervalSeconds: 180, sonarr: { url: 'http://sonarr.local:8989', apiKey: 'sonarr-key' } },
+    }));
+    assert.equal(app.settingsView().metadata.checkIntervalSeconds, 120);
+    assert.equal(app.settingsView().arr.checkIntervalSeconds, 180);
+
+    const anilist = await app.testMetadataProvider('anilist');
+    assert.equal(anilist.ok, true);
+    const throttledMetadata = await app.testMetadataProvider('anilist');
+    assert.equal(throttledMetadata.throttled, true);
+    assert.equal(fetchCalls.filter((call) => call.url.includes('anilist')).length, 1);
+    assert.equal(app.settingsView().metadata.health.anilist.ok, true);
+    assert.equal(app.overview().metadataHealth.anilist.ok, true);
+
+    const tmdb = await app.testMetadataProvider('tmdb', { apiKey: 'unsaved-key' });
+    assert.equal(tmdb.ok, true);
+    const tmdbCall = fetchCalls.find((call) => call.url.includes('api.themoviedb.org'));
+    assert.equal(new URL(tmdbCall.url).searchParams.get('api_key'), 'unsaved-key');
+    assert.equal(app.settingsView().metadata.health.tmdb.ok, true, 'unselected tested provider still visible');
+
+    const sonarr = await app.testArrConnection('sonarr');
+    assert.equal(sonarr.ok, true);
+    assert.deepEqual(sonarr.detail, { appName: 'Sonarr', version: '4.0.0' });
+    const sonarrCall = fetchCalls.find((call) => call.url.includes('sonarr.local'));
+    assert.equal(new URL(sonarrCall.url).pathname, '/api/v3/system/status');
+    assert.equal(sonarrCall.headers['X-Api-Key'], 'sonarr-key');
+    assert.equal(app.settingsView().arr.health.sonarr.ok, true);
+    assert.equal(app.overview().arrHealth.sonarr.ok, true);
+
+    const throttledArr = await app.testArrConnection('sonarr', { url: 'http://other.local', apiKey: 'other' });
+    assert.equal(throttledArr.throttled, true);
+    assert.equal(fetchCalls.filter((call) => call.url.includes('sonarr.local')).length, 1);
+
+    const radarr = await app.testArrConnection('radarr');
+    assert.equal(radarr.ok, false);
+    assert.match(radarr.error, /Radarr URL is not configured/);
+
+    await assert.rejects(() => app.testMetadataProvider('bogus'), /Unknown metadata provider/);
+    await assert.rejects(() => app.testArrConnection('bogus'), /Invalid arr source/);
+
+    // Changing a connection clears its stale health entry; changing only intervals keeps it.
+    await app.updateSettings({ arr: { sonarr: { url: 'http://changed.local:8989' } } });
+    assert.equal(app.settingsView().arr.health.sonarr, null);
+    const tmdbNextBefore = app.settingsView().metadata.health.tmdb.nextCheckAt;
+    await app.updateSettings({ metadata: { checkIntervalSeconds: 60 } });
+    const tmdbNextAfter = app.settingsView().metadata.health.tmdb.nextCheckAt;
+    assert.ok(Date.parse(tmdbNextAfter) < Date.parse(tmdbNextBefore), 'interval change recalculates next check');
+    await app.updateSettings({ arr: { checkIntervalSeconds: 240 } });
+    assert.equal(app.settingsView().metadata.health.anilist.ok, true);
+    assert.equal(app.settingsView().arr.health.radarr.ok, false);
+  } finally {
+    await app.stop();
+  }
 });

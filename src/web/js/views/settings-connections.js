@@ -3,7 +3,8 @@
 import { h, clear, badge, formatDate, copyText, toast } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
-import { sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
+import { fieldWrap, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
+import { availabilityBadge, availabilityStatus, applyAvailabilitySlot, probeFeedback } from '../availability-ui.js';
 
 export function renderConnectionsSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -103,6 +104,36 @@ export function renderConnectionsSettings(host, sctx) {
   // Sonarr/Radarr API connections power "Pull from Sonarr/Radarr" and the
   // startup library title sync.
   const apiConnectionsHost = h('div', { class: 'arr-api-connections' });
+  const arrHealth = draft.arr.health || {};
+  const healthSlots = new Map();
+  const arrCheckInput = h('input', {
+    type: 'number', class: 'input', id: 'arr-check-interval',
+    min: '0', max: '86400', step: '60',
+    value: String(draft.arr.checkIntervalSeconds ?? 300),
+  });
+  const saveIntervalBtn = h('button', {
+    type: 'button', class: 'btn btn-sm', id: 'arr-check-interval-save',
+  }, 'Save check interval');
+  saveIntervalBtn.addEventListener('click', async () => {
+    if (saveIntervalBtn.disabled) return;
+    const raw = arrCheckInput.value.trim();
+    saveIntervalBtn.disabled = true;
+    saveIntervalBtn.textContent = 'Saving…';
+    try {
+      await sctx.saveSettingsPayload({
+        arr: { checkIntervalSeconds: raw === '' ? 300 : Number(raw) },
+      }, 'Arr availability check interval saved');
+    } catch (err) {
+      toast(err.message || 'Could not save check interval.', 'error');
+      if (saveIntervalBtn.isConnected) { saveIntervalBtn.disabled = false; saveIntervalBtn.textContent = 'Save check interval'; }
+    }
+  });
+  const arrIntervalBox = h('div', { class: 'arr-health-settings' },
+    fieldWrap('Arr availability check interval (seconds)', arrCheckInput, {
+      hint: 'How often configured Sonarr/Radarr/Bazarr API connections are pinged in the background. Default 300 (5 min); 0 disables background checks; values below 60 clamp to 60 and above 86400 to 86400. Checks run sequentially with jitter, single-flight per source, failure backoff (up to 24h), and manual Test is limited to once per 5 s per source.',
+    }),
+    h('div', { class: 'form-actions' }, saveIntervalBtn));
+
   for (const [key, label, placeholder] of [
     ['sonarr', 'Sonarr', 'http://192.168.1.212:8989'],
     ['radarr', 'Radarr', 'http://192.168.1.212:7878'],
@@ -118,6 +149,45 @@ export function renderConnectionsSettings(host, sctx) {
       placeholder: connection.hasApiKey ? 'Saved — leave blank to keep' : 'API key',
     });
     const syncState = h('span', { class: 'test-result', role: 'status' });
+    const initialHealth = arrHealth[key] || null;
+    const badgeHost = h('span', { class: 'availability-slot' });
+    badgeHost.appendChild(availabilityBadge(initialHealth, 'Alive'));
+    const statusEl = h('span', { class: 'hint availability-status', role: 'status' },
+      availabilityStatus(initialHealth, 'Alive'));
+    const slot = { badgeHost, statusEl };
+    healthSlots.set(key, slot);
+    const probeState = h('span', { class: 'test-result', role: 'status' });
+    const testBtn = h('button', {
+      type: 'button', class: 'btn btn-sm', id: `arr-${key}-test`,
+    }, 'Test');
+    testBtn.addEventListener('click', async () => {
+      if (testBtn.disabled) return;
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing…';
+      probeState.className = 'test-result pending';
+      probeState.textContent = 'Testing…';
+      try {
+        const result = await api('/api/arr/test', {
+          method: 'POST',
+          body: { source: key, url: urlInput.value.trim(), apiKey: keyInput.value.trim() },
+        });
+        const feedback = probeFeedback(result, 'Alive');
+        probeState.className = `test-result ${feedback.ok ? 'ok' : (feedback.throttled ? 'pending' : 'error')}`;
+        probeState.textContent = feedback.text;
+        if (!result.throttled) {
+          draft.arr.health = draft.arr.health || {};
+          draft.arr.health[key] = result;
+          applyAvailabilitySlot(slot, result, 'Alive');
+        }
+        toast(`${label}: ${feedback.text}`, result.ok ? 'success' : (result.throttled ? 'info' : 'error'));
+      } catch (err) {
+        probeState.className = 'test-result error';
+        probeState.textContent = err.message || 'Test failed';
+        toast(`${label}: ${err.message || 'Test failed'}`, 'error');
+      } finally {
+        if (testBtn.isConnected) { testBtn.disabled = false; testBtn.textContent = 'Test'; }
+      }
+    });
     const saveBtn = h('button', {
       type: 'button', class: 'btn btn-sm btn-primary', id: `arr-${key}-save`,
     }, 'Save & pull titles');
@@ -163,7 +233,8 @@ export function renderConnectionsSettings(host, sctx) {
     apiConnectionsHost.appendChild(h('div', { class: 'arr-api-card' },
       h('div', { class: 'arr-api-head' },
         h('strong', null, `${label} API connection`),
-        connection.hasApiKey ? badge('API key saved', 'badge-success') : badge('Not configured', 'badge-muted')),
+        connection.hasApiKey ? badge('API key saved', 'badge-success') : badge('Not configured', 'badge-muted'),
+        badgeHost),
       h('div', { class: 'form-grid' },
         h('div', { class: 'field' },
           h('label', { for: `arr-${key}-url` }, `${label} URL`),
@@ -172,7 +243,8 @@ export function renderConnectionsSettings(host, sctx) {
           h('label', { for: `arr-${key}-api-key` }, `${label} API key`),
           keyInput,
           h('span', { class: 'hint' }, `Settings → General → Security → API Key. Used to list all ${label} titles.`))),
-      h('div', { class: 'backend-test-row' }, saveBtn, syncState)));
+      h('div', { class: 'backend-test-row' }, testBtn, probeState, saveBtn, syncState),
+      statusEl));
   }
 
   // Bazarr API connection (separate from the Bazarr webhook token above):
@@ -189,6 +261,44 @@ export function renderConnectionsSettings(host, sctx) {
       placeholder: connection.hasApiKey ? 'Saved — leave blank to keep' : 'Bazarr API key',
     });
     const testState = h('span', { class: 'test-result', role: 'status' });
+    const initialHealth = arrHealth.bazarr || null;
+    const badgeHost = h('span', { class: 'availability-slot' });
+    badgeHost.appendChild(availabilityBadge(initialHealth, 'Alive'));
+    const statusEl = h('span', { class: 'hint availability-status', role: 'status' },
+      availabilityStatus(initialHealth, 'Alive'));
+    const slot = { badgeHost, statusEl };
+    healthSlots.set('bazarr', slot);
+    const testBtn = h('button', {
+      type: 'button', class: 'btn btn-sm', id: 'arr-bazarr-test',
+    }, 'Test');
+    testBtn.addEventListener('click', async () => {
+      if (testBtn.disabled) return;
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing…';
+      testState.className = 'test-result pending';
+      testState.textContent = 'Testing…';
+      try {
+        const result = await api('/api/arr/test', {
+          method: 'POST',
+          body: { source: 'bazarr', url: urlInput.value.trim(), apiKey: keyInput.value.trim() },
+        });
+        const feedback = probeFeedback(result, 'Alive');
+        testState.className = `test-result ${feedback.ok ? 'ok' : (feedback.throttled ? 'pending' : 'error')}`;
+        testState.textContent = feedback.text;
+        if (!result.throttled) {
+          draft.arr.health = draft.arr.health || {};
+          draft.arr.health.bazarr = result;
+          applyAvailabilitySlot(slot, result, 'Alive');
+        }
+        toast(`Bazarr: ${feedback.text}`, result.ok ? 'success' : (result.throttled ? 'info' : 'error'));
+      } catch (err) {
+        testState.className = 'test-result error';
+        testState.textContent = err.message || 'Test failed';
+        toast(`Bazarr: ${err.message || 'Test failed'}`, 'error');
+      } finally {
+        if (testBtn.isConnected) { testBtn.disabled = false; testBtn.textContent = 'Test'; }
+      }
+    });
     const saveBtn = h('button', {
       type: 'button', class: 'btn btn-sm btn-primary', id: 'arr-bazarr-save',
     }, 'Save & test');
@@ -213,10 +323,20 @@ export function renderConnectionsSettings(host, sctx) {
       testState.textContent = 'Saving…';
       try {
         await sctx.saveSettingsPayload({ arr: { bazarr: payload } }, 'Bazarr API connection saved');
-        const result = await api('/api/bazarr/test', { method: 'POST', body: {} });
+        const result = await api('/api/arr/test', { method: 'POST', body: { source: 'bazarr' } });
+        if (!result.throttled) {
+          draft.arr.health = draft.arr.health || {};
+          draft.arr.health.bazarr = result;
+          applyAvailabilitySlot(slot, result, 'Alive');
+        }
+        const total = result?.detail && Number.isFinite(result.detail.total) ? result.detail.total : null;
         if (result && result.ok) {
-          toast(`Bazarr API connected${Number.isFinite(result.total) ? ` (${result.total} series)` : ''}`, 'success');
+          testState.className = 'test-result ok';
+          testState.textContent = `Alive · ${total !== null ? `${total} series` : `${result.latencyMs} ms`}`;
+          toast(`Bazarr API connected${total !== null ? ` (${total} series)` : ''}`, 'success');
         } else {
+          testState.className = 'test-result error';
+          testState.textContent = result?.error || 'unavailable';
           toast(`Bazarr API test failed: ${result?.error || 'unknown error'}`, 'error');
         }
       } catch (err) {
@@ -227,7 +347,8 @@ export function renderConnectionsSettings(host, sctx) {
     apiConnectionsHost.appendChild(h('div', { class: 'arr-api-card' },
       h('div', { class: 'arr-api-head' },
         h('strong', null, 'Bazarr API connection'),
-        connection.hasApiKey ? badge('API key saved', 'badge-success') : badge('Not configured', 'badge-muted')),
+        connection.hasApiKey ? badge('API key saved', 'badge-success') : badge('Not configured', 'badge-muted'),
+        badgeHost),
       h('div', { class: 'form-grid' },
         h('div', { class: 'field' },
           h('label', { for: 'arr-bazarr-url' }, 'Bazarr URL'),
@@ -236,7 +357,8 @@ export function renderConnectionsSettings(host, sctx) {
           h('label', { for: 'arr-bazarr-api-key' }, 'Bazarr API key'),
           keyInput,
           h('span', { class: 'hint' }, 'Bazarr → Settings → General → Security → API Key. Separate from the Bazarr webhook token above. Used to trigger Bazarr scan-disk immediately after translations are written.'))),
-      h('div', { class: 'backend-test-row' }, saveBtn, testState)));
+      h('div', { class: 'backend-test-row' }, testBtn, testState, saveBtn),
+      statusEl));
   }
 
   const list = (items) => h('ul', null, items.map((item) => h('li', null, item)));
@@ -278,7 +400,7 @@ export function renderConnectionsSettings(host, sctx) {
       h('pre', null, bazarrSnippet)));
 
   const mappingHost = h('div', { class: 'mapping-list', id: 'path-mappings' });
-  refs.connections = { mappingHost, eventsHost: null };
+  refs.connections = { mappingHost, eventsHost: null, healthSlots, arrCheckInput };
 
   function renderMappingRows() {
     clear(mappingHost);
@@ -328,7 +450,8 @@ export function renderConnectionsSettings(host, sctx) {
     h('div', { class: 'card settings-panel' }, webhookList),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Sonarr / Radarr / Bazarr API connections'),
-      h('p', { class: 'muted small' }, 'Sonarr/Radarr API connections power "Pull from Sonarr/Radarr", the title list, and startup sync. The Bazarr API connection lets this app trigger immediate Bazarr disk scans after translations. These API keys are separate from the webhook tokens above.'),
+      h('p', { class: 'muted small' }, 'Sonarr/Radarr API connections power "Pull from Sonarr/Radarr", the title list, and startup sync. The Bazarr API connection lets this app trigger immediate Bazarr disk scans after translations. These API keys are separate from the webhook tokens above. Test probes the URL/API key typed above without saving (or the saved connection when blank) and reports whether the app is alive.'),
+      arrIntervalBox,
       apiConnectionsHost),
     h('div', { class: 'card settings-panel' }, sonarrGuidance, radarrGuidance, bazarrGuidance),
     h('div', { class: 'card settings-panel' },
@@ -354,6 +477,10 @@ export function collectConnections() {
     from: row.querySelector('[data-field="from"]').value,
     to: row.querySelector('[data-field="to"]').value,
   }));
+  if (refs.connections.arrCheckInput) {
+    const raw = refs.connections.arrCheckInput.value.trim();
+    draft.arr.checkIntervalSeconds = raw === '' ? 300 : Number(raw);
+  }
 }
 
 async function saveConnections(sctx) {
@@ -395,4 +522,13 @@ export function updateConnectionsEvents() {
       ['Time', 'Source', 'Event', 'Summary', 'Result'].map((label) => h('th', { scope: 'col' }, label)))),
     tbody);
   host.appendChild(h('div', { class: 'table-wrap' }, table));
+}
+
+export function updateConnectionsHealth(health) {
+  const refs = state.settingsRefs;
+  if (!refs || refs.section !== 'connections' || !refs.connections || !refs.connections.healthSlots) return;
+  if (!health || typeof health !== 'object') return;
+  for (const [source, slot] of refs.connections.healthSlots.entries()) {
+    applyAvailabilitySlot(slot, health[source] || null, 'Alive');
+  }
 }

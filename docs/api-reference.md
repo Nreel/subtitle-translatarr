@@ -28,11 +28,13 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, activeJobs, history, titles, events, libraryScan). |
+| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, activeJobs, history, titles, events, libraryScan, metadataHealth, arrHealth). |
 | GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `queue`, `context`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
 | PUT | `/api/settings` | Partial settings patch | `{ ok: true, settings }`. Saves, invalidates pool/reconciles titles, kicks worker. |
 | POST | `/api/backends/test` | `{ backend: { baseUrl, apiKey?, model?, ... } }` | `{ ok, model, models: [{id,loaded,contextLength}], error, latencyMs }`. |
 | POST | `/api/arr/tokens/regenerate` | `{ source: "sonarr"\|"radarr"\|"bazarr" }` | `{ ok: true, settings }` with new webhook URL/token. |
+| POST | `/api/metadata/test` | `{ providerId, credentials? }` | Availability probe result `{ ok, providerId, name, latencyMs, checkedAt, error, failures, nextCheckAt, detail? }`. Typed credential overrides are not saved. `400` missing providerId, `404` unknown provider. Manual tests are rate-limited per provider to once per 5 s; within the cooldown returns `{ ok, ..., throttled: true, retryAfterMs }`. |
+| POST | `/api/arr/test` | `{ source: "sonarr"\|"radarr"\|"bazarr", url?, apiKey? }` | Availability probe result `{ ok, latencyMs, checkedAt, error, failures, nextCheckAt, detail? }` (Bazarr also has `detail.total`). Typed URL/API key overrides are not saved. Manual tests are rate-limited per source to once per 5 s. |
 
 `GET /api/settings` snapshot notes:
 
@@ -42,6 +44,11 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
   the full `/hooks/<source>/<token>` URL to the authenticated UI.
 - `metadata.availableProviders` describes known providers/credential fields and
   configured flags; credentials are not returned.
+- `metadata.checkIntervalSeconds` and `arr.checkIntervalSeconds` are the background
+  availability check intervals (default `300`, `0` disables, `60–86400`).
+- `metadata.health[providerId]` and `arr.health[source]` expose last probe health:
+  `{ ok, error, latencyMs, checkedAt, failures, nextCheckAt, detail }` or `null` if never
+  checked. Health contains no secrets.
 - `modelPresets` serializes server-side model presets (regex source/flags, sampling values,
   note).
 

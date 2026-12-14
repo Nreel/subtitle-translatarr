@@ -333,6 +333,7 @@ const PROVIDER_CONFIGS = [
     },
     search: anilistSearch,
     fetch: anilistFetch,
+    probe: anilistProbe,
   },
   {
     descriptor: {
@@ -345,6 +346,7 @@ const PROVIDER_CONFIGS = [
     },
     search: jikanSearch,
     fetch: jikanFetch,
+    probe: jikanProbe,
   },
   {
     descriptor: {
@@ -365,6 +367,7 @@ const PROVIDER_CONFIGS = [
     },
     search: tmdbSearch,
     fetch: tmdbFetch,
+    probe: tmdbProbe,
   },
   {
     descriptor: {
@@ -377,6 +380,7 @@ const PROVIDER_CONFIGS = [
     },
     search: tvmazeSearch,
     fetch: tvmazeFetch,
+    probe: tvmazeProbe,
   },
   {
     descriptor: {
@@ -397,6 +401,7 @@ const PROVIDER_CONFIGS = [
     },
     search: omdbSearch,
     fetch: omdbFetch,
+    probe: omdbProbe,
   },
 ];
 
@@ -1246,6 +1251,122 @@ async function omdbFetch({ id, kind, season, episode, credentials, fetchImpl, si
 }
 
 // ---------------------------------------------------------------------------
+// Provider health probes (lightweight, low-frequency)
+// ---------------------------------------------------------------------------
+
+async function anilistProbe({ fetchImpl, signal }) {
+  const body = await anilistRequest('query { Media(id: 1, type: ANIME) { id } }', {}, { fetchImpl, signal });
+  if (!body?.data?.Media || body.data.Media.id === undefined || body.data.Media.id === null) {
+    throw new Error('AniList returned no probe data.');
+  }
+}
+
+async function jikanProbe({ fetchImpl, signal }) {
+  const body = await requestJson('Jikan', fetchImpl, `${JIKAN_BASE}/anime/1`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!body?.data) throw new Error('Jikan returned no probe data.');
+}
+
+async function tmdbProbe({ credentials, fetchImpl, signal }) {
+  const apiKey = asString(credentials?.apiKey);
+  const body = await tmdbGet('/configuration', {}, { apiKey, fetchImpl, signal });
+  if (!body || typeof body !== 'object') throw new Error('TMDB returned no configuration data.');
+}
+
+async function tvmazeProbe({ fetchImpl, signal }) {
+  const show = await requestJson('TVmaze', fetchImpl, `${TVMAZE_BASE}/shows/1`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!show || show.id === undefined || show.id === null) {
+    throw new Error('TVmaze returned no probe data.');
+  }
+}
+
+async function omdbProbe({ credentials, fetchImpl, signal }) {
+  const apiKey = asString(credentials?.apiKey);
+  const url = buildUrl(OMDB_BASE, { apikey: apiKey, i: 'tt0111161' });
+  const body = await requestJson('OMDb', fetchImpl, url, {
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!body) throw new Error('OMDb returned no probe data.');
+  if (body.Response === 'False' || body.Response === false) {
+    const message = asString(body.Error) || 'Unknown error';
+    if (omdbApiErrorIsAuth(message)) throw new Error(`OMDb rejected the API key: ${message}`);
+    throw new Error(`OMDb probe failed: ${message}`);
+  }
+}
+
+/**
+ * Lightweight availability/credential probe for one metadata provider.
+ * Returns a result object (does not throw for unavailable providers or missing
+ * credentials); unknown provider IDs still throw. Uses a bounded timeout.
+ */
+async function probeMetadataProvider({
+  providerId,
+  credentials = {},
+  fetchImpl = globalThis.fetch,
+  signal,
+  timeoutMs = 8000,
+} = {}) {
+  const config = resolveProviderConfig(providerId);
+  const startedAt = Date.now();
+  const checkedAt = new Date().toISOString();
+  const result = (fields) => ({
+    ok: false,
+    providerId: config.descriptor.id,
+    name: config.descriptor.name,
+    latencyMs: Date.now() - startedAt,
+    checkedAt,
+    error: null,
+    ...fields,
+  });
+
+  try {
+    validateCredentials(config, credentials);
+  } catch (error) {
+    return result({ error: error?.message || String(error) });
+  }
+
+  let impl;
+  try {
+    impl = resolveFetchImpl(fetchImpl);
+  } catch (error) {
+    return result({ error: error?.message || String(error) });
+  }
+
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason ?? 'cancelled');
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason ?? 'cancelled');
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
+  try {
+    await config.probe({
+      credentials: credentials && typeof credentials === 'object' ? credentials : {},
+      fetchImpl: impl,
+      signal: controller.signal,
+    });
+    return result({ ok: true });
+  } catch (error) {
+    const timedOut = controller.signal.aborted && !signal?.aborted;
+    const message = signal?.aborted
+      ? 'cancelled'
+      : timedOut
+        ? `request timed out after ${timeoutMs}ms`
+        : (error?.message || String(error));
+    return result({ error: message });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -1658,4 +1779,5 @@ module.exports = {
   searchAllMetadata,
   fetchMetadata,
   mergeMetadata,
+  probeMetadataProvider,
 };

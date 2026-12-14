@@ -34,9 +34,9 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.1.0` (and `2.1`, `2` for a `v2.1.0` tag) — pinned release tags
+- `2.2.0` (and `2.2`, `2` for a `v2.2.0` tag) — pinned release tags
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.1.0` in the environment or edit `docker-compose.yml` to
+Set `SUBTITLE_TRANSLATOR_TAG=2.2.0` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 
@@ -58,6 +58,9 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
   the language profile chooses a track preference (`standard`, `sdh`, `dialogue`, `first`).
 - **Bulk queueing** — Queue page **Queue missing translations** and per-title card
   **Queue missing (N)** queue all scanned files missing target subtitles.
+- **Availability monitoring** — Settings → Metadata and Settings → Connections test and
+  periodically ping metadata sources and Sonarr/Radarr/Bazarr connections with safe
+  intervals/backoff and show Available/Alive badges with latency and errors.
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
   sampled subtitle lines generate editable per-title context, characters, terminology and
   style rules.

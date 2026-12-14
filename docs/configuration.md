@@ -132,6 +132,17 @@ Metadata credentials are stored per provider; UI credential fields are submitted
 provider→field map and empty values clear that field. Multi-provider results merge into a
 single combined metadata record for context generation.
 
+**Availability monitoring.** Settings → Metadata has a **Check interval (seconds)** field
+(`metadata.checkIntervalSeconds`, default `300`, `0` disables background checks, clamped
+`60–86400`). Selected providers are pinged with lightweight requests (AniList tiny GraphQL
+query, Jikan `/anime/1`, TMDB `/configuration`, TVmaze `/shows/1`, OMDb single-item
+lookup). Each provider card shows an **Available / Unavailable / Not checked** badge, last
+checked time, latency, next check time and any error, plus a **Test** button that uses
+typed (unsaved) credentials or the saved credentials when blank
+(`POST /api/metadata/test`). Safety guards: single-flight per provider, sequential probes
+with a 150 ms gap, 8 s timeout, jitter, exponential failure backoff up to 24 h, and manual
+Test limited to once per 5 s per provider.
+
 ### Connections
 
 - **Sonarr/Radarr/Bazarr API connections** — URL + API key used for library sync
@@ -142,7 +153,16 @@ single combined metadata record for context generation.
 - **Path mappings** — `{ from, to }` prefix mappings applied to paths reported by the Arr
   stack. Longest matching `from` prefix wins; backslashes are normalized to `/`; mappings
   can map remote host paths to container paths (e.g. `/mnt/media/tv` → `/media`).
-- **Bazarr API test** — validates URL/key with `GET /api/series?start=0&length=1`.
+- **Availability monitoring and tests** — each API connection card shows **Alive /
+  Unavailable / Not checked** health and a **Test** button that uses the typed (unsaved)
+  URL/API key or the saved connection when blank (`POST /api/arr/test`). Sonarr/Radarr
+  probe `GET /api/v3/system/status`; Bazarr probes `GET /api/series?start=0&length=1`.
+  Background checks use `arr.checkIntervalSeconds` (default `300`, `0` disables, clamped
+  `60–86400`) with the same anti-spam guards as metadata monitoring (single-flight,
+  sequential 150 ms gap, jitter, failure backoff up to 24 h, manual Test cooldown 5 s).
+- **Bazarr API test** — `POST /api/bazarr/test` also validates URL/key with
+  `GET /api/series?start=0&length=1` and returns `{ ok, total, error }` (kept for
+  compatibility).
 
 ### Account
 
@@ -182,8 +202,9 @@ Defaults (normalized on load/save):
     "reasoning": "off"
   },
   "backends": [],
-  "metadata": { "providers": ["anilist"], "credentials": {} },
+  "metadata": { "providers": ["anilist"], "credentials": {}, "checkIntervalSeconds": 300 },
   "arr": {
+    "checkIntervalSeconds": 300,
     "pathMappings": [],
     "tokens": { "sonarr": null, "radarr": null, "bazarr": null },
     "sonarr": { "url": null, "apiKey": "" },
@@ -200,7 +221,10 @@ Normalization rules include:
 
 - Language codes uppercase; source languages de-duplicated and never equal to target.
 - Output format allowed `ass` or `srt`; preview lines clamped 0–100,000.
-- Queue concurrency always 1; check interval clamped 5–300 seconds.
+- Queue concurrency always 1; backend check interval clamped 5–300 seconds.
+- Availability check intervals (`metadata.checkIntervalSeconds` and
+  `arr.checkIntervalSeconds`) default to 300 seconds; `0` disables background checks;
+  positive values clamp to 60–86400 seconds.
 - Backends normalized/clamped per field; unknown fields ignored; existing API keys
   preserved when omitted from a settings update.
 - Context sampling temperature 0–1 (default 0.2); penalties −2…2; seed integer

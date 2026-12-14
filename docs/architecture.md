@@ -87,9 +87,10 @@ cannot leave a truncated output.
 | `src/core/lang.js` | Language tag/code mapping (core + extended target list), language detection heuristics, ISO-3 tags, filename codes, display names. |
 | `src/core/language-profile.js` | Target/source priority normalization and key comparison. |
 | `src/core/context.js` | Context profile schema/limits, normalization, prompt formatting, context window neighbor lines, scene grouping, glossary validation/correction notes, profile stats. |
-| `src/core/metadata.js` | Metadata provider registry (AniList, Jikan, TMDB, TVmaze, OMDb), search/fetch/merge, favorites/character normalization. |
+| `src/core/metadata.js` | Metadata provider registry (AniList, Jikan, TMDB, TVmaze, OMDb), search/fetch/merge, favorites/character normalization, lightweight availability probes (`probeMetadataProvider`). |
 | `src/core/arr.js` | Webhook normalization for Sonarr/Radarr/Bazarr, path mappings (`mapArrPath`), event-to-action conversion. |
-| `src/core/arr-sync.js` | Sonarr/Radarr v3 API client: title/file metadata fetch with per-series episode/file calls. |
+| `src/core/arr-sync.js` | Sonarr/Radarr v3 API client: title/file metadata fetch with per-series episode/file calls, lightweight `testArrConnection` (`/api/v3/system/status`). |
+| `src/core/availability.js` | Shared background availability monitor for metadata providers and Arr connections: single-flight, sequential probes, interval clamp, jitter, failure backoff, manual Test cooldown. |
 | `src/core/webhooks.js` | Webhook token verification, serialized action application, event recording. |
 | `src/core/bazarr.js` | Bazarr API connection test and `scan-disk` request after writing a subtitle. |
 | `src/core/scan.js` | Scan service/loadTrack interface for subtitle preview/track loading cache. |

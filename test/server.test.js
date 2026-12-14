@@ -482,6 +482,13 @@ test('Bazarr API test route saves/uses a separate key and webhook token regenera
     assert.deepEqual(await test.json(), { ok: true, total: 3, error: null });
     assert.equal(bzCalls[0].key, 'bz-api-key');
 
+    const monitored = await call('/api/arr/test', { method: 'POST', body: JSON.stringify({ source: 'bazarr' }) });
+    assert.equal(monitored.status, 200);
+    const monitoredBody = await monitored.json();
+    assert.equal(monitoredBody.ok, true);
+    assert.equal(monitoredBody.error, null);
+    assert.equal(monitoredBody.detail.total, 3);
+
     const oldBazarrToken = ctx.app.settings.getWebhookToken('bazarr');
     const oldSonarrToken = ctx.app.settings.getWebhookToken('sonarr');
     const oldResponse = await fetch(`${ctx.base}/hooks/bazarr/${oldBazarrToken}`, {
@@ -518,5 +525,54 @@ test('Bazarr API test route saves/uses a separate key and webhook token regenera
   } finally {
     await ctx.close();
     await new Promise((resolve) => bzServer.close(resolve));
+  }
+});
+
+
+test('metadata and arr availability test routes validate input and answer with health status', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+
+    const missingProvider = await call('/api/metadata/test', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(missingProvider.status, 400);
+    const unknownProvider = await call('/api/metadata/test', {
+      method: 'POST', body: JSON.stringify({ providerId: 'nope' }),
+    });
+    assert.equal(unknownProvider.status, 404);
+    const missingKey = await call('/api/metadata/test', {
+      method: 'POST', body: JSON.stringify({ providerId: 'tmdb' }),
+    });
+    assert.equal(missingKey.status, 200);
+    const missingKeyBody = await missingKey.json();
+    assert.equal(missingKeyBody.ok, false);
+    assert.match(missingKeyBody.error, /requires an API key/);
+
+    const invalidArr = await call('/api/arr/test', {
+      method: 'POST', body: JSON.stringify({ source: 'nope' }),
+    });
+    assert.equal(invalidArr.status, 400);
+    const unconfiguredArr = await call('/api/arr/test', {
+      method: 'POST', body: JSON.stringify({ source: 'sonarr' }),
+    });
+    assert.equal(unconfiguredArr.status, 200);
+    const unconfiguredBody = await unconfiguredArr.json();
+    assert.equal(unconfiguredBody.ok, false);
+    assert.match(unconfiguredBody.error, /Sonarr URL is not configured/);
+
+    const settingsResponse = await call('/api/settings');
+    const settingsBody = await settingsResponse.json();
+    assert.equal(settingsBody.metadata.checkIntervalSeconds, 300);
+    assert.equal(settingsBody.arr.checkIntervalSeconds, 300);
+    assert.equal(settingsBody.metadata.health.tmdb.ok, false);
+    assert.equal(settingsBody.arr.health.sonarr.ok, false);
+
+    const overviewResponse = await call('/api/overview');
+    const overview = await overviewResponse.json();
+    assert.equal(overview.metadataHealth.tmdb.ok, false);
+    assert.equal(overview.arrHealth.sonarr.ok, false);
+  } finally {
+    await ctx.close();
   }
 });
