@@ -250,6 +250,14 @@
   visibility: visible;
 }
 
+/* Never leave an info tooltip floating over an open select/input (native
+   dropdowns render above the page, so hide the tooltip while a control is
+   focused instead of letting it overlap the options). */
+body:has(select:focus) .info-badge::after {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .model-settings {
   display: grid;
   gap: 0;

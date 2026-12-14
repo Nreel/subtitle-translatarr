@@ -2,6 +2,13 @@
 
 Versions follow semver.
 
+## 2.2.2
+
+- **Settings help tooltip no longer overlaps open select menus** — help `?` tooltips
+  (such as Context mode / History lines) are hidden while a `<select>` has focus, so a
+  hovered tooltip cannot float over or obscure native dropdown options. Normal hover
+  tooltips return as soon as the select loses focus.
+
 ## 2.2.1
 
 - **Long track filenames no longer break episode cards** — the title-detail Files
