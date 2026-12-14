@@ -2,6 +2,17 @@
 
 Versions follow semver.
 
+## 2.2.1
+
+- **Long track filenames no longer break episode cards** — the title-detail Files
+  table now uses a fixed track layout with single-line ellipsized **Title / file** and
+  **ID** cells. Hovering, focusing, clicking or pressing Enter on a truncated value opens
+  a real popup showing the full filename/path; the popup text is selectable/copyable with
+  the mouse or keyboard (`Ctrl+A`/`Ctrl+C`), stays open while interacting with it, and
+  closes on Escape or click outside. Native non-selectable `title` tooltips are no longer
+  used for these cells, and narrow viewports scroll the table inside its wrapper instead
+  of stretching rows/cards.
+
 ## 2.2.0
 
 - **Metadata source availability tests + background pings** — Settings → Metadata now

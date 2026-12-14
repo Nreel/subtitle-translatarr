@@ -1,5 +1,47 @@
 /* Title detail */
 
+/* Selectable hover/focus popup for truncated table text */
+.text-popup {
+  position: fixed;
+  z-index: 300;
+  width: max-content;
+  max-width: min(720px, calc(100vw - 16px));
+  max-height: min(42vh, 340px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  text-align: left;
+  cursor: text;
+}
+
+.text-popup[hidden] { display: none; }
+.text-popup:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.text-popup-hint {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.text-popup-text {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .detail-header-host .detail-header {
   display: grid;
   gap: 10px;
@@ -178,6 +220,62 @@
 .track-title {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* Fixed track table layout: long filenames/paths stay single-line and open a
+   selectable popup instead of stretching rows or overflowing the episode card. */
+.track-table {
+  table-layout: fixed;
+  min-width: 920px;
+}
+
+.track-table th:nth-child(1) { width: 62px; }
+.track-table th:nth-child(2) { width: 96px; }
+.track-table th:nth-child(3) { width: 104px; }
+.track-table th:nth-child(4) { width: 72px; }
+.track-table th:nth-child(5) { width: 136px; }
+.track-table th:nth-child(7) { width: 88px; }
+.track-table th:nth-child(8) { width: 200px; }
+
+.track-table td {
+  min-width: 0;
+}
+
+.track-file-cell,
+.track-id-cell {
+  overflow: hidden;
+}
+
+.cell-truncate {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  cursor: help;
+  border-radius: 4px;
+}
+
+.cell-truncate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.track-file-cell .cell-truncate.track-title {
+  font-weight: 600;
+}
+
+.track-file-cell .cell-truncate.cell-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.track-id-cell .cell-truncate {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 
 .files-section {

@@ -2,6 +2,7 @@
 
 import { h, badge, formatDate, baseName } from '../dom.js';
 import { api } from '../api.js';
+import { truncatedText } from '../text-popup.js';
 
 // Inline track previews survive polling re-renders of the files section.
 const previewRows = new Map();
@@ -213,12 +214,19 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
         if (track.forced) trackFlags.push(badge('FORCED', 'badge-warning'));
         if (track.sdh) trackFlags.push(badge('SDH/HI', 'badge-warning'));
         if (track.commentary) trackFlags.push(badge('COMMENTARY', 'badge-muted'));
-        const trackCell = h('td', null,
+        const trackCell = h('td', { class: 'track-file-cell' },
           h('div', { class: 'cell-stack' },
             trackFlags.length > 0 ? h('div', { class: 'badge-row' }, trackFlags) : null,
-            h('span', { class: 'track-title' }, track.fileName || track.title || '—'),
-            track.fileName && track.title ? h('span', { class: 'sub' }, track.title) : null,
-            track.reason ? h('span', { class: 'sub' }, track.reason) : null));
+            truncatedText(track.fileName || track.title || '—', {
+              className: 'track-title',
+              label: 'Track filename',
+            }),
+            track.fileName && track.title
+              ? truncatedText(track.title, { className: 'sub cell-sub', label: 'Track title' })
+              : null,
+            track.reason
+              ? truncatedText(track.reason, { className: 'sub cell-sub', label: 'Track note' })
+              : null));
 
         const rowKey = `${file.id}-${track.order ?? track.ordinal ?? trackIndex}`;
         const savedPreview = previewRows.get(rowKey);
@@ -307,10 +315,11 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
           h('td', { class: 'nowrap' }, dialogueBadge),
           trackCell,
           h('td', { class: 'nowrap' }, previewBtn),
-          h('td', { class: 'nowrap' }, h('code', null, track.id))));
+          h('td', { class: 'track-id-cell' },
+            truncatedText(track.id, { className: 'track-id-text mono', label: 'Track ID' }))));
         tbody.appendChild(previewRow);
       });
-      const table = h('table', { class: 'table' },
+      const table = h('table', { class: 'table track-table' },
         h('thead', null, h('tr', null,
           ['Select', 'Language', 'Kind', 'Format', 'Dialogue', 'Title / file', 'Preview', 'ID'].map((label) => h('th', { scope: 'col' }, label)))),
         tbody);
