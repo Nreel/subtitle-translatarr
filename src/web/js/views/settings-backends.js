@@ -37,11 +37,11 @@ const DEFAULT_CONTEXT_SAMPLING = {
   reasoning: 'off',
 };
 
-const CONTEXT_MODE_INFO = 'How translation context reaches the model. system puts the title brief, characters, glossary and style rules in the system prompt on every request (default, fastest). window also carries up to History lines recent source/translated pairs between batches for continuity, resetting at scene gaps when enabled. none sends only the current batch (no title context, glossary/style or continuity history).';
+const CONTEXT_MODE_INFO = 'Choose what the LLM sees. Every prompt (system, default): sends the title brief, characters, glossary and style rules with every request, like repeating the instructions on each prompt; fastest, no chat history. Conversation (window): sends the brief first, then carries up to History lines recent source/translated line pairs as chat history for continuity; slower and uses more tokens. No context (none): sends only the subtitle batch being translated — no brief, glossary or history, and glossary validation is disabled.';
 const CONTEXT_MODE_HELP = [
-  ['system', 'Default. Sends the title brief, characters, glossary and style rules in the system prompt with every translation request. No cross-batch history; fastest and lowest token use.'],
-  ['window', 'Sends the same brief plus up to History lines recent source→translated line pairs between batches for continuity (names, formality, tone). Resets at scene gaps when enabled; slower and uses more tokens.'],
-  ['none', 'Sends only the subtitle batch being translated. Title context, glossary/style rules and continuity history are omitted; glossary validation is disabled.'],
+  ['system', 'Every prompt', 'Default. The title brief, characters, glossary and style rules are sent with every LLM prompt, like re-sending the instructions on each request. No chat history between batches; fastest and lowest token use.'],
+  ['window', 'Conversation', 'Starts the conversation with the same brief, then carries up to "History lines" recent source→translated line pairs as chat history so names, formality and tone stay consistent. Resets at scene gaps when enabled; slower and uses more tokens.'],
+  ['none', 'No context', 'No title brief, glossary, style rules or history are sent at all — the model sees only the subtitle batch being translated. Glossary validation is disabled.'],
 ];
 const HISTORY_LINES_INFO = 'Number of recent source/translated line pairs kept for continuity when Context mode is window. Ignored in system and none modes.';
 const MAX_LINES_INFO = 'Maximum subtitle lines sent in one translation request. Smaller batches reduce dropped or renumbered lines and memory use; requests also split to fit the context budget.';
@@ -502,9 +502,9 @@ function renderBackendCards() {
     });
 
     const contextModeSelect = makeSelect([
-      { value: 'system', label: 'system — brief in system prompt (default)' },
-      { value: 'window', label: 'window — brief + continuity history' },
-      { value: 'none', label: 'none — current batch only (no context)' },
+      { value: 'system', label: 'Every prompt — title/glossary brief sent with each request (default)' },
+      { value: 'window', label: 'Conversation — brief + recent translated lines kept as chat history' },
+      { value: 'none', label: 'No context — translate each batch alone (no brief or history)' },
     ], b.contextMode || 'system', { id: inputId('contextMode'), class: 'input', 'data-field': 'contextMode' });
     const historyInput = h('input', {
       type: 'number', id: inputId('historyLines'), class: 'input', 'data-field': 'historyLines',
@@ -636,9 +636,10 @@ function appendBackendCardContent(card, parts) {
       })),
     h('div', { class: 'context-mode-help' },
       h('div', { class: 'context-mode-help-title' }, 'Context mode options'),
-      h('ul', null, CONTEXT_MODE_HELP.map(([name, description]) => h('li', null,
-        h('code', null, name),
-        ` — ${description}`)))),
+      h('ul', null, CONTEXT_MODE_HELP.map(([name, title, description]) => h('li', null,
+        h('strong', null, title),
+        ' (', h('code', null, name), ') — ',
+        description)))),
     parts.modelTabs.node,
     parts.datalist,
     h('div', { class: 'backend-test-row' }, parts.testBtn, parts.testResultEl),

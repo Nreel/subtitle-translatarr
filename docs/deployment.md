@@ -7,7 +7,7 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.2.2   (from tag v2.2.2)
+ghcr.io/nreel/subtitle-translatarr:2.2.3   (from tag v2.2.3)
 ghcr.io/nreel/subtitle-translatarr:2.2
 ghcr.io/nreel/subtitle-translatarr:2
 ```
@@ -45,7 +45,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.2.2 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.2.3 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
@@ -121,7 +121,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.2.1` → `2.2.2`), then
+- Compose: change the image tag (e.g. `2.2.2` → `2.2.3`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`

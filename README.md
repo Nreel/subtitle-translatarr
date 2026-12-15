@@ -43,7 +43,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.2.2 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.2.3 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source
@@ -134,7 +134,7 @@ sudo chown -R 1000:1000 /path/to/media
 
 - Add one or more OpenAI-compatible endpoints with base URL, model, and optional API key.
 - Backends are tried in priority order.
-- Shared batching controls: **Context mode** (`system`, `window`, `none`), **History
+- Shared batching controls: **Context mode** (**Every prompt** = `system`, **Conversation** = `window`, **No context** = `none`), **History
   lines** (continuity pairs kept in `window` mode), **Max lines per request** (batch size
   cap), and **Context budget** (cap the model context window; blank uses auto).
 - Per-backend **Translation** and **Context / glossary** tabs store independent model

@@ -132,9 +132,9 @@ profile window `maxChars` (default 4000).
 
 | Mode | Behavior |
 | --- | --- |
-| `system` (default) | Sends the formatted title brief/glossary/style rules in the system prompt on every batch; no continuity history pairs. Fastest/least tokens. |
-| `window` | Also keeps up to `historyLines` recent source→target line pairs in the user JSON history to preserve names/formality/continuity. Batches run sequentially to preserve order. Resets history at scene gaps (> `sceneGapSeconds`, default 3s) when `resetContinuityAtScene` is true. |
-| `none` | Ignores translation context/glossary/style and continuity history; model sees only the batch. Glossary validation/retry is skipped. |
+| `system` — **Every prompt** (default) | Sends the formatted title brief/glossary/style rules in the system prompt on every batch, like re-sending instructions with each request; no continuity history pairs. Fastest/least tokens. |
+| `window` — **Conversation** | Sends the brief first, then keeps up to `historyLines` recent source→target line pairs in the user JSON history as chat history to preserve names/formality/continuity. Batches run sequentially to preserve order. Resets history at scene gaps (> `sceneGapSeconds`, default 3s) when `resetContinuityAtScene` is true. |
+| `none` — **No context** | Sends no translation context/glossary/style or continuity history; the model sees only the subtitle batch. Glossary validation/retry is skipped. |
 
 Neighbor source lines (profile `previousLines`/`followingLines`) are sent as context-only
 guidance per batch regardless of `window` history; they are not translated.

@@ -2,6 +2,15 @@
 
 Versions follow semver.
 
+## 2.2.3
+
+- **Clearer Context mode descriptions** — Context mode select options now explain the
+  behavior in plain language: **Every prompt** (title/glossary brief sent with each LLM
+  request), **Conversation** (brief plus recent translated lines kept as chat history),
+  and **No context** (translate each batch alone with no brief or history). The Context
+  mode help panel and `?` tooltip use the same wording, with the internal
+  `system` / `window` / `none` values shown in parentheses.
+
 ## 2.2.2
 
 - **Settings help tooltip no longer overlaps open select menus** — help `?` tooltips

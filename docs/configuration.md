@@ -57,7 +57,7 @@ Backends form an ordered priority list. Fields:
 | `apiKey` | Optional Bearer key. Empty/omitted keeps stored key; explicit empty clears. Never returned by snapshots. |
 | `model` | Model ID; blank uses first chat model reported by the endpoint. |
 | `enabled` | Disabled backends are skipped by the pool. |
-| `contextMode` | `system` (default), `window`, or `none` — see [Translation pipeline](translation-pipeline.md). |
+| `contextMode` | `system` (default, **Every prompt**), `window` (**Conversation**), or `none` (**No context**) — see [Translation pipeline](translation-pipeline.md). |
 | `historyLines` | 2–60 (default 12): previous source/target pairs retained in `window` mode. |
 | `maxLines` | 1–50 (default 12): maximum subtitle lines per translation request. |
 | `contextTokens` | `null` (auto) or 1024–1,000,000: app-side loaded context cap used for batch/context calculations. |
