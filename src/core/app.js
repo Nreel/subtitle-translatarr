@@ -79,6 +79,10 @@ class App {
     this.pool = new BackendPool(poolOptions);
 
     this.saveTimer = null;
+    this.backendHealthTimer = null;
+    this.backendHealthNextAt = null;
+    this.backendHealthRunning = false;
+    this.backendHealthClosed = false;
     this.scanRunning = false;
     this.scanPending = false;
     this.scanClosed = false;
@@ -218,6 +222,66 @@ class App {
     throw httpError(400, 'Invalid arr source');
   }
 
+  enabledBackends() {
+    const list = this.settings.getBackends();
+    return Array.isArray(list) ? list.filter((backend) => backend && backend.enabled !== false) : [];
+  }
+
+  clearBackendHealthTimer() {
+    if (this.backendHealthTimer) {
+      clearTimeout(this.backendHealthTimer);
+      this.backendHealthTimer = null;
+    }
+    this.backendHealthNextAt = null;
+  }
+
+  backendHealthStatus() {
+    return {
+      intervalSeconds: this.settings.getQueueSettings().backendCheckSeconds,
+      running: this.backendHealthRunning,
+      nextCheckAt: this.backendHealthNextAt
+        ? new Date(this.backendHealthNextAt).toISOString()
+        : null,
+    };
+  }
+
+  restartBackendHealthMonitor(initial = false) {
+    this.clearBackendHealthTimer();
+    this.scheduleBackendHealthCheck(initial);
+  }
+
+  scheduleBackendHealthCheck(initial = false) {
+    this.clearBackendHealthTimer();
+    if (this.backendHealthClosed) return;
+    if (this.enabledBackends().length === 0) return;
+    const intervalMs = Math.max(5, Math.min(300, this.settings.getQueueSettings().backendCheckSeconds)) * 1000;
+    const delay = initial ? Math.min(intervalMs, 1500) : intervalMs;
+    this.backendHealthNextAt = Date.now() + delay;
+    this.backendHealthTimer = setTimeout(() => {
+      this.backendHealthTimer = null;
+      this.backendHealthNextAt = null;
+      this.runBackendHealthCheck()
+        .catch((error) => this.logger.warn?.(`backend health check failed: ${errorText(error)}`))
+        .finally(() => { this.scheduleBackendHealthCheck(false); });
+    }, delay);
+    if (typeof this.backendHealthTimer.unref === 'function') this.backendHealthTimer.unref();
+  }
+
+  async runBackendHealthCheck() {
+    if (this.backendHealthClosed || this.backendHealthRunning) return [];
+    if (this.enabledBackends().length === 0) return [];
+    if (this.worker.runningJobs.size > 0 || this.worker.workerState.waitingForBackend) return [];
+    this.backendHealthRunning = true;
+    try {
+      return await this.pool.refreshHealth();
+    } catch (error) {
+      this.logger.warn?.(`backend health probe failed: ${errorText(error)}`);
+      return [];
+    } finally {
+      this.backendHealthRunning = false;
+    }
+  }
+
   async testMetadataProvider(providerId, credentialsOverride = null) {
     const provider = getProvider(providerId);
     if (!provider) throw httpError(404, 'Unknown metadata provider');
@@ -261,8 +325,10 @@ class App {
   start() {
     this.worker.closed = false;
     this.scanClosed = false;
+    this.backendHealthClosed = false;
     this.metadataMonitor.start();
     this.arrMonitor.start();
+    this.restartBackendHealthMonitor(true);
     this.cleanupStaleTempFiles();
     for (const title of Object.values(this.state.titles)) {
       this.library.evaluateTitle(title, { kick: false });
@@ -689,6 +755,8 @@ class App {
   async stop() {
     this.metadataMonitor.stop();
     this.arrMonitor.stop();
+    this.backendHealthClosed = true;
+    this.clearBackendHealthTimer();
     this.scanClosed = true;
     this.scanPending = false;
     this.scanPendingForce = false;
@@ -760,6 +828,7 @@ class App {
     if (view) {
       view.metadataHealth = this.metadataMonitor.view();
       view.arrHealth = this.arrMonitor.view();
+      view.backendHealthCheck = this.backendHealthStatus();
     }
     return view;
   }
@@ -880,6 +949,10 @@ class App {
     if (Object.prototype.hasOwnProperty.call(patch, 'backends')
       || Object.prototype.hasOwnProperty.call(patch, 'context')) {
       this.pool.invalidate();
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'backends')
+      || (isPlainObject(patch.queue) && patch.queue.backendCheckSeconds !== undefined)) {
+      this.restartBackendHealthMonitor(Object.prototype.hasOwnProperty.call(patch, 'backends'));
     }
     this.reconcileAll();
     this.worker.kick();

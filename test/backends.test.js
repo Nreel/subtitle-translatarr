@@ -757,3 +757,50 @@ test('BackendPool returns cancelled when the signal aborts during resolve', asyn
   assert.deepEqual(result.errors, [{ backendId: 'a', name: 'A', error: 'cancelled' }]);
   assert.deepEqual(harness.calls, ['a']);
 });
+
+
+test('BackendPool.refreshHealth probes enabled backends sequentially and updates cached health', async () => {
+  const backends = normalizeBackends([
+    { id: 'a', name: 'A', baseUrl: 'http://a.test/v1', model: 'ma' },
+    { id: 'b', name: 'B', baseUrl: 'http://b.test/v1', model: 'mb' },
+    { id: 'c', name: 'C', baseUrl: 'http://c.test/v1', model: 'mc', enabled: false },
+  ]);
+  let clock = 10_000;
+  let failA = true;
+  const calls = [];
+  const pool = new BackendPool({
+    getBackends: () => backends,
+    now: () => clock,
+    probe: async (backend) => {
+      calls.push(backend.id);
+      if (backend.id === 'a' && failA) {
+        return { ok: false, error: 'down', unreachable: true, models: [], model: null, latencyMs: 7 };
+      }
+      return { ok: true, model: `m-${backend.id}`, models: [{ id: `m-${backend.id}` }], latencyMs: 5 };
+    },
+  });
+  pool.markFailure('a', new Error('old error'));
+  const cooldownBefore = pool.describe()[0].health.cooldownUntil;
+  assert.ok(cooldownBefore);
+
+  const first = await pool.refreshHealth({ gapMs: 0 });
+  assert.deepEqual(calls, ['a', 'b'], 'disabled backends are skipped and probes are sequential');
+  assert.deepEqual(first.map((entry) => [entry.backendId, entry.ok]), [['a', false], ['b', true]]);
+  let described = pool.describe();
+  assert.equal(described[0].health.ok, false);
+  assert.equal(described[0].health.error, 'down');
+  assert.equal(described[0].health.cooldownUntil, cooldownBefore, 'failed health check preserves runtime cooldown');
+  assert.equal(described[1].health.ok, true);
+  assert.equal(described[1].model, 'm-b');
+  assert.equal(described[1].health.checkedAt, new Date(clock).toISOString());
+
+  clock += 20_000;
+  failA = false;
+  await pool.refreshHealth({ gapMs: 0 });
+  described = pool.describe();
+  assert.equal(described[0].health.ok, true);
+  assert.equal(described[0].health.error, null);
+  assert.equal(described[0].health.cooldownUntil, null, 'successful health check clears runtime cooldown');
+  assert.equal(described[0].model, 'm-a');
+  assert.equal(described[0].health.checkedAt, new Date(clock).toISOString());
+});

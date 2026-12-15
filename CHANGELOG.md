@@ -2,6 +2,22 @@
 
 Versions follow semver.
 
+## 2.2.5
+
+- **Idle backend availability monitoring with orange scanning state** — the existing
+  `queue.backendCheckSeconds` interval (Settings → Queue, 5–300 s, default 10 s) now also
+  probes enabled backends while the worker is idle, using sequential single-flight
+  probes with the existing 8 s timeout. Health updates the header pill and bottom status
+  bar without needing a queued job.
+- **Bottom status bar no longer stays green when no backend is available** — when enabled
+  backends are unavailable/unchecked (or none are configured), the bottom status bar and
+  header pill switch to the orange warning state, show an orange dot, and display a live
+  per-second countdown: `Scanning for backend in 9s` /
+  `No backend available — rechecking backend availability in 9s` (header:
+  `No backend — rechecking in 9s`). `GET /api/overview` exposes
+  `backendHealthCheck: { intervalSeconds, running, nextCheckAt }`.
+- Added tests for `BackendPool.refreshHealth` and App idle backend health monitoring.
+
 ## 2.2.4
 
 - **Orange no-backend state with live retry countdown** — when no backend is available,

@@ -28,7 +28,7 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, activeJobs, history, titles, events, libraryScan, metadataHealth, arrHealth). |
+| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, activeJobs, history, titles, events, libraryScan, metadataHealth, arrHealth, backendHealthCheck). |
 | GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `queue`, `context`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
 | PUT | `/api/settings` | Partial settings patch | `{ ok: true, settings }`. Saves, invalidates pool/reconciles titles, kicks worker. |
 | POST | `/api/backends/test` | `{ backend: { baseUrl, apiKey?, model?, ... } }` | `{ ok, model, models: [{id,loaded,contextLength}], error, latencyMs }`. |

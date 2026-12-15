@@ -1665,3 +1665,63 @@ test('metadata and arr availability tests update health, respect manual cooldown
     await app.stop();
   }
 });
+
+
+test('idle backend health checks expose overall status and follow queue.check interval', async () => {
+  const dir = tempDir('subtitle-translator-backend-health-');
+  let healthy = true;
+  const probeCalls = [];
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools,
+    fetchImpl: localOnlyFetch,
+    probe: async (backend) => {
+      probeCalls.push(backend.id);
+      if (!healthy) return { ok: false, error: 'connection refused', unreachable: true, models: [], model: null };
+      return { ok: true, model: 'idle-model', models: [{ id: 'idle-model' }], latencyMs: 4 };
+    },
+    logger: silentLogger,
+  });
+  app.start();
+  try {
+    await app.updateSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 12 },
+      backends: [{ name: 'Idle', baseUrl: 'http://idle.local/v1', model: 'idle-model', enabled: true }],
+    });
+    let status = app.overview().backendHealthCheck;
+    assert.equal(status.intervalSeconds, 12);
+    assert.ok(status.nextCheckAt);
+    app.restartBackendHealthMonitor(false);
+
+    await app.runBackendHealthCheck();
+    let overview = app.overview();
+    assert.equal(probeCalls.length, 1);
+    assert.equal(overview.backends[0].health.ok, true);
+    assert.equal(overview.backends[0].model, 'idle-model');
+
+    healthy = false;
+    await app.runBackendHealthCheck();
+    overview = app.overview();
+    assert.equal(probeCalls.length, 2);
+    assert.equal(overview.backends[0].health.ok, false);
+    assert.equal(overview.backends[0].health.error, 'connection refused');
+
+    await app.updateSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 30 },
+    });
+    status = app.overview().backendHealthCheck;
+    assert.equal(status.intervalSeconds, 30);
+    assert.ok(status.nextCheckAt);
+
+    await app.updateSettings({
+      backends: [{
+        id: app.settings.getBackends()[0].id, name: 'Idle', baseUrl: 'http://idle.local/v1',
+        model: 'idle-model', enabled: false,
+      }],
+    });
+    assert.equal(app.overview().backendHealthCheck.nextCheckAt, null, 'no timer when no backend is enabled');
+  } finally {
+    await app.stop();
+  }
+});

@@ -324,6 +324,8 @@ class BackendPool {
     this.now = now;
     this.probe = probe;
     this.states = new Map();
+    this.healthCycle = null;
+    this.healthInFlight = new Map();
   }
 
   fingerprintForId(backendId) {
@@ -517,6 +519,92 @@ class BackendPool {
       signal,
       timeoutMs: this.probeTimeoutMs,
     });
+  }
+
+  async probeHealthState(backend, { signal } = {}) {
+    if (!backend || backend.enabled === false) return null;
+    const backendId = backend.id;
+    const existing = this.healthInFlight.get(backendId);
+    if (existing) return existing;
+    const fingerprint = fingerprintFor(backend);
+    const state = this.stateFor(backend, fingerprint);
+    const startedAt = this.now();
+    let promise;
+    promise = (async () => {
+      let result;
+      try {
+        result = await this.probe(backend, {
+          fetchImpl: this.fetchImpl,
+          signal,
+          timeoutMs: this.probeTimeoutMs,
+        });
+      } catch (error) {
+        result = {
+          ok: false,
+          error: error?.message || String(error),
+          unreachable: Boolean(error && (error.retryable === true || error.status == null)),
+          models: [],
+          model: null,
+        };
+      }
+      const checkedAt = this.now();
+      if (result && result.ok) {
+        state.probeAt = checkedAt;
+        state.healthy = true;
+        state.model = result.model ?? null;
+        state.models = Array.isArray(result.models) ? result.models : [];
+        state.error = null;
+        state.unreachable = false;
+        state.cooldownUntil = 0;
+      } else {
+        state.probeAt = checkedAt;
+        state.healthy = false;
+        state.model = null;
+        state.models = Array.isArray(result?.models) ? result.models : [];
+        state.error = signal?.aborted ? 'cancelled' : (result?.error || 'Probe failed');
+        state.unreachable = Boolean(result?.unreachable);
+      }
+      return {
+        backendId,
+        name: backend.name,
+        ok: Boolean(result?.ok),
+        error: state.error,
+        model: state.model,
+        latencyMs: Number.isFinite(result?.latencyMs)
+          ? result.latencyMs
+          : Math.max(0, checkedAt - startedAt),
+        checkedAt: checkedAt > 0 ? new Date(checkedAt).toISOString() : null,
+      };
+    })().finally(() => {
+      if (this.healthInFlight.get(backendId) === promise) this.healthInFlight.delete(backendId);
+    });
+    this.healthInFlight.set(backendId, promise);
+    return promise;
+  }
+
+  async refreshHealth({ signal, gapMs = 100 } = {}) {
+    if (this.healthCycle) return this.healthCycle;
+    let cycle;
+    cycle = (async () => {
+      const list = this.getBackends().filter((backend) => backend && backend.enabled !== false);
+      const results = [];
+      for (let index = 0; index < list.length; index += 1) {
+        if (signal?.aborted) break;
+        const result = await this.probeHealthState(list[index], { signal });
+        if (result) results.push(result);
+        if (index < list.length - 1 && gapMs > 0 && !signal?.aborted) {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, gapMs);
+            if (typeof timer.unref === 'function') timer.unref();
+          });
+        }
+      }
+      return results;
+    })().finally(() => {
+      if (this.healthCycle === cycle) this.healthCycle = null;
+    });
+    this.healthCycle = cycle;
+    return cycle;
   }
 }
 

@@ -72,10 +72,16 @@ Setting: **Settings → Queue → Backend online check interval (seconds)**,
   load.
 - While jobs are waiting, the timer invalidates pool health and re-runs resolution at this
   interval. New jobs trigger an immediate attempt when queued.
+- While idle, enabled backends are also probed sequentially on this interval (single-flight
+  per backend, 8 s timeout) so the header backend pill and bottom status bar reflect live
+  availability even with no queued work. Disabled backends are skipped and config changes
+  reset cached health and reschedule checks.
 - `overview.worker.nextRetryAt` exposes the next check timestamp; the UI waiting banner
   displays it, and waiting job messages include `checking again every Ns`. While waiting,
   the header backend pill and bottom status bar switch to an orange warning state and
-  show a per-second recheck countdown (for example `No backend — rechecking in 8s`).
+  show a per-second recheck countdown (for example `No backend — rechecking in 8s`, or
+  bottom bar `Scanning for backend in 8s`). This applies both when queued jobs wait and
+  while idle when no enabled backend is healthy.
 
 ## Backend configuration and model settings
 

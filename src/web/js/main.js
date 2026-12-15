@@ -182,6 +182,20 @@ function formatRetryCountdown(targetMs, now = Date.now()) {
   return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
 }
 
+function backendSnapshot(overview) {
+  const backends = (overview && overview.backends) || [];
+  const enabled = backends.filter((b) => b.enabled !== false);
+  return {
+    enabled,
+    healthy: enabled.some((b) => b.health && b.health.ok === true),
+    failed: enabled.some((b) => b.health && b.health.ok === false),
+    running: Boolean(overview && overview.worker && overview.worker.running),
+    waiting: Boolean(overview && overview.worker && overview.worker.waitingForBackend),
+    workerNextAt: Date.parse(overview?.worker?.nextRetryAt || ''),
+    healthNextAt: Date.parse(overview?.backendHealthCheck?.nextCheckAt || ''),
+  };
+}
+
 function waitingBackendSubtask(overview, now = Date.now()) {
   const target = Date.parse(overview?.worker?.nextRetryAt || '');
   if (Number.isFinite(target)) {
@@ -192,37 +206,88 @@ function waitingBackendSubtask(overview, now = Date.now()) {
   return 'No backend available — rechecking backend availability…';
 }
 
+function idleBackendStateText(overview, now = Date.now()) {
+  const snap = backendSnapshot(overview);
+  if (snap.enabled.length === 0) return 'No backend configured';
+  const target = snap.healthNextAt;
+  if (Number.isFinite(target)) {
+    const countdown = formatRetryCountdown(target, now);
+    if (countdown === 'now') return 'Scanning for backend now…';
+    return `Scanning for backend in ${countdown}`;
+  }
+  return 'Scanning for backend…';
+}
+
+function idleBackendSubtask(overview, now = Date.now()) {
+  const snap = backendSnapshot(overview);
+  if (snap.enabled.length === 0) {
+    return 'No translation backend configured. Add one in Settings → Backends.';
+  }
+  const target = snap.healthNextAt;
+  let countdown = '';
+  if (Number.isFinite(target)) countdown = formatRetryCountdown(target, now);
+  if (snap.failed) {
+    if (countdown === 'now') return 'No backend available — rechecking backend availability now…';
+    if (countdown) return `No backend available — rechecking backend availability in ${countdown}`;
+    return 'No backend available — rechecking backend availability…';
+  }
+  if (countdown === 'now') return 'Checking backend availability now…';
+  if (countdown) return `Checking backend availability in ${countdown}…`;
+  return 'Checking backend availability…';
+}
+
+function recheckLabel(targetMs, now = Date.now()) {
+  if (!Number.isFinite(targetMs)) return { label: null, line: '' };
+  const countdown = formatRetryCountdown(targetMs, now);
+  if (countdown === 'now') {
+    return { label: 'rechecking now…', line: 'Rechecking backend availability now…' };
+  }
+  return {
+    label: `rechecking in ${countdown}`,
+    line: `Rechecking backend availability in ${countdown}`,
+  };
+}
+
 function refreshHeaderBackendStatusText() {
   if (!backendStatusMeta || !backendStatusLabelEl) return;
-  const { mode, nextRetryAt } = backendStatusMeta;
+  const { mode, nextRetryAt, nextHealthAt } = backendStatusMeta;
   let label;
   let dynamicLine = '';
   if (mode === 'online') {
     label = 'Backend online';
   } else if (mode === 'none') {
     label = 'No enabled backends';
+    dynamicLine = 'Add an OpenAI-compatible backend in Settings → Backends.';
   } else if (mode === 'waiting') {
-    if (nextRetryAt) {
-      const countdown = formatRetryCountdown(nextRetryAt);
-      if (countdown === 'now') {
-        label = 'No backend — rechecking now…';
-        dynamicLine = 'Rechecking backend availability now…';
-      } else {
-        label = `No backend — rechecking in ${countdown}`;
-        dynamicLine = `Rechecking backend availability in ${countdown}`;
-      }
+    const recheck = recheckLabel(nextRetryAt);
+    if (recheck.label) {
+      label = `No backend — ${recheck.label}`;
+      dynamicLine = recheck.line;
     } else {
       label = 'No backend — rechecking availability…';
       dynamicLine = 'Rechecking backend availability…';
     }
   } else if (mode === 'unavailable') {
-    label = 'No backend available';
-    dynamicLine = 'No backend is available; queued jobs will recheck automatically.';
+    const recheck = recheckLabel(nextHealthAt);
+    if (recheck.label) {
+      label = `No backend — ${recheck.label}`;
+      dynamicLine = recheck.line;
+    } else {
+      label = 'No backend available';
+      dynamicLine = 'No backend is available; background checks will recheck automatically.';
+    }
   } else {
-    label = 'Checking backends…';
+    const recheck = recheckLabel(nextHealthAt);
+    if (recheck.label) {
+      label = `Checking backend — next check ${recheck.label.replace('rechecking ', '')}`;
+      dynamicLine = recheck.line;
+    } else {
+      label = 'Checking backend…';
+      dynamicLine = 'Checking backend availability…';
+    }
   }
   backendStatusLabelEl.textContent = label;
-  const warning = mode === 'none' || mode === 'waiting' || mode === 'unavailable';
+  const warning = mode !== 'online';
   backendStatusEl.classList.toggle('is-warning', warning);
   const tooltip = [backendStatusTooltipBase, dynamicLine].filter(Boolean).join('\n') || label;
   backendStatusEl.title = tooltip;
@@ -234,21 +299,20 @@ function updateHeaderStatus(overview) {
   const waiting = Boolean(overview && overview.worker && overview.worker.waitingForBackend);
   const running = Boolean(overview && overview.worker && overview.worker.running);
   const enabled = backends.filter((b) => b.enabled);
-  const anyHealthy = enabled.some((b) => b.health && b.health.ok === true);
-  const anyFailed = enabled.some((b) => b.health && b.health.ok === false);
-  const nextRetryAt = Date.parse(overview?.worker?.nextRetryAt || '');
+  const snap = backendSnapshot(overview);
 
   let mode;
   if (enabled.length === 0) mode = 'none';
-  else if (anyHealthy || running) mode = 'online';
+  else if (snap.healthy || running) mode = 'online';
   else if (waiting) mode = 'waiting';
-  else if (anyFailed) mode = 'unavailable';
+  else if (snap.failed) mode = 'unavailable';
   else mode = 'checking';
 
   backendStatusMeta = {
     mode,
     waiting,
-    nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+    nextRetryAt: Number.isFinite(snap.workerNextAt) ? snap.workerNextAt : null,
+    nextHealthAt: Number.isFinite(snap.healthNextAt) ? snap.healthNextAt : null,
   };
 
   const sig = JSON.stringify({
@@ -427,6 +491,7 @@ function buildStatusTasks(overview) {
     tasks.push({
       key: 'waiting',
       kind: 'waiting',
+      warning: true,
       dotClass: 'warn',
       stateText: 'Waiting for backend',
       stateRunning: false,
@@ -465,22 +530,36 @@ function buildStatusTasks(overview) {
     const totalFiles = titles.reduce((sum, title) => sum + (title.fileCount || 0), 0);
     const missing = titles.reduce((sum, title) => sum + (title.missingTargetCount || 0), 0);
     const backend = pickStatusBackend(overview, null);
+    const snap = backendSnapshot(overview);
+    const noBackend = snap.enabled.length === 0;
+    const unavailable = !noBackend && !snap.healthy;
+    let dotClass = 'ok';
+    let stateText = 'idle';
+    let subtaskText = '';
+    if (noBackend || unavailable) {
+      dotClass = 'warn';
+      stateText = idleBackendStateText(overview);
+      subtaskText = idleBackendSubtask(overview);
+    }
     tasks.push({
       key: 'idle',
       kind: 'idle',
-      dotClass: 'ok',
-      stateText: 'idle',
+      warning: noBackend || unavailable,
+      dotClass,
+      stateText,
       stateRunning: false,
       taskText: `${titles.length} title${titles.length === 1 ? '' : 's'} · ${totalFiles} file${totalFiles === 1 ? '' : 's'}`
         + (missing > 0 ? ` · ${missing} need translation` : ''),
       modelText: backend ? `model ${backend.model || backend.name || 'auto'}` : '',
-      subtaskText: '',
+      subtaskText,
       meta: '',
       showProgress: false,
       percent: null,
       indeterminate: false,
       cancelJobId: null,
-      title: '',
+      title: snap.failed && backend && backend.health && backend.health.error
+        ? `Last backend error: ${backend.health.error}`
+        : '',
     });
   }
 
@@ -542,7 +621,7 @@ function createStatusRow(task) {
 }
 
 function updateStatusBarRow(refs, task) {
-  refs.row.classList.toggle('is-warning', task.kind === 'waiting');
+  refs.row.classList.toggle('is-warning', Boolean(task.warning));
   refs.dot.className = `status-dot ${task.dotClass}`;
   refs.state.textContent = task.stateText;
   refs.state.classList.toggle('running', Boolean(task.stateRunning));
@@ -568,7 +647,7 @@ function updateStatusBar(overview) {
   if (!statusbarEl || !statusbarRowsEl) return;
   statusbarEl.hidden = false;
   const { tasks } = buildStatusTasks(overview);
-  statusbarEl.classList.toggle('is-warning', tasks.some((task) => task.kind === 'waiting'));
+  statusbarEl.classList.toggle('is-warning', tasks.some((task) => task.warning));
   const maxRows = 4;
   const visible = tasks.length > maxRows ? tasks.slice(0, maxRows - 1) : tasks;
   const overflow = tasks.length - visible.length;
@@ -609,13 +688,26 @@ function updateLiveCountdowns() {
   if (!state.authenticated || !state.overview) return;
   refreshHeaderBackendStatusText();
   const overview = state.overview;
-  if (!overview.worker || !overview.worker.waitingForBackend) return;
-  const refs = statusbarRowRefs.get('waiting');
-  if (!refs) return;
-  const text = waitingBackendSubtask(overview);
-  refs.subtaskEl.textContent = text;
-  refs.subtaskEl.title = overview.worker.lastError || text;
-  refs.subtaskEl.hidden = !text;
+  if (overview.worker && overview.worker.waitingForBackend) {
+    const refs = statusbarRowRefs.get('waiting');
+    if (refs) {
+      const text = waitingBackendSubtask(overview);
+      refs.subtaskEl.textContent = text;
+      refs.subtaskEl.title = overview.worker.lastError || text;
+      refs.subtaskEl.hidden = !text;
+    }
+  }
+  const idleRefs = statusbarRowRefs.get('idle');
+  if (idleRefs) {
+    const snap = backendSnapshot(overview);
+    if (snap.enabled.length === 0 || !snap.healthy) {
+      idleRefs.state.textContent = idleBackendStateText(overview);
+      const text = idleBackendSubtask(overview);
+      idleRefs.subtaskEl.textContent = text;
+      idleRefs.subtaskEl.title = idleRefs.row.title || text;
+      idleRefs.subtaskEl.hidden = !text;
+    }
+  }
 }
 
 async function refreshOverview() {

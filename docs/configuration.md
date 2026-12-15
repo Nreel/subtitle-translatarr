@@ -112,9 +112,10 @@ JSON explain these settings on hover/keyboard focus.
   translation and have no saved context profile.
 - **Concurrency** — fixed at `1`: one LLM job/request at a time.
 - **Backend online check interval** — `queue.backendCheckSeconds`, 5–300 seconds, default
-  **10 seconds**. When all backends are unavailable and jobs are waiting, the worker
-  re-probes backends on this interval and resumes waiting jobs. New queued jobs are tried
-  immediately. Legacy `retrySeconds` values migrate on load.
+  **10 seconds**. Used both for background idle backend availability probes and for
+  re-probing when all backends are unavailable and jobs are waiting; waiting jobs resume
+  automatically when a backend comes online. New queued jobs are tried immediately.
+  Legacy `retrySeconds` values migrate on load.
 
 ### Metadata sources
 
