@@ -49,14 +49,15 @@ function quarantineSuspiciousFile(filePath, logger) {
       break;
     }
   }
-  if (!destination) return null;
+  if (!destination) return { ok: false, error: 'no available quarantine filename' };
   try {
     fs.renameSync(filePath, destination);
     logger?.warn?.(`Quarantined suspicious subtitle ${base} as ${path.basename(destination)}`);
-    return destination;
+    return { ok: true, destination };
   } catch (error) {
-    logger?.warn?.(`Could not quarantine suspicious subtitle ${base}: ${errorText(error)}`);
-    return null;
+    const message = errorText(error);
+    logger?.warn?.(`Could not quarantine suspicious subtitle ${base}: ${message}`);
+    return { ok: false, error: message };
   }
 }
 
@@ -271,7 +272,13 @@ class Worker {
         try {
           recovered = await this.recoverInterruptedJob(job);
         } catch (error) {
-          this.logger.warn?.(`job ${job.id} recovery check failed: ${errorText(error)}`);
+          const message = errorText(error);
+          this.logger.warn?.(`job ${job.id} recovery check failed: ${message}`);
+          this.queue.emitQueueEvent(job, 'warning', {
+            summary: `Recovery check failed for ${this.queue.jobDescription(job)} — redoing job: ${message}`,
+            ok: false,
+            error: message,
+          });
         }
         if (this.closed) break;
         if (recovered) continue;
@@ -325,7 +332,25 @@ class Worker {
         this.persistNow();
         this.processJob(job, resolved, controller)
           .catch((error) => {
-            this.logger.error?.(`job ${job.id} crashed: ${errorText(error)}`);
+            const message = errorText(error);
+            this.logger.error?.(`job ${job.id} crashed: ${message}`);
+            try {
+              if (this.queue.findActive(job.id)) {
+                this.queue.finish(job.id, {
+                  state: 'failed',
+                  error: message,
+                  progress: { phase: 'failed', percent: null, message },
+                });
+                return;
+              }
+            } catch {
+              // Fall through to recording the crash event below.
+            }
+            this.queue.emitQueueEvent(job, 'failed', {
+              summary: `Job crashed — ${this.queue.jobDescription(job)} — ${message}`,
+              ok: false,
+              error: message,
+            });
           })
           .finally(() => {
             this.runningJobs.delete(job.id);
@@ -390,6 +415,7 @@ class Worker {
         this.queue.finish(job.id, {
           state: 'done',
           outputPath: outcome.outputPath ?? null,
+          warnings: Array.isArray(outcome.warnings) ? outcome.warnings : null,
           progress: {
             phase: 'done',
             percent: 100,
@@ -418,6 +444,7 @@ class Worker {
       this.queue.finish(job.id, {
         state: 'done',
         outputPath: outcome?.outputPath ?? null,
+        warnings: Array.isArray(outcome?.warnings) ? outcome.warnings : null,
         progress: {
           phase: 'done',
           percent: 100,
@@ -474,7 +501,7 @@ class Worker {
    * (quarantining suspicious/corrupt ones so work is redone), and report
    * whether a completed target subtitle already exists.
    */
-  async recheckFileOutput({ file, targetLang }) {
+  async recheckFileOutput({ file, targetLang, job = null }) {
     cleanupMediaTempFiles(path.dirname(file.path));
     let stat = null;
     try {
@@ -502,8 +529,21 @@ class Worker {
       const check = validateSubtitleOutput(sidecarPath);
       if (check.ok) {
         if (!validSidecar) validSidecar = sidecarPath;
-      } else if (quarantineSuspiciousFile(sidecarPath, this.logger)) {
-        quarantined = true;
+      } else {
+        const base = path.basename(sidecarPath);
+        const quarantine = quarantineSuspiciousFile(sidecarPath, this.logger);
+        if (quarantine.ok) {
+          quarantined = true;
+          this.queue.emitQueueEvent(job, 'warning', {
+            summary: `Quarantined suspicious subtitle ${base} as ${path.basename(quarantine.destination)} — it will be re-translated`,
+          });
+        } else {
+          this.queue.emitQueueEvent(job, 'warning', {
+            summary: `Could not quarantine suspicious subtitle ${base} — ${quarantine.error}`,
+            ok: false,
+            error: quarantine.error,
+          });
+        }
       }
     }
     if (quarantined) await this.library.reprobeFile(file);
@@ -589,7 +629,7 @@ class Worker {
         return true;
       }
     }
-    const found = await this.recheckFileOutput({ file, targetLang });
+    const found = await this.recheckFileOutput({ file, targetLang, job });
     if (!found.present) {
       this.persistNow();
       return false;
@@ -808,7 +848,7 @@ class Worker {
       await this.library.reprobeFile(file);
       if (!file.exists) return { skip: true, reason: 'Media file is missing on disk' };
     }
-    const preflight = await this.recheckFileOutput({ file, targetLang });
+    const preflight = await this.recheckFileOutput({ file, targetLang, job });
     if (preflight.present) {
       this.markFileTargetPresent(file, title);
       this.persistNow();
@@ -1008,10 +1048,13 @@ class Worker {
       }
       await this.library.reprobeFile(file);
       this.markFileTargetPresent(file, title);
-      if (Array.isArray(result.warnings) && result.warnings.length > 0) {
+      const warningMessages = Array.isArray(result.warnings)
+        ? [...new Set(result.warnings.map((warning) => String(warning?.message ?? warning ?? '').trim()).filter(Boolean))]
+        : [];
+      if (warningMessages.length > 0) {
         this.logger.warn?.(
           `translation warnings for ${job.episodeLabel || path.basename(file.path)}: `
-          + result.warnings.map((warning) => warning.message).join('; '),
+          + warningMessages.join('; '),
         );
       }
       this.persistNow();
@@ -1024,7 +1067,11 @@ class Worker {
       // If cancellation raced in after the atomic rename, the last step is
       // actually complete: finish the job rather than reporting cancelled with
       // an untracked output file.
-      return { outputPath, completedAfterCancel: Boolean(signal.aborted || result?.cancelled) };
+      return {
+        outputPath,
+        completedAfterCancel: Boolean(signal.aborted || result?.cancelled),
+        warnings: warningMessages,
+      };
     }
 
     if (signal.aborted || result?.cancelled) throw this.cancellationError();

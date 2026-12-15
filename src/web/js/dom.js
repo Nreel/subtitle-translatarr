@@ -1,5 +1,7 @@
 // DOM construction, formatting, badges, progress bars, toasts, clipboard.
 
+import { notify } from './notifications.js';
+
 export function appendChildren(node, children) {
   for (const child of children) {
     if (child === null || child === undefined || child === false || child === true) continue;
@@ -219,6 +221,7 @@ export function toast(message, variant) {
   if (!container) return;
   const node = h('div', { class: `toast ${variant || ''}`.trim(), role: 'status' }, String(message));
   container.appendChild(node);
+  notify(message, variant);
   window.setTimeout(() => {
     if (node.parentNode) node.parentNode.removeChild(node);
   }, 4200);

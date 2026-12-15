@@ -169,4 +169,5 @@
 }
 
 .detail-line:last-child { margin-bottom: 0; }
+.detail-warning { color: var(--warning); }
 

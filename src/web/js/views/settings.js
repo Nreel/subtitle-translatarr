@@ -8,6 +8,7 @@ import { renderBackendsSettings, collectBackends } from './settings-backends.js'
 import { renderQueueSettings, collectQueueSettings } from './settings-queue.js';
 import { renderMetadataSettings, collectMetadataSettings, updateMetadataHealth } from './settings-metadata.js';
 import { renderConnectionsSettings, collectConnections, updateConnectionsEvents, updateConnectionsHealth } from './settings-connections.js';
+import { renderStatusBarSettings, collectStatusBarSettings } from './settings-statusbar.js';
 import { renderAccountSettings } from './settings-account.js';
 import { createSettingsSearch } from '../settings-search.js';
 
@@ -17,6 +18,7 @@ const SETTINGS_TABS = [
   ['queue', 'Queue'],
   ['metadata', 'Metadata'],
   ['connections', 'Connections'],
+  ['statusbar', 'Status bar'],
   ['account', 'Account'],
 ];
 
@@ -59,6 +61,9 @@ async function saveSettingsPayload(payload, successMessage) {
   const result = await api('/api/settings', { method: 'PUT', body: payload });
   if (result && result.settings) setSettingsFromServer(result.settings, true);
   else await loadSettings();
+  if (state.overview && result && result.settings && result.settings.statusBar) {
+    state.overview.statusBar = { ...result.settings.statusBar };
+  }
   toast(successMessage || 'Settings saved', 'success');
   if (state.activeView && state.activeView.type === 'settings') renderSettingsTab();
 }
@@ -80,6 +85,7 @@ function collectCurrentSettingsTab() {
   else if (refs.section === 'queue') collectQueueSettings();
   else if (refs.section === 'metadata') collectMetadataSettings();
   else if (refs.section === 'connections') collectConnections();
+  else if (refs.section === 'statusbar') collectStatusBarSettings();
 }
 
 function switchSettingsTab(tab) {
@@ -104,6 +110,7 @@ function renderSettingsTab() {
     case 'queue': renderQueueSettings(host, sctx); break;
     case 'metadata': renderMetadataSettings(host, sctx); break;
     case 'connections': renderConnectionsSettings(host, sctx); break;
+    case 'statusbar': renderStatusBarSettings(host, sctx); break;
     case 'account': renderAccountSettings(host); break;
     default: renderLanguageSettings(host, sctx);
   }

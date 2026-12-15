@@ -60,13 +60,22 @@ Scheduling rules:
   show `Recovering` / `Redoing` / `Recovered` recovery states after an unexpected restart.
 - Extraction temps live under `DATA_DIR/cache`; stale sidecar, embed, mux-probe, cache, and
   atomic state/settings temp files are cleaned at startup and before output writes.
-- Webhook and queue-change events (`state.events`, up to 100) are listed in Queue → History
-  with time, source, event type, what happened, and result; new events also appear as
-  transient status-bar rows. Queue changes cover queued, started, requeued, updated,
-  cancelling, done, failed, cancelled, and skipped transitions. History filters narrow the
-  view by category (`All history`, `All events`, `Webhooks`, `Queue events`, `Errors`,
-  `Translation jobs`, `Context jobs`) and by the selected category's event type or job
-  status; `Errors` shows failed/error events and failed jobs, and options include counts.
+- Webhook, integration, and queue-change events (`state.events`, up to 100) are listed in
+  Queue → History with time, source, event type, what happened, and result; new events also
+  appear as transient status-bar notifications. Notifications are queued when more than
+  three are active and shown with a shrinking countdown bar and remaining seconds for
+  `statusBar.notificationSeconds` (Settings → Status bar, 1–300 s, default 10 s). Bursts do
+  not drop notifications, recent events on initial load within that window are shown, and
+  UI action/error notifications mirror into the status bar too; persistent progress rows
+  (job, scan, recovery, waiting/queued/idle) remain until their state changes. Queue changes
+  cover queued, started, requeued, updated, cancelling, done, failed, cancelled, skipped, and
+  warning entries (translation warnings, quarantined suspicious sidecars, recovery failures).
+  Done events and completed job details include translation warnings, and outbound Bazarr
+  `scan-disk` results appear as `kind: "integration"` events. History filters narrow the
+  view by category (`All history`, `All events`, `Webhooks`, `Integrations`, `Queue events`,
+  `Errors`, `Translation jobs`, `Context jobs`) and by the selected category's event type
+  or job status; `Errors` shows failed/error events and failed jobs, and options include
+  counts.
 - `progress.live` is cleared when a job finishes; active progress is persisted with
   debounced writes (700ms).
 
@@ -212,4 +221,4 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 | Pruned by Arr/Bazarr | Job moved to history `skipped` with reason; running aborted. |
 | Restart during running job | Persisted; next load requeues as `queued`, rechecks committed output/context and temp/sidecar integrity, then finishes or redoes the job; status bar shows the recovery state. |
 | Cancelled during extraction/write | Temp files are cleaned; a committed output/context is verified and finished properly, otherwise the job settles `cancelled` with no partial target. |
-| Bazarr scan-disk request fails | Logged/ignored; translation still succeeds. |
+| Bazarr scan-disk request fails | Recorded as a failed `bazarr` `scan-disk` integration event and logged; translation still succeeds. |

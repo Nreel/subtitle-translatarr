@@ -7,6 +7,7 @@ import { renderTitlesView } from './views/titles.js';
 import { renderTitleDetailView, refreshDetail } from './views/title.js';
 import { renderQueueView } from './views/queue.js';
 import { renderSettingsView, resetSettingsState } from './views/settings.js';
+import { onNotice } from './notifications.js';
 
 const headerEl = document.getElementById('app-header');
 const bannersEl = document.getElementById('banners');
@@ -23,16 +24,69 @@ const statusbarEl = document.getElementById('statusbar');
 const statusbarRowsEl = document.getElementById('statusbar-rows');
 let statusbarRowRefs = new Map();
 let statusbarRowsSig = null;
-const ACTIVITY_NOTICE_MS = 10_000;
+const DEFAULT_NOTIFICATION_SECONDS = 10;
 const MAX_ACTIVITY_NOTICES = 3;
 let activityNotices = [];
+let pendingActivityNotices = [];
 let seenEventIds = new Set();
 let eventsInitialized = false;
+let localNoticeSequence = 0;
+let lastOverviewError = null;
 
 function resetActivityNotices() {
   activityNotices = [];
+  pendingActivityNotices = [];
   seenEventIds = new Set();
   eventsInitialized = false;
+  lastOverviewError = null;
+}
+
+function notificationDurationMs() {
+  const raw = Number(state.overview && state.overview.statusBar
+    && state.overview.statusBar.notificationSeconds);
+  const seconds = Number.isFinite(raw) && raw > 0
+    ? Math.max(1, Math.min(300, Math.round(raw)))
+    : DEFAULT_NOTIFICATION_SECONDS;
+  return seconds * 1000;
+}
+
+function promoteActivityNotices(now = Date.now()) {
+  let changed = false;
+  const active = activityNotices.filter((notice) => notice.expiresAt > now);
+  if (active.length !== activityNotices.length) {
+    activityNotices = active;
+    changed = true;
+  }
+  while (pendingActivityNotices.length > 0 && activityNotices.length < MAX_ACTIVITY_NOTICES) {
+    const next = pendingActivityNotices.shift();
+    next.durationMs = notificationDurationMs();
+    next.startedAt = now;
+    next.expiresAt = now + next.durationMs;
+    activityNotices.push(next);
+    changed = true;
+  }
+  return changed;
+}
+
+function enqueueActivityNotices(notices) {
+  if (!Array.isArray(notices) || notices.length === 0) return false;
+  let added = false;
+  for (const raw of notices) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = raw.id || `notice:local:${++localNoticeSequence}`;
+    if (activityNotices.some((notice) => notice.id === id)
+      || pendingActivityNotices.some((notice) => notice.id === id)) continue;
+    pendingActivityNotices.push({
+      ...raw,
+      id,
+      durationMs: notificationDurationMs(),
+      startedAt: null,
+      expiresAt: null,
+    });
+    added = true;
+  }
+  if (added) promoteActivityNotices();
+  return added;
 }
 
 // -----------------------------------------------------------------------------
@@ -392,10 +446,17 @@ function statusSubtaskText(progress) {
 function ingestOverviewEvents(overview) {
   const events = Array.isArray(overview.events) ? overview.events : [];
   if (!eventsInitialized) {
+    const now = Date.now();
+    const durationMs = notificationDurationMs();
+    const recent = [];
     for (const event of events) {
-      if (event && event.id) seenEventIds.add(event.id);
+      if (!event || !event.id) continue;
+      seenEventIds.add(event.id);
+      const at = Date.parse(event.at || '');
+      if (Number.isFinite(at) && at <= now && now - at <= durationMs) recent.push(event);
     }
     eventsInitialized = true;
+    if (recent.length > 0) enqueueActivityNotices(recent);
     return;
   }
   const fresh = [];
@@ -404,13 +465,7 @@ function ingestOverviewEvents(overview) {
     seenEventIds.add(event.id);
     fresh.push(event);
   }
-  if (fresh.length > 0) {
-    const now = Date.now();
-    const active = activityNotices.filter((notice) => notice.expiresAt > now);
-    activityNotices = [...fresh.map((event) => ({ ...event, expiresAt: now + ACTIVITY_NOTICE_MS })), ...active]
-      .sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0))
-      .slice(0, MAX_ACTIVITY_NOTICES);
-  }
+  if (fresh.length > 0) enqueueActivityNotices(fresh);
   if (seenEventIds.size > 400) {
     const keep = new Set(events.map((event) => event && event.id).filter(Boolean));
     for (const id of Array.from(seenEventIds)) {
@@ -427,25 +482,59 @@ function formatEventTime(value) {
 
 function buildEventStatusTask(event) {
   const ok = event.ok !== false;
-  const isWebhook = event.kind === 'webhook' || ['sonarr', 'radarr', 'bazarr'].includes(event.source);
+  const kind = event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue');
+  const isWebhook = kind === 'webhook';
+  const isIntegration = kind === 'integration';
+  const isNotification = kind === 'notification';
   const sourceLabel = {
-    sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue',
+    sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue', app: 'App',
   }[event.source] || event.source || 'Event';
-  if (isWebhook) {
+  const countdown = Number.isFinite(event.expiresAt) && Number.isFinite(event.durationMs)
+    ? { expiresAt: event.expiresAt, durationMs: event.durationMs }
+    : null;
+  const remainingSeconds = countdown
+    ? Math.max(0, Math.ceil((countdown.expiresAt - Date.now()) / 1000))
+    : null;
+  const meta = [formatEventTime(event.at), remainingSeconds !== null ? `${remainingSeconds}s` : null]
+    .filter(Boolean)
+    .join(' · ');
+  const timing = {
+    meta,
+    showProgress: Boolean(countdown),
+    percent: null,
+    indeterminate: false,
+    countdown,
+  };
+  if (isNotification) {
+    const variant = event.variant || (ok ? 'success' : 'error');
+    const stateText = !ok ? 'Error' : (variant === 'success' ? 'Success' : 'Notice');
+    return {
+      key: `event:${event.id}`,
+      kind: 'notification',
+      dotClass: ok ? 'ok' : 'bad',
+      warning: !ok,
+      stateText,
+      stateRunning: false,
+      taskText: event.summary || 'Notification',
+      modelText: '',
+      subtaskText: '',
+      ...timing,
+      cancelJobId: null,
+      title: event.summary || '',
+    };
+  }
+  if (isWebhook || isIntegration) {
     return {
       key: `event:${event.id}`,
       kind: 'event',
       dotClass: ok ? 'ok' : 'bad',
       warning: !ok,
-      stateText: 'Webhook',
+      stateText: isIntegration ? 'Integration' : 'Webhook',
       stateRunning: false,
       taskText: `${sourceLabel} · ${event.eventType || 'Event'}`,
       modelText: '',
-      subtaskText: `${event.summary || 'Webhook received'}${!ok && event.error ? ` — ${event.error}` : ''}`,
-      meta: formatEventTime(event.at),
-      showProgress: false,
-      percent: null,
-      indeterminate: false,
+      subtaskText: `${event.summary || (isIntegration ? 'Integration event' : 'Webhook received')}${!ok && event.error ? ` — ${event.error}` : ''}`,
+      ...timing,
       cancelJobId: null,
       title: event.summary || '',
     };
@@ -461,10 +550,7 @@ function buildEventStatusTask(event) {
     taskText: event.summary || `Queue ${type || 'changed'}`,
     modelText: '',
     subtaskText: event.jobId ? `Event: ${type || 'changed'} · job ${event.jobId}` : `Event: ${type || 'changed'}`,
-    meta: formatEventTime(event.at),
-    showProgress: false,
-    percent: null,
-    indeterminate: false,
+    ...timing,
     cancelJobId: null,
     title: event.summary || '',
   };
@@ -636,7 +722,7 @@ function buildStatusTasks(overview) {
   }
 
   const now = Date.now();
-  activityNotices = activityNotices.filter((notice) => notice.expiresAt > now);
+  promoteActivityNotices(now);
   for (const event of activityNotices) {
     tasks.push(buildEventStatusTask(event));
   }
@@ -698,6 +784,13 @@ function createStatusRow(task) {
   const progressBar = h('div', { class: 'statusbar-progress-bar' });
   progressWrap.appendChild(progressBar);
   progressWrap.hidden = !task.showProgress;
+  if (task.countdown) {
+    progressWrap.classList.add('countdown');
+    const remaining = Math.max(0, task.countdown.expiresAt - Date.now());
+    const elapsed = Math.max(0, Math.min(task.countdown.durationMs, task.countdown.durationMs - remaining));
+    progressBar.style.animationDuration = `${Math.max(1, Math.round(task.countdown.durationMs))}ms`;
+    progressBar.style.animationDelay = `-${Math.round(elapsed)}ms`;
+  }
   const metaEl = h('span', { class: 'statusbar-meta' }, task.meta);
   let cancelBtn = null;
   if (task.cancelJobId || task.cancelScan) {
@@ -750,8 +843,16 @@ function updateStatusBarRow(refs, task) {
   refs.subtaskEl.hidden = !task.subtaskText;
   refs.metaEl.textContent = task.meta;
   refs.progressWrap.hidden = !task.showProgress;
-  refs.progressWrap.classList.toggle('indeterminate', Boolean(task.indeterminate));
-  refs.progressBar.style.width = task.indeterminate ? '' : `${task.percent ?? 0}%`;
+  if (task.countdown) {
+    refs.progressWrap.classList.add('countdown');
+    refs.progressWrap.classList.remove('indeterminate');
+  } else {
+    refs.progressWrap.classList.remove('countdown');
+    refs.progressWrap.classList.toggle('indeterminate', Boolean(task.indeterminate));
+    refs.progressBar.style.animationDuration = '';
+    refs.progressBar.style.animationDelay = '';
+    refs.progressBar.style.width = task.indeterminate ? '' : `${task.percent ?? 0}%`;
+  }
   if (refs.cancelBtn && task.cancelScan) {
     refs.cancelBtn.disabled = Boolean(task.cancelling);
     refs.cancelBtn.textContent = task.cancelling ? 'Cancelling…' : 'Cancel';
@@ -764,10 +865,8 @@ function updateStatusBar(overview) {
   statusbarEl.hidden = false;
   const { tasks } = buildStatusTasks(overview);
   statusbarEl.classList.toggle('is-warning', tasks.some((task) => task.warning));
-  const maxRows = 4;
-  const visible = tasks.length > maxRows ? tasks.slice(0, maxRows - 1) : tasks;
-  const overflow = tasks.length - visible.length;
-  const sig = JSON.stringify(visible.map((task) => task.key)) + `|${overflow}`;
+  const visible = tasks;
+  const sig = JSON.stringify(visible.map((task) => task.key));
   if (sig !== statusbarRowsSig) {
     statusbarRowsSig = sig;
     clear(statusbarRowsEl);
@@ -776,9 +875,6 @@ function updateStatusBar(overview) {
       const refs = createStatusRow(task);
       statusbarRowRefs.set(task.key, refs);
       statusbarRowsEl.appendChild(refs.row);
-    }
-    if (overflow > 0) {
-      statusbarRowsEl.appendChild(h('div', { class: 'statusbar-more' }, `+${overflow} more running task${overflow === 1 ? '' : 's'}`));
     }
   }
   for (const task of visible) {
@@ -803,27 +899,9 @@ function applyOverview() {
 
 function updateLiveCountdowns() {
   if (!state.authenticated || !state.overview) return;
-  const overview = state.overview;
-  if (overview.worker && overview.worker.waitingForBackend) {
-    const refs = statusbarRowRefs.get('waiting');
-    if (refs) {
-      const text = waitingBackendSubtask(overview);
-      refs.subtaskEl.textContent = text;
-      refs.subtaskEl.title = overview.worker.lastError || text;
-      refs.subtaskEl.hidden = !text;
-    }
-  }
-  const idleRefs = statusbarRowRefs.get('idle');
-  if (idleRefs) {
-    const snap = backendSnapshot(overview);
-    if (snap.enabled.length === 0 || !snap.healthy) {
-      idleRefs.state.textContent = idleBackendStateText(overview);
-      const text = idleBackendSubtask(overview);
-      idleRefs.subtaskEl.textContent = text;
-      idleRefs.subtaskEl.title = idleRefs.row.title || text;
-      idleRefs.subtaskEl.hidden = !text;
-    }
-  }
+  // Rebuild/update rows so notification countdowns tick down, expire promptly,
+  // promote queued notices, and backend retry/idle countdowns stay live.
+  updateStatusBar(state.overview);
 }
 
 async function refreshOverview() {
@@ -833,6 +911,7 @@ async function refreshOverview() {
     try {
       const data = await api('/api/overview');
       if (!state.authenticated) return;
+      lastOverviewError = null;
       state.overview = data;
       applyOverview();
       if (state.activeView && typeof state.activeView.onOverview === 'function') {
@@ -840,6 +919,24 @@ async function refreshOverview() {
       }
     } catch (err) {
       // Polling failures are transient; the next tick retries (401 is handled by api.js).
+      if (state.authenticated) {
+        const message = (err && err.message) ? err.message : 'Could not reach the server.';
+        if (message !== lastOverviewError) {
+          lastOverviewError = message;
+          enqueueActivityNotices([{
+            id: `notice:poll:${++localNoticeSequence}`,
+            at: new Date().toISOString(),
+            kind: 'notification',
+            source: 'app',
+            eventType: 'Error',
+            summary: `Could not refresh status — ${message}`,
+            ok: false,
+            error: message,
+            variant: 'error',
+          }]);
+          if (state.overview) updateStatusBar(state.overview);
+        }
+      }
     } finally {
       if (state.overviewInFlight === inFlight) state.overviewInFlight = null;
     }
@@ -947,6 +1044,11 @@ window.addEventListener('hashchange', () => {
   if (state.authenticated) renderRoute();
 });
 document.addEventListener('visibilitychange', onVisibilityChange);
+onNotice((notice) => {
+  if (!state.authenticated) return;
+  enqueueActivityNotices([notice]);
+  if (state.overview) updateStatusBar(state.overview);
+});
 window.setInterval(pollTick, 1500);
 window.setInterval(updateLiveCountdowns, 1000);
 

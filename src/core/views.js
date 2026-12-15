@@ -308,6 +308,7 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
     backends: pool.describe(),
     tools: buildToolsView(tools),
     languageProfile: settings.getLanguageProfile(),
+    statusBar: settings.getStatusBarSettings(),
     activeJobs: queue.activeViews().map((job) => enrichJobView(job, state, settings)),
     history: queue.historyViews(50).map((job) => enrichJobView(job, state, settings)),
     titles: Object.values(state.titles)

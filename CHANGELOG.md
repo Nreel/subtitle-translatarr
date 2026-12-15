@@ -2,6 +2,24 @@
 
 Versions follow semver.
 
+## 2.5.0
+
+- **Complete event reporting** — Bazarr `scan-disk` outcomes (requested/skipped/failed) are
+  now recorded as `kind: "integration"` events instead of being console-only; translation
+  warnings (terminology not preserved), quarantined suspicious sidecars, recovery-check
+  failures, unexpected job crashes, and unknown webhook actions are recorded/surfaced in
+  Queue history. Done events and completed job details include translation warnings. Queue
+  History adds an **Integrations** filter category.
+- **Status bar notifications with configurable duration** — all webhook, integration, and
+  queue/warning events plus UI action/error notifications appear as transient status-bar
+  notifications with a shrinking countdown bar and remaining seconds. Notifications queue
+  when more than three are active so bursts are not dropped; recent events already in the
+  overview on page load within the window are shown, and overview polling failures surface
+  as error notifications. Persistent progress/status rows (running jobs, scans, recovery,
+  waiting/queued/idle) are unaffected. New **Settings → Status bar** setting
+  `statusBar.notificationSeconds` (1–300 s, default 10 s), indexed by settings search and
+  exposed in the settings snapshot and overview.
+
 ## 2.4.1
 
 - **Queue History filters** — History now has category and event-type/status selectors with

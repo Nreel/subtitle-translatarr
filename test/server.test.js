@@ -116,9 +116,10 @@ test('login, session, overview, logout and account password change', async () =>
     const overview = await call('/api/overview');
     assert.equal(overview.status, 200);
     const data = await overview.json();
-    for (const key of ['worker', 'backends', 'tools', 'languageProfile', 'activeJobs', 'history', 'titles', 'events']) {
+    for (const key of ['worker', 'backends', 'tools', 'languageProfile', 'activeJobs', 'history', 'titles', 'events', 'statusBar']) {
       assert.ok(key in data, `overview has ${key}`);
     }
+    assert.equal(data.statusBar.notificationSeconds, 10);
     assert.equal(data.worker.waitingForBackend, false);
 
     const wrongCurrent = await call('/api/account', {

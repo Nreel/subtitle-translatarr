@@ -31,6 +31,7 @@ const DEFAULTS = {
   },
   output: { format: 'ass' },
   preview: { lines: 100 },
+  statusBar: { notificationSeconds: 10 },
   queue: { autoTranslate: true, autoContext: true, concurrency: 1, backendCheckSeconds: 10 },
   context: {
     temperature: 0.2,
@@ -184,6 +185,25 @@ function normalizeQueueSettings(value) {
 
 const PREVIEW_LINES_DEFAULT = 100;
 const PREVIEW_LINES_MAX = 100_000;
+const STATUS_NOTICE_SECONDS_DEFAULT = 10;
+const STATUS_NOTICE_SECONDS_MIN = 1;
+const STATUS_NOTICE_SECONDS_MAX = 300;
+
+function normalizeStatusBarSettings(value) {
+  const source = isPlainObject(value) ? value : {};
+  const raw = source.notificationSeconds;
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') {
+    return { notificationSeconds: STATUS_NOTICE_SECONDS_DEFAULT };
+  }
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds)) return { notificationSeconds: STATUS_NOTICE_SECONDS_DEFAULT };
+  return {
+    notificationSeconds: Math.max(
+      STATUS_NOTICE_SECONDS_MIN,
+      Math.min(STATUS_NOTICE_SECONDS_MAX, Math.round(seconds)),
+    ),
+  };
+}
 
 function normalizePreviewSettings(value) {
   const source = isPlainObject(value) ? value : {};
@@ -240,6 +260,7 @@ class SettingsStore {
       format: FORMATS.includes(this.data.output?.format) ? this.data.output.format : 'ass',
     };
     this.data.preview = normalizePreviewSettings(this.data.preview);
+    this.data.statusBar = normalizeStatusBarSettings(this.data.statusBar);
     this.data.queue = normalizeQueueSettings(this.data.queue);
     this.data.context = normalizeContextSettings(this.data.context);
     this.data.backends = normalizeBackends(this.data.backends);
@@ -324,6 +345,10 @@ class SettingsStore {
 
   getPreviewSettings() {
     return { ...this.data.preview };
+  }
+
+  getStatusBarSettings() {
+    return { ...this.data.statusBar };
   }
 
   getQueueSettings() {
@@ -442,6 +467,7 @@ class SettingsStore {
       languageProfile: this.getLanguageProfile(),
       output: this.getOutputSettings(),
       preview: this.getPreviewSettings(),
+      statusBar: this.getStatusBarSettings(),
       queue: this.getQueueSettings(),
       context: this.getContextSettings(),
       modelPresets: publicModelPresets(),
@@ -493,6 +519,9 @@ class SettingsStore {
     }
     if (isPlainObject(patch.preview)) {
       next.preview = normalizePreviewSettings({ ...this.data.preview, ...patch.preview });
+    }
+    if (isPlainObject(patch.statusBar)) {
+      next.statusBar = normalizeStatusBarSettings({ ...this.data.statusBar, ...patch.statusBar });
     }
     if (isPlainObject(patch.queue)) {
       next.queue = normalizeQueueSettings({ ...this.data.queue, ...patch.queue });
@@ -596,6 +625,7 @@ module.exports = {
   normalizeContextSettings,
   normalizeQueueSettings,
   normalizePreviewSettings,
+  normalizeStatusBarSettings,
   normalizeMetadataProviders,
   normalizeCredentialMap,
   normalizeOpenAIBaseUrl,

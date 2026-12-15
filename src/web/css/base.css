@@ -902,9 +902,28 @@ input[type="radio"] {
   animation: statusbar-indeterminate 1.25s ease-in-out infinite;
 }
 
+.statusbar-progress.countdown {
+  height: 3px;
+}
+
+.statusbar-progress.countdown .statusbar-progress-bar {
+  width: 100%;
+  transition: none;
+  background: var(--accent);
+  animation-name: statusbar-countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  animation-iteration-count: 1;
+}
+
 @keyframes statusbar-indeterminate {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(320%); }
+}
+
+@keyframes statusbar-countdown {
+  from { width: 100%; }
+  to { width: 0%; }
 }
 
 .statusbar .btn {
@@ -934,7 +953,7 @@ input[type="radio"] {
   border-top: 1px dashed var(--border);
 }
 
-/* Expandable status bar rows (up to 4 tasks, set by main.js) */
+/* Status bar rows: persistent progress/status rows plus transient notification rows */
 
 .statusbar {
   display: block;
@@ -956,12 +975,6 @@ input[type="radio"] {
 .statusbar-row + .statusbar-row {
   padding-top: 8px;
   border-top: 1px solid var(--border);
-}
-
-.statusbar-more {
-  color: var(--muted);
-  font-size: 0.76rem;
-  padding-top: 2px;
 }
 
 .view {

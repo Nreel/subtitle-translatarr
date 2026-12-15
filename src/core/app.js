@@ -552,14 +552,33 @@ class App {
     if (!connection.url || !connection.apiKey) {
       return Promise.resolve({ ok: false, skipped: true, reason: 'Bazarr API connection is not configured' });
     }
+    const label = title?.title || title?.id || 'title';
+    const recordScan = (event) => {
+      try {
+        this.recordEvent({
+          kind: 'integration',
+          source: 'bazarr',
+          eventType: 'scan-disk',
+          summary: event.summary,
+          ok: event.ok !== false,
+          error: event.error ?? null,
+        });
+      } catch {
+        // Event history is diagnostic; never fail a scan or translation over it.
+      }
+    };
+    const skip = (reason) => {
+      this.logger.warn?.(`Bazarr scan-disk skipped for ${label}: ${reason}`);
+      recordScan({ summary: `Bazarr scan-disk skipped for ${label} — ${reason}`, ok: false, error: reason });
+      return Promise.resolve({ ok: false, skipped: true, reason });
+    };
     if (!title || (title.source !== 'sonarr' && title.source !== 'radarr')) {
-      return Promise.resolve({ ok: false, skipped: true, reason: 'title source is not Sonarr or Radarr' });
+      return skip('title source is not Sonarr or Radarr');
     }
     const arrId = Number(title.arrId);
     if (!Number.isInteger(arrId) || arrId <= 0) {
-      return Promise.resolve({ ok: false, skipped: true, reason: 'title has no numeric Sonarr/Radarr id' });
+      return skip('title has no numeric Sonarr/Radarr id');
     }
-    const label = title.title || title.id || 'title';
     const key = `${title.source}:${arrId}`;
     const existing = this.bazarrScans.get(key);
     if (existing) {
@@ -582,11 +601,24 @@ class App {
             // allow it time to finish without blocking the translation queue.
             timeoutMs: 120_000,
           });
-          if (lastResult.ok) this.logger.info?.(`Bazarr scan-disk requested for ${label}`);
-          else if (!lastResult.skipped) this.logger.warn?.(`Bazarr scan-disk skipped for ${label}: ${lastResult.reason}`);
+          if (lastResult.ok) {
+            this.logger.info?.(`Bazarr scan-disk requested for ${label}`);
+            recordScan({ summary: `Bazarr scan-disk requested for ${label}`, ok: true });
+          } else {
+            const reason = lastResult.reason || 'scan-disk request skipped';
+            const verb = lastResult.skipped ? 'skipped' : 'failed';
+            this.logger.warn?.(`Bazarr scan-disk ${verb} for ${label}: ${reason}`);
+            recordScan({
+              summary: `Bazarr scan-disk ${verb} for ${label} — ${reason}`,
+              ok: false,
+              error: reason,
+            });
+          }
         } catch (error) {
-          this.logger.warn?.(`Bazarr scan-disk failed for ${label}: ${errorText(error)}`);
-          lastResult = { ok: false, error: errorText(error) };
+          const message = errorText(error);
+          this.logger.warn?.(`Bazarr scan-disk failed for ${label}: ${message}`);
+          recordScan({ summary: `Bazarr scan-disk failed for ${label} — ${message}`, ok: false, error: message });
+          lastResult = { ok: false, error: message };
         }
       } while (entry.pending);
       return lastResult;

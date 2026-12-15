@@ -37,11 +37,12 @@ class Queue {
 
   emitQueueEvent(job, eventType, { summary = null, ok = true, error = null } = {}) {
     try {
+      const text = String(summary || `${eventType} ${this.jobDescription(job)}`).slice(0, 500);
       this.recordEvent({
         kind: 'queue',
         source: 'queue',
         eventType,
-        summary: summary || `${eventType} ${this.jobDescription(job)}`,
+        summary: text,
         ok,
         error: error || null,
         jobId: job?.id ?? null,
@@ -461,7 +462,7 @@ class Queue {
     );
   }
 
-  finish(id, { state, error = null, reason = null, outputPath = null, progress = null } = {}) {
+  finish(id, { state, error = null, reason = null, outputPath = null, progress = null, warnings = null } = {}) {
     const index = this.state.queue.findIndex((job) => job.id === id);
     if (index < 0) return null;
     const job = this.state.queue[index];
@@ -469,6 +470,14 @@ class Queue {
     job.state = state;
     job.error = error;
     job.reason = reason;
+    if (warnings !== null) {
+      const list = (Array.isArray(warnings) ? warnings : [warnings])
+        .map((warning) => String(warning ?? '').trim())
+        .filter(Boolean)
+        .slice(0, 20);
+      if (list.length > 0) job.warnings = list;
+      else delete job.warnings;
+    }
     if (outputPath !== null && outputPath !== undefined) job.outputPath = outputPath;
     if (progress) job.progress = { ...job.progress, ...progress };
     job.progress = {
@@ -483,8 +492,14 @@ class Queue {
     this.save();
     const verb = { done: 'Completed', failed: 'Failed', cancelled: 'Cancelled', skipped: 'Skipped' }[state] || state;
     const detail = state === 'failed' ? error : (reason || '');
+    const warningList = Array.isArray(job.warnings) ? job.warnings : [];
+    const warningDetail = warningList.length > 0
+      ? ` — ${warningList.length} warning${warningList.length === 1 ? '' : 's'}: `
+        + warningList.slice(0, 3).join('; ')
+        + (warningList.length > 3 ? ` (+${warningList.length - 3} more)` : '')
+      : '';
     this.emitQueueEvent(job, state, {
-      summary: `${verb} ${this.jobDescription(job)}${detail ? ` — ${detail}` : ''}`,
+      summary: `${verb} ${this.jobDescription(job)}${detail ? ` — ${detail}` : ''}${warningDetail}`,
       ok: state !== 'failed',
       error: state === 'failed' ? error : null,
     });
@@ -554,6 +569,7 @@ class Queue {
       },
       error: job.error ?? null,
       reason: job.reason ?? null,
+      warnings: Array.isArray(job.warnings) ? job.warnings.slice(0, 20) : [],
       createdAt: job.createdAt ?? null,
       startedAt: job.startedAt ?? null,
       finishedAt: job.finishedAt ?? null,

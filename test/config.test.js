@@ -274,6 +274,23 @@ test('preview line setting defaults, normalizes and persists', () => {
   assert.equal(reloaded.getPreviewSettings().lines, 25);
 });
 
+test('status bar notification duration defaults, normalizes and persists', () => {
+  const { store, dir } = tmpStore();
+  assert.equal(store.snapshot().statusBar.notificationSeconds, 10);
+  store.save({ statusBar: { notificationSeconds: 0 } });
+  assert.equal(store.getStatusBarSettings().notificationSeconds, 1);
+  store.save({ statusBar: { notificationSeconds: 2.6 } });
+  assert.equal(store.getStatusBarSettings().notificationSeconds, 3);
+  store.save({ statusBar: { notificationSeconds: 9999 } });
+  assert.equal(store.getStatusBarSettings().notificationSeconds, 300);
+  store.save({ statusBar: { notificationSeconds: 'bad' } });
+  assert.equal(store.getStatusBarSettings().notificationSeconds, 10);
+  store.save({ statusBar: { notificationSeconds: 25 } });
+  const reloaded = new SettingsStore({ path: path.join(dir, 'settings.json'), env: {} });
+  reloaded.load();
+  assert.equal(reloaded.getStatusBarSettings().notificationSeconds, 25);
+});
+
 test('Bazarr API connection is stored separately from the Bazarr webhook token', () => {
   const { store } = tmpStore();
   const tokenBefore = store.getWebhookToken('bazarr');

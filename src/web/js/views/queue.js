@@ -13,6 +13,7 @@ const HISTORY_CATEGORIES = [
   ['all', 'All history'],
   ['events', 'All events'],
   ['webhook', 'Webhooks'],
+  ['integration', 'Integrations'],
   ['queue', 'Queue events'],
   ['errors', 'Errors'],
   ['translate', 'Translation jobs'],
@@ -20,7 +21,10 @@ const HISTORY_CATEGORIES = [
 ];
 
 function eventKind(event) {
-  return event && event.kind === 'queue' ? 'queue' : 'webhook';
+  if (!event) return 'webhook';
+  if (event.kind === 'queue') return 'queue';
+  if (event.kind === 'integration') return 'integration';
+  return 'webhook';
 }
 
 function eventTypeValue(event) {
@@ -66,6 +70,7 @@ function historyTypeOptions(category, events, history) {
       const kind = eventKind(event);
       if (category === 'webhook' && kind !== 'webhook') continue;
       if (category === 'queue' && kind !== 'queue') continue;
+      if (category === 'integration' && kind !== 'integration') continue;
       const value = eventTypeValue(event);
       add(value, event.eventType || '(none)');
     }
@@ -126,9 +131,9 @@ function filterHistory(events, history) {
     }
     return { visibleEvents, visibleJobs, category, type };
   }
-  if (category === 'all' || category === 'events' || category === 'webhook' || category === 'queue') {
+  if (category === 'all' || category === 'events' || category === 'webhook' || category === 'integration' || category === 'queue') {
     visibleEvents = events.filter((event) => {
-      if (category === 'webhook' || category === 'queue') {
+      if (category === 'webhook' || category === 'integration' || category === 'queue') {
         if (eventKind(event) !== category) return false;
       }
       if (type !== 'all' && eventTypeValue(event) !== type) return false;
@@ -448,7 +453,7 @@ function updateQueueView() {
       h('thead', null, h('tr', null,
         ['Time', 'Source', 'Event', 'What happened', 'Result'].map((label) => h('th', { scope: 'col' }, label)))),
       h('tbody', null, eventRows));
-    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Webhooks & queue events'));
+    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Webhooks, integrations & queue events'));
     refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, eventsTable));
   }
   if (visibleJobs.length > 0) {
@@ -460,7 +465,13 @@ function updateQueueView() {
       if (job.error) details.appendChild(h('span', { class: 'detail-line form-error' }, job.error));
       if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
       if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
-      if (!job.error && !job.reason && !job.outputPath) details.appendChild(h('span', { class: 'muted' }, '—'));
+      const warnings = Array.isArray(job.warnings) ? job.warnings : [];
+      for (const warning of warnings) {
+        details.appendChild(h('span', { class: 'detail-line detail-warning' }, `Warning: ${warning}`));
+      }
+      if (!job.error && !job.reason && !job.outputPath && warnings.length === 0) {
+        details.appendChild(h('span', { class: 'muted' }, '—'));
+      }
       const contextLink = buildUsedContextLink(job);
       return h('tr', null,
         h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),

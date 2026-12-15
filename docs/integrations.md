@@ -12,11 +12,17 @@ acceptance, returns `200`, and chains processing serially in arrival order. Each
 recorded in `state.events` (up to 100) with source, event type, summary of what it changed
 (synced/deleted titles and files, queued/updated/stopped/removed jobs), warnings, and
 success/error. Queue transitions (`queued`, `started`, `done`, `failed`, `cancelled`,
-`skipped`, `requeued`, etc.) are recorded in the same event feed. Webhooks appear in
+`skipped`, `requeued`, `warning`, etc.) are recorded in the same event feed, including
+translation warnings (terminology not preserved), quarantined suspicious sidecars, and
+recovery/crash failures. Outbound integration notifications such as Bazarr `scan-disk`
+requests are recorded too, with `kind: "integration"`, `source: "bazarr"`, event type
+`scan-disk`, and success/error outcome. Webhook and integration events appear in
 **Settings → Connections → Recent events** and in the **Queue → History** event table
 alongside queue changes (Queue → History can filter by category and specific event type or
-job status); the status bar shows transient rows for new webhook and queue events with
-source, time, and outcome.
+job status). Every event (and UI action notification) also appears as a transient status-bar
+notification with source, time, outcome, a shrinking countdown bar, and remaining seconds;
+its display duration is configured by **Settings → Status bar** (`statusBar.notificationSeconds`,
+1–300 s, default 10 s), while progress-based rows stay persistent.
 
 ## Webhook endpoints and tokens
 
@@ -123,8 +129,9 @@ lightweight probes run in the background every `arr.checkIntervalSeconds` (defau
 The optional Bazarr API connection (Settings → Connections; also validated by
 `POST /api/bazarr/test` with `{ ok, total, error }`) is used after a translation writes a
 sidecar: the app calls Bazarr `PATCH /api/series?seriesid=<arrId>&action=scan-disk` or
-`PATCH /api/movies?radarrid=<arrId>&action=scan-disk`. Failures are logged and never fail
-the translation job; rapid requests for the same title are coalesced.
+`PATCH /api/movies?radarrid=<arrId>&action=scan-disk`. Every request outcome (requested,
+skipped, or failed) is logged and recorded in `state.events` as an integration event;
+failures never fail the translation job. Rapid requests for the same title are coalesced.
 
 ## Dynamic queue reconciliation
 

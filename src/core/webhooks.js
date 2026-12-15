@@ -292,8 +292,11 @@ class WebhookService {
         this.kick();
         return;
       }
-      default:
-        this.logger.warn?.(`unknown webhook action: ${action.type}`);
+      default: {
+        const message = `unknown webhook action: ${action.type}`;
+        this.logger.warn?.(message);
+        warnings.push(message);
+      }
     }
   }
 }

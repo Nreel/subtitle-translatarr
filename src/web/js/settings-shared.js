@@ -71,6 +71,8 @@ export function ensureDraftShape() {
   if (!draft.output) draft.output = { format: 'ass' };
   if (!draft.preview || typeof draft.preview !== 'object') draft.preview = { lines: 100 };
   if (!Number.isFinite(Number(draft.preview.lines))) draft.preview.lines = 100;
+  if (!draft.statusBar || typeof draft.statusBar !== 'object') draft.statusBar = { notificationSeconds: 10 };
+  if (!Number.isFinite(Number(draft.statusBar.notificationSeconds))) draft.statusBar.notificationSeconds = 10;
   if (!draft.queue) draft.queue = { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 10 };
   if (draft.queue.backendCheckSeconds == null) draft.queue.backendCheckSeconds = 10;
   if (!draft.context || typeof draft.context !== 'object') {

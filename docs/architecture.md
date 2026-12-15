@@ -161,8 +161,9 @@ Top-level shape:
   language `{ code, tag, origin }`, title, dialogue hint, translatable flag/reason.
 - `queue` holds active jobs (`queued`/`running` with cancel flags and `progress`); history
   holds completed/cancelled/skipped/failed jobs up to 200.
-- `events` records recent webhook and queue-change summaries (up to 100): kind, source,
-  event type, summary/outcome, ok/error, and optional job id.
+- `events` records recent webhook, integration, and queue-change summaries (up to 100):
+  kind (`webhook`, `integration`, `queue`), source, event type, summary/outcome, ok/error,
+  and optional job id.
 - Writes are atomic temp + rename.
 
 ## Security model

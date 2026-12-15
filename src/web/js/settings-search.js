@@ -9,6 +9,7 @@ const SECTION_LABELS = {
   queue: 'Queue',
   metadata: 'Metadata',
   connections: 'Connections',
+  statusbar: 'Status bar',
   account: 'Account',
 };
 
@@ -386,6 +387,17 @@ function buildConnectionsEntries(entries) {
   }));
 }
 
+function buildStatusBarEntries(entries) {
+  entries.push(makeEntry({
+    id: 'statusbar.notificationSeconds',
+    section: 'statusbar',
+    label: 'Notification display duration (seconds)',
+    description: 'How long recent webhook, integration, queue, warning, and action notifications stay in the status bar (1–300 s; default 10 s).',
+    keywords: ['status bar', 'statusbar', 'notification', 'notifications', 'duration', 'seconds', 'countdown', 'event', 'webhook', 'toast', 'banner'],
+    selector: idSelector('sb-notification-seconds'),
+  }));
+}
+
 function buildAccountEntries(entries) {
   entries.push(
     makeEntry({
@@ -477,6 +489,7 @@ export function buildSettingsSearchIndex() {
   buildQueueEntries(entries);
   buildMetadataEntries(entries);
   buildConnectionsEntries(entries);
+  buildStatusBarEntries(entries);
   buildAccountEntries(entries);
   return entries;
 }

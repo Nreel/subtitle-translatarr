@@ -1664,11 +1664,27 @@ test('translation triggers Bazarr scan-disk and Bazarr API failures never fail t
     assert.equal(scanRequest.key, 'bz-secret');
     assert.equal(fs.existsSync(path.join(dir, 'video.ru.ass')), true, 'Bazarr 500 error does not fail or undo translation');
     assert.equal(await app.waitFor(() => app.pendingBazarr.size === 0, { timeoutMs: 3000 }), true);
+    const failedScan = app.overview().events.find((event) => (
+      event.kind === 'integration'
+      && event.source === 'bazarr'
+      && event.eventType === 'scan-disk'
+      && event.ok === false
+    ));
+    assert.ok(failedScan, 'failed Bazarr scan-disk is recorded as an integration event');
+    assert.match(failedScan.error, /Bazarr API returned 500/);
 
     failPatch = false;
     const title = app.state.titles['sonarr:101'];
     const retried = await app.queueBazarrScan(title);
     assert.equal(retried.ok, true);
+    const requestedScan = app.overview().events.find((event) => (
+      event.kind === 'integration'
+      && event.source === 'bazarr'
+      && event.eventType === 'scan-disk'
+      && event.ok === true
+    ));
+    assert.ok(requestedScan, 'successful Bazarr scan-disk is recorded as an integration event');
+    assert.match(requestedScan.summary, /Bazarr scan-disk requested for Test Show/);
     const patches = bzRequests.filter((req) => req.method === 'PATCH');
     assert.equal(patches.length >= 2, true);
     assert.equal(patches.at(-1).url, '/api/series?seriesid=1&action=scan-disk');
@@ -1718,9 +1734,65 @@ test('concurrent Bazarr scan requests for a title coalesce into one follow-up sc
     const later = await app.queueBazarrScan(title);
     assert.equal(later.ok, true);
     assert.equal(patchCount, 3, 'a later request scans again');
+    const scanEvents = app.overview().events.filter((event) => (
+      event.kind === 'integration' && event.source === 'bazarr' && event.eventType === 'scan-disk'
+    ));
+    assert.equal(scanEvents.filter((event) => event.ok).length, 3, 'each actual scan request is reported');
+    const skipped = await app.queueBazarrScan({ id: 'sonarr:999', source: 'sonarr', title: 'No Id' });
+    assert.equal(skipped.skipped, true);
+    assert.ok(app.overview().events.some((event) => (
+      event.kind === 'integration'
+      && event.eventType === 'scan-disk'
+      && event.ok === false
+      && /no numeric Sonarr\/Radarr id/.test(event.summary)
+    )), 'skipped scan is reported with its reason');
   } finally {
     await app.stop();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('translation warnings are stored on the job and surfaced in queue history', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-warning-event-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && Boolean(app.titleView(titleId).files[0].selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    app.saveContext(titleId, {
+      synopsis: 'Test story',
+      glossary: [{ source: 'Hello', target: 'Привет' }],
+    }, 1);
+    const file = app.titleView(titleId).files[0];
+    app.queueTranslation(titleId, file.id, file.selectedTrackId);
+    assert.equal(await app.waitFor(
+      () => app.state.queue.length === 0
+        && app.state.history.some((job) => job.type === 'translate' && job.state === 'done'),
+      { timeoutMs: 25_000 },
+    ), true);
+    const job = app.state.history.find((entry) => entry.type === 'translate' && entry.state === 'done');
+    assert.ok(Array.isArray(job.warnings) && job.warnings.length > 0, 'warnings are stored on the finished job');
+    assert.match(job.warnings[0], /Terminology not preserved after retry/);
+    const jobView = app.overview().history.find((entry) => entry.id === job.id);
+    assert.deepEqual(jobView.warnings, job.warnings, 'overview exposes job warnings');
+    const doneEvent = app.overview().events.find((event) => (
+      event.kind === 'queue' && event.eventType === 'done' && event.jobId === job.id
+    ));
+    assert.ok(doneEvent);
+    assert.match(doneEvent.summary, /warning.*Terminology not preserved after retry/);
+  } finally {
+    await app.stop();
+    await mock.close();
   }
 });
 
@@ -1904,6 +1976,12 @@ test('restart quarantines a suspicious sidecar and redoes the translation', { sk
     ), true);
     const suspects = fs.readdirSync(dir).filter((name) => name.includes('.suspect-'));
     assert.equal(suspects.length, 1, 'suspicious sidecar kept aside for inspection');
+    assert.ok(app2.overview().events.some((event) => (
+      event.kind === 'queue'
+      && event.eventType === 'warning'
+      && event.jobId === jobId
+      && /Quarantined suspicious subtitle video\.ru\.srt as /.test(event.summary)
+    )), 'quarantined suspicious sidecar is recorded in queue events');
     assert.match(fs.readFileSync(sidecar, 'utf8'), /ru: /, 'translation was redone cleanly');
     assert.equal(fs.existsSync(path.join(dir, 'video.ru.2.srt')), false);
   } finally {

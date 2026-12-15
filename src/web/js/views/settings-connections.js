@@ -503,7 +503,7 @@ export function updateConnectionsEvents() {
   host.dataset.sig = sig;
   clear(host);
   if (events.length === 0) {
-    host.appendChild(h('p', { class: 'muted small' }, 'No webhook events received yet.'));
+    host.appendChild(h('p', { class: 'muted small' }, 'No webhook or integration events received yet.'));
     return;
   }
   const tbody = h('tbody', null, events.map((event) => {

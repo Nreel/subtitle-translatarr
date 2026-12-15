@@ -131,6 +131,17 @@ plain-language placeholder guide and a **How to edit the system prompt** expanda
   automatically when a backend comes online. New queued jobs are tried immediately.
   Legacy `retrySeconds` values migrate on load.
 
+### Status bar
+
+- **Notification display duration** (`statusBar.notificationSeconds`) — 1–300 seconds,
+  default **10 seconds**. Controls how long transient status-bar notifications stay visible:
+  incoming webhooks, Bazarr `scan-disk` integration results, queue events, translation
+  warnings, and UI action/error notifications. Each notification row shows a shrinking
+  countdown bar and remaining seconds; bursts queue behind the visible rows instead of
+  being dropped, and recent events already in the overview when the page loads within this
+  duration are shown too. Persistent progress/status rows (running job, library scan,
+  recovery, waiting/queued/idle states) are not affected by this setting.
+
 ### Metadata sources
 
 Select one or more providers for title metadata / context generation:
@@ -200,6 +211,7 @@ Defaults (normalized on load/save):
   },
   "output": { "format": "ass" },
   "preview": { "lines": 100 },
+  "statusBar": { "notificationSeconds": 10 },
   "queue": {
     "autoTranslate": true,
     "autoContext": true,
@@ -235,7 +247,8 @@ Defaults (normalized on load/save):
 Normalization rules include:
 
 - Language codes uppercase; source languages de-duplicated and never equal to target.
-- Output format allowed `ass` or `srt`; preview lines clamped 0–100,000.
+- Output format allowed `ass` or `srt`; preview lines clamped 0–100,000; status bar
+  notification duration clamped 1–300 seconds (default 10).
 - Queue concurrency always 1; backend check interval clamped 5–300 seconds.
 - Availability check intervals (`metadata.checkIntervalSeconds` and
   `arr.checkIntervalSeconds`) default to 300 seconds; `0` disables background checks;
