@@ -496,7 +496,8 @@ export function updateConnectionsEvents() {
   const refs = state.settingsRefs;
   if (!refs || refs.section !== 'connections' || !refs.connections || !refs.connections.eventsHost) return;
   const host = refs.connections.eventsHost;
-  const events = (state.overview && state.overview.events) || [];
+  const events = ((state.overview && state.overview.events) || [])
+    .filter((event) => ['sonarr', 'radarr', 'bazarr'].includes(event.source));
   const sig = JSON.stringify(events);
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;

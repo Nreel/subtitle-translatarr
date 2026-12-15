@@ -16,6 +16,50 @@ function liveCurrent(job) {
   return live && typeof live === 'object' && !Array.isArray(live) ? live : {};
 }
 
+/** Verify a written/recovered sidecar is readable, non-empty and contains cues. */
+function validateSubtitleOutput(filePath) {
+  if (!filePath) return { ok: false, reason: 'missing file path' };
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return { ok: false, reason: 'not a file' };
+    if (stat.size === 0) return { ok: false, reason: 'empty file' };
+    const ext = path.extname(filePath).slice(1).toLowerCase();
+    const format = ext === 'ass' || ext === 'ssa' ? 'ass' : ext === 'vtt' ? 'vtt' : ext === 'srt' ? 'srt' : null;
+    if (!format) return { ok: false, reason: 'unsupported subtitle format' };
+    const text = fs.readFileSync(filePath, 'utf8');
+    if (!text.trim()) return { ok: false, reason: 'empty file' };
+    const parsed = subtitle.parse(text, format);
+    if (!parsed || !Array.isArray(parsed.events) || parsed.events.length === 0) {
+      return { ok: false, reason: 'no subtitle cues' };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: errorText(error) };
+  }
+}
+
+function quarantineSuspiciousFile(filePath, logger) {
+  const dir = path.dirname(filePath);
+  const base = path.basename(filePath);
+  let destination = null;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const candidate = path.join(dir, `${base}.suspect-${Date.now()}-${attempt}.bak`);
+    if (!fs.existsSync(candidate)) {
+      destination = candidate;
+      break;
+    }
+  }
+  if (!destination) return null;
+  try {
+    fs.renameSync(filePath, destination);
+    logger?.warn?.(`Quarantined suspicious subtitle ${base} as ${path.basename(destination)}`);
+    return destination;
+  } catch (error) {
+    logger?.warn?.(`Could not quarantine suspicious subtitle ${base}: ${errorText(error)}`);
+    return null;
+  }
+}
+
 const {
   normalizeContextProfile,
   isContextEmpty,
@@ -27,6 +71,8 @@ const {
 } = require('./context');
 const { selectSourceTrack, hasTargetSubtitle } = require('./tracks');
 const { runTranslation } = require('./pipeline');
+const subtitle = require('./subtitle');
+const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode } = require('./lang');
 const { searchAllMetadata, fetchMetadata, mergeMetadata } = require('./metadata');
 const {
@@ -72,7 +118,9 @@ class Worker {
       waitingForBackend: false,
       lastError: null,
       currentJobId: null,
+      recovery: null,
     };
+    this.recoveryTimer = null;
     this.kickScheduled = false;
     this.pumping = false;
     this.retryTimer = null;
@@ -87,6 +135,10 @@ class Worker {
   stopAll() {
     this.closed = true;
     this.clearRetry();
+    if (this.recoveryTimer) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
     for (const { controller } of this.runningJobs.values()) {
       try {
         controller.abort();
@@ -137,6 +189,61 @@ class Worker {
     }
   }
 
+  setRecoveryState(entry, { clearAfterMs = 0 } = {}) {
+    if (this.recoveryTimer) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+    if (!entry) {
+      this.workerState.recovery = null;
+      return;
+    }
+    this.workerState.recovery = {
+      jobId: entry.jobId ?? null,
+      stage: entry.stage || 'checking',
+      jobType: entry.jobType || 'translate',
+      titleName: entry.titleName || '',
+      episodeLabel: entry.episodeLabel || null,
+      message: entry.message || null,
+      since: entry.since || new Date().toISOString(),
+    };
+    if (clearAfterMs > 0) {
+      this.recoveryTimer = setTimeout(() => {
+        this.recoveryTimer = null;
+        this.workerState.recovery = null;
+      }, clearAfterMs);
+      if (typeof this.recoveryTimer.unref === 'function') this.recoveryTimer.unref();
+    }
+  }
+
+  clearRecoveryState(jobId = null) {
+    if (jobId && this.workerState.recovery?.jobId !== jobId) return;
+    this.setRecoveryState(null);
+  }
+
+  markRecoveryRecovered(job, message) {
+    this.setRecoveryState({
+      jobId: job.id,
+      stage: 'recovered',
+      jobType: job.type,
+      titleName: job.titleName,
+      episodeLabel: job.episodeLabel || null,
+      message,
+    }, { clearAfterMs: 12_000 });
+  }
+
+  syncRecoveryState() {
+    const recovery = this.workerState.recovery;
+    if (!recovery || recovery.stage === 'recovered' || !recovery.jobId) return;
+    if (this.queue.findActive(recovery.jobId)) return;
+    const history = this.state.history.find((job) => job.id === recovery.jobId);
+    if (history && history.state === 'done') {
+      this.markRecoveryRecovered(history, 'App restarted — interrupted job finished after recheck');
+    } else {
+      this.clearRecoveryState(recovery.jobId);
+    }
+  }
+
   async pump() {
     if (this.closed || this.pumping) return;
     this.pumping = true;
@@ -148,6 +255,36 @@ class Worker {
           isTitleBlocked: (titleId) => this.queue.hasActiveContext(titleId),
         });
         if (!job) break;
+
+        const hadRecovery = Boolean(job.recovery);
+        if (hadRecovery) {
+          this.setRecoveryState({
+            jobId: job.id,
+            stage: 'checking',
+            jobType: job.type,
+            titleName: job.titleName,
+            episodeLabel: job.episodeLabel || null,
+            message: 'App restarted — rechecking the last completed step',
+          });
+        }
+        let recovered = false;
+        try {
+          recovered = await this.recoverInterruptedJob(job);
+        } catch (error) {
+          this.logger.warn?.(`job ${job.id} recovery check failed: ${errorText(error)}`);
+        }
+        if (this.closed) break;
+        if (recovered) continue;
+        if (hadRecovery) {
+          this.setRecoveryState({
+            jobId: job.id,
+            stage: 'redoing',
+            jobType: job.type,
+            titleName: job.titleName,
+            episodeLabel: job.episodeLabel || null,
+            message: 'App restarted — last step incomplete or suspicious; redoing the job',
+          });
+        }
 
         let resolved;
         try {
@@ -195,6 +332,13 @@ class Worker {
             if (this.workerState.currentJobId === job.id) {
               this.workerState.currentJobId = [...this.runningJobs.keys()][0] ?? null;
             }
+            if (this.workerState.recovery?.jobId === job.id) {
+              if (job.state === 'done') {
+                this.markRecoveryRecovered(job, 'App restarted — interrupted job finished after recheck');
+              } else if (job.state !== 'queued') {
+                this.clearRecoveryState(job.id);
+              }
+            }
             this.kick();
           });
       }
@@ -216,6 +360,9 @@ class Worker {
     const state = job.cancelState === 'skipped' ? 'skipped' : 'cancelled';
     const reason = job.cancelReason
       || (state === 'cancelled' ? 'Cancelled by user' : 'Skipped');
+    if (job.type === 'translate' && job.filePath) {
+      cleanupMediaTempFiles(path.dirname(job.filePath));
+    }
     this.queue.finish(job.id, {
       state,
       reason,
@@ -235,6 +382,25 @@ class Worker {
       // A graceful shutdown/deploy interruption must leave the job as running
       // so StateStore.load puts it back into the queue on the next start.
       if (this.closed) return;
+      // If the last step (output file or context write) already completed
+      // before a cancel/abort raced in, finish the job instead of cancelling it
+      // with untracked output on disk.
+      if (outcome && (outcome.outputPath || outcome.committed)) {
+        this.pool.markSuccess(backend.id);
+        this.queue.finish(job.id, {
+          state: 'done',
+          outputPath: outcome.outputPath ?? null,
+          progress: {
+            phase: 'done',
+            percent: 100,
+            message: outcome.recovered
+              ? (job.type === 'context' ? 'Context recovered after restart' : 'Translation recovered after restart')
+              : (job.type === 'context' ? 'Context generated' : 'Translation complete'),
+          },
+        });
+        this.workerState.lastError = null;
+        return;
+      }
       if (controller.signal.aborted || job.cancelRequested) {
         this.settleCancelled(job);
         return;
@@ -294,6 +460,152 @@ class Worker {
     return error;
   }
 
+  markFileTargetPresent(file, title) {
+    file.hasTargetSub = true;
+    file.selectedTrackId = null;
+    file.selectedSource = null;
+    file.selectionReason = 'target-subtitle-present';
+    if (title) title.updatedAt = new Date().toISOString();
+  }
+
+  /**
+   * Re-check disk state after an interruption or before translating: clean
+   * temp leftovers, reprobe if the media changed, validate target sidecars
+   * (quarantining suspicious/corrupt ones so work is redone), and report
+   * whether a completed target subtitle already exists.
+   */
+  async recheckFileOutput({ file, targetLang }) {
+    cleanupMediaTempFiles(path.dirname(file.path));
+    let stat = null;
+    try {
+      stat = fs.statSync(file.path);
+    } catch {
+      stat = null;
+    }
+    const changed = Boolean(stat) && (
+      file.mtimeMs == null || file.size == null
+      || Math.abs(Number(stat.mtimeMs) - Number(file.mtimeMs)) > 0.5
+      || Number(stat.size) !== Number(file.size)
+    );
+    if (changed) await this.library.reprobeFile(file);
+
+    const sidecars = typeof this.library.findTargetSidecarsOnDisk === 'function'
+      ? (this.library.findTargetSidecarsOnDisk(file.path, targetLang) || [])
+      : (this.library.hasTargetSidecarOnDisk?.(file.path, targetLang) ? [null] : []);
+    let validSidecar = null;
+    let quarantined = false;
+    for (const sidecarPath of sidecars) {
+      if (!sidecarPath) {
+        validSidecar = '';
+        continue;
+      }
+      const check = validateSubtitleOutput(sidecarPath);
+      if (check.ok) {
+        if (!validSidecar) validSidecar = sidecarPath;
+      } else if (quarantineSuspiciousFile(sidecarPath, this.logger)) {
+        quarantined = true;
+      }
+    }
+    if (quarantined) await this.library.reprobeFile(file);
+    if (validSidecar !== null) {
+      await this.library.reprobeFile(file);
+      return { present: true, outputPath: validSidecar || file.path, source: 'sidecar' };
+    }
+    if (hasTargetSubtitle(file.tracks, targetLang)) {
+      return { present: true, outputPath: file.path, source: 'embedded' };
+    }
+    return { present: false, outputPath: null, source: null };
+  }
+
+  recoverContextOutput(job) {
+    if (!job || !job.recovery) return false;
+    const title = this.state.titles[job.titleId];
+    if (!title) return false;
+    const targetLang = this.settings.getLanguageProfile().targetLang;
+    if (!targetLang) return false;
+    const seasonNumber = title.kind === 'movie' ? null : normalizeSeasonNumber(job.seasonNumber);
+    const record = title.contexts?.[seasonKeyFor(seasonNumber)];
+    if (!record || typeof record !== 'object' || !record.profile) return false;
+    const normalized = normalizeContextProfile(record.profile);
+    if (isContextEmpty(normalized)) return false;
+    if (normalized.targetLang
+      && String(normalized.targetLang).toUpperCase() !== String(targetLang).toUpperCase()) {
+      return false;
+    }
+    const generatedMs = Date.parse(record.generatedAt || record.updatedAt || '');
+    const startedMs = Date.parse(job.recovery.startedAt || '');
+    if (Number.isFinite(generatedMs) && Number.isFinite(startedMs) && generatedMs + 1000 < startedMs) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Before needing a backend, finish jobs whose last step already committed. */
+  async recoverInterruptedJob(job) {
+    if (!job || !job.recovery) return false;
+    if (job.type === 'context') {
+      if (!this.recoverContextOutput(job)) return false;
+      this.persistNow();
+      this.markRecoveryRecovered(job, 'App restarted — context was already committed');
+      this.queue.finish(job.id, {
+        state: 'done',
+        progress: { phase: 'done', percent: 100, message: 'Recovered context after restart' },
+      });
+      return true;
+    }
+    if (job.type !== 'translate') return false;
+
+    const title = this.state.titles[job.titleId];
+    if (!title) {
+      this.clearRecoveryState(job.id);
+      this.queue.finish(job.id, {
+        state: 'skipped',
+        reason: 'Title no longer exists',
+        progress: { phase: 'skipped', percent: null, message: 'Title no longer exists' },
+      });
+      return true;
+    }
+    const file = Object.values(title.files || {}).find((entry) => entry.path === job.filePath);
+    if (!file) {
+      this.clearRecoveryState(job.id);
+      this.queue.finish(job.id, {
+        state: 'skipped',
+        reason: 'File is no longer part of the library',
+        progress: { phase: 'skipped', percent: null, message: 'File is no longer part of the library' },
+      });
+      return true;
+    }
+    const targetLang = this.settings.getLanguageProfile().targetLang;
+    if (!targetLang) return false;
+    if (!file.exists) {
+      await this.library.reprobeFile(file);
+      if (!file.exists) {
+        this.clearRecoveryState(job.id);
+        this.queue.finish(job.id, {
+          state: 'skipped',
+          reason: 'Media file is missing on disk',
+          progress: { phase: 'skipped', percent: null, message: 'Media file is missing on disk' },
+        });
+        return true;
+      }
+    }
+    const found = await this.recheckFileOutput({ file, targetLang });
+    if (!found.present) {
+      this.persistNow();
+      return false;
+    }
+    this.markFileTargetPresent(file, title);
+    this.persistNow();
+    this.triggerBazarrScan(title);
+    this.markRecoveryRecovered(job, `App restarted — ${found.source === 'sidecar' ? 'sidecar' : 'embedded subtitle'} was already complete`);
+    this.queue.finish(job.id, {
+      state: 'done',
+      outputPath: found.outputPath,
+      progress: { phase: 'done', percent: 100, message: 'Recovered completed output after restart' },
+    });
+    return true;
+  }
+
   /** Fire-and-forget Bazarr scan notification; failures never fail the job. */
   triggerBazarrScan(title) {
     if (typeof this.notifyBazarr !== 'function') return;
@@ -318,6 +630,10 @@ class Worker {
     const seasonLabel = title.kind === 'movie'
       ? seasonLabelFor(null, title.kind)
       : (job.seasonLabel || seasonLabelFor(seasonNumber, title.kind));
+
+    if (job.recovery && this.recoverContextOutput(job)) {
+      return { outputPath: null, committed: true, recovered: true };
+    }
 
     this.queue.setProgress(job, {
       phase: 'preparing',
@@ -476,7 +792,7 @@ class Worker {
       percent: 100,
       message: `${seasonLabel} context generated`,
     });
-    return { outputPath: null };
+    return { outputPath: null, committed: true };
   }
 
   async runTranslateJob(job, resolved, controller) {
@@ -492,13 +808,14 @@ class Worker {
       await this.library.reprobeFile(file);
       if (!file.exists) return { skip: true, reason: 'Media file is missing on disk' };
     }
-    if (hasTargetSubtitle(file.tracks, targetLang) || this.library.hasTargetSidecarOnDisk(file.path, targetLang)) {
-      await this.library.reprobeFile(file);
-      file.hasTargetSub = true;
-      file.selectedTrackId = null;
-      file.selectedSource = null;
-      file.selectionReason = 'target-subtitle-present';
+    const preflight = await this.recheckFileOutput({ file, targetLang });
+    if (preflight.present) {
+      this.markFileTargetPresent(file, title);
       this.persistNow();
+      if (job.recovery) {
+        this.triggerBazarrScan(title);
+        return { outputPath: preflight.outputPath, recovered: true };
+      }
       return { skip: true, reason: 'Target-language subtitle is already present' };
     }
 
@@ -658,33 +975,39 @@ class Worker {
       throw error;
     }
 
-    if (signal.aborted || result?.cancelled) throw this.cancellationError();
-
-    if (Array.isArray(result?.results) && result.results.length > 0) {
-      const outputPath = result.results[0].target;
+    const resultItems = Array.isArray(result?.results) ? result.results : [];
+    if (resultItems.length > 0) {
+      const outputPath = resultItems[0].target;
+      const normalizedOutput = normalizePath(outputPath);
+      // Never mark a job done on a suspicious output file: a truncated/empty
+      // sidecar is removed so the next attempt can redo cleanly.
+      if (normalizedOutput === expectedOutputPath) {
+        const validation = validateSubtitleOutput(outputPath);
+        if (!validation.ok) {
+          try {
+            fs.rmSync(outputPath, { force: true });
+          } catch {
+            // best-effort cleanup
+          }
+          if (signal.aborted || result?.cancelled) throw this.cancellationError();
+          throw new Error(`Written subtitle failed verification (${validation.reason})`);
+        }
+      }
       // If a target-language sidecar appeared while we were translating, the
       // pipeline picked a suffixed name; drop our duplicate and treat as done.
-      if (normalizePath(outputPath) !== expectedOutputPath) {
+      if (normalizedOutput !== expectedOutputPath) {
         try {
           fs.rmSync(outputPath, { force: true });
         } catch {
           // best-effort cleanup
         }
         await this.library.reprobeFile(file);
-        file.hasTargetSub = hasTargetSubtitle(file.tracks, targetLang)
-          || this.library.hasTargetSidecarOnDisk(file.path, targetLang);
-        file.selectedTrackId = null;
-        file.selectedSource = null;
-        file.selectionReason = 'target-subtitle-present';
+        this.markFileTargetPresent(file, title);
         this.persistNow();
         return { skip: true, reason: 'Target-language subtitle is already present' };
       }
       await this.library.reprobeFile(file);
-      file.hasTargetSub = true;
-      file.selectedTrackId = null;
-      file.selectedSource = null;
-      file.selectionReason = 'target-subtitle-present';
-      title.updatedAt = new Date().toISOString();
+      this.markFileTargetPresent(file, title);
       if (Array.isArray(result.warnings) && result.warnings.length > 0) {
         this.logger.warn?.(
           `translation warnings for ${job.episodeLabel || path.basename(file.path)}: `
@@ -698,8 +1021,13 @@ class Worker {
         message: 'Translation complete',
       });
       this.triggerBazarrScan(title);
-      return { outputPath };
+      // If cancellation raced in after the atomic rename, the last step is
+      // actually complete: finish the job rather than reporting cancelled with
+      // an untracked output file.
+      return { outputPath, completedAfterCancel: Boolean(signal.aborted || result?.cancelled) };
     }
+
+    if (signal.aborted || result?.cancelled) throw this.cancellationError();
 
     const errorMessage = result?.errors?.[0]?.message
       || translateError?.message

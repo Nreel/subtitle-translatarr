@@ -113,7 +113,7 @@ function unsupportedReason(track) {
   return null;
 }
 
-async function extractAssText(track, tools, signal) {
+async function extractAssText(track, tools, signal, cacheDir = null) {
   if (signal?.aborted) throw createCancelledError();
   if (track.source === 'sidecar') {
     try {
@@ -123,10 +123,20 @@ async function extractAssText(track, tools, signal) {
     }
   }
   if (!tools?.ffmpeg) return null;
-  const temp = path.join(
-    os.tmpdir(),
-    `translatarr-dialogue-${process.pid}-${crypto.randomBytes(6).toString('hex')}.ass`,
-  );
+  let temp;
+  if (cacheDir) {
+    try {
+      fs.mkdirSync(cacheDir, { recursive: true });
+      temp = path.join(cacheDir, `dialogue-${crypto.randomBytes(8).toString('hex')}.ass`);
+    } catch {
+      temp = path.join(os.tmpdir(), `translatarr-dialogue-${process.pid}-${crypto.randomBytes(6).toString('hex')}.ass`);
+    }
+  } else {
+    temp = path.join(
+      os.tmpdir(),
+      `translatarr-dialogue-${process.pid}-${crypto.randomBytes(6).toString('hex')}.ass`,
+    );
+  }
   try {
     await extractStream(track.videoPath, track, temp, tools, { signal });
     return fs.readFileSync(temp, 'utf8');
@@ -144,7 +154,6 @@ async function extractAssText(track, tools, signal) {
  * and dialogue extraction failures are ignored.
  */
 async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialogue = true } = {}) {
-  void cacheDir;
   if (signal?.aborted) throw createCancelledError();
   const stat = fs.statSync(videoPath);
   const fileName = path.basename(videoPath);
@@ -249,7 +258,7 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
     if (!inspectDialogue) continue;
     if (track.format !== 'ass' || !track.translatable) continue;
     try {
-      const text = await extractAssText(track, tools, signal);
+      const text = await extractAssText(track, tools, signal, cacheDir);
       if (text !== null) track.dialogue = detectAssDialogue(text);
     } catch (error) {
       if (isCancelledError(error, signal)) throw error;

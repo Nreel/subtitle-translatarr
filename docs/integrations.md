@@ -9,8 +9,13 @@ The app integrates with Sonarr, Radarr, and Bazarr through two complementary pat
 
 Webhook processing is asynchronous: the HTTP endpoint validates the token/payload, records
 acceptance, returns `200`, and chains processing serially in arrival order. Each webhook is
-recorded in `state.events` (up to 100) with source, event type, summary, warnings, and
-success/error.
+recorded in `state.events` (up to 100) with source, event type, summary of what it changed
+(synced/deleted titles and files, queued/updated/stopped/removed jobs), warnings, and
+success/error. Queue transitions (`queued`, `started`, `done`, `failed`, `cancelled`,
+`skipped`, `requeued`, etc.) are recorded in the same event feed. Webhooks appear in
+**Settings → Connections → Recent events** and in the **Queue → History** event table
+alongside queue changes; the status bar shows transient rows for new webhook and queue
+events with source, time, and outcome.
 
 ## Webhook endpoints and tokens
 

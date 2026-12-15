@@ -48,9 +48,9 @@ export function formatMetadata(metadata) {
   return String(metadata);
 }
 
-function infoItem(label, value) {
+function infoItem(label, value, className) {
   const text = value === null || value === undefined || value === '' ? '—' : String(value);
-  return h('div', { class: 'info-item' }, h('dt', null, label), h('dd', null, text));
+  return h('div', { class: `info-item${className ? ` ${className}` : ''}` }, h('dt', null, label), h('dd', null, text));
 }
 
 function contextSeasonJob(options, season) {
@@ -182,8 +182,8 @@ export function buildContextPanel(detail, onEdit, options = {}) {
 
   panel.appendChild(h('div', { class: 'context-block' },
     h('h3', null, 'Story'),
-    h('dl', { class: 'info-grid' },
-      infoItem('Synopsis', profile.synopsis),
+    h('dl', { class: 'info-grid story-grid' },
+      infoItem('Synopsis', profile.synopsis, 'info-wide'),
       infoItem('Genre', profile.genre),
       infoItem('Tone', profile.tone),
       infoItem('Setting', profile.setting),
@@ -209,7 +209,7 @@ export function buildContextPanel(detail, onEdit, options = {}) {
   if (characters.length === 0) {
     charBlock.appendChild(h('p', { class: 'muted small' }, 'No characters defined.'));
   } else {
-    const table = h('table', { class: 'table' },
+    const table = h('table', { class: 'table context-table' },
       h('thead', null, h('tr', null,
         ['Character', 'Target', 'Gender', 'Role', 'Relations', 'Speech', 'Notes'].map((label) => h('th', { scope: 'col' }, label)))),
       h('tbody', null, characters.map((character) => h('tr', null,
@@ -229,7 +229,7 @@ export function buildContextPanel(detail, onEdit, options = {}) {
   if (glossary.length === 0) {
     glossaryBlock.appendChild(h('p', { class: 'muted small' }, 'No glossary entries.'));
   } else {
-    const table = h('table', { class: 'table' },
+    const table = h('table', { class: 'table context-table' },
       h('thead', null, h('tr', null,
         ['Source', 'Target', 'Preserve', 'Case sensitive'].map((label) => h('th', { scope: 'col' }, label)))),
       h('tbody', null, glossary.map((entry) => h('tr', null,

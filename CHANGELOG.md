@@ -2,6 +2,40 @@
 
 Versions follow semver.
 
+## 2.4.0
+
+- **Settings search** — the Settings page now has a global search box that indexes every
+  setting across Language profile, Backends (including per-backend Translation and
+  Context / glossary sampling fields), Queue, Metadata providers/credentials, Connections
+  (webhooks, Arr API connections, path mappings), and Account. Results show section and
+  context, support keyboard navigation, and jump to the right tab/model tab with the field
+  focused and highlighted; drafts are collected before indexing so unsaved edits are kept.
+- **Backend temperature control** — the fixed Sampling select was replaced by a numeric
+  Temperature field (`0–1`, model default when blank) in the Advanced sampling panel for
+  both Translation and Context / glossary tabs.
+- **Crash/cancel recovery hardening** — interrupted translation/context jobs now carry
+  recovery metadata on restart. The worker rechecks the last completed step before asking
+  a backend: valid committed sidecars/embedded subtitles or context finish the job as
+  `done`, changed media is reprobed so embeddings are not duplicated, and empty/unreadable
+  target sidecars are quarantined as `*.suspect-*.bak` and redone. Sidecar/embed writes
+  validate written data and check cancellation before commit; stale sidecar, embed,
+  mux-probe, extraction-cache (`DATA_DIR/cache`), and atomic state/settings temp files are
+  cleaned at startup and before output writes, and extraction temps can no longer be
+  mistaken for subtitle tracks. Cancellation racing after a committed output/context now
+  finishes the job properly instead of leaving untracked files.
+- **Status bar recovery/activity states + queue history** — the status bar shows
+  `Recovering` / `Redoing` / `Recovered` rows after an unexpected restart, plus transient
+  rows for webhook triggers (source, event type, outcome, timestamp) and every queue
+  transition (`queued`, `started`, `requeued`, `updated`, `cancelling`, `done`, `failed`,
+  `cancelled`, `skipped`). Webhook summary events now include what they changed
+  (title/file sync, queued/updated/stopped/removed jobs) and are listed with queue changes
+  in a new **Queue → History → Webhooks & queue events** table; Connections recent events
+  remains webhook-only.
+- **Context/glossary layout polish** — the Story block now renders the synopsis full-width
+  with a readable line cap and puts Genre/Tone/Setting/Notes in a balanced 4-column row
+  (2 columns at ≤860px, stacked on mobile). Characters/Glossary tables wrap at word
+  boundaries with comfortable line spacing and bold first-column terms.
+
 ## 2.3.0
 
 - **Per-season context/glossary** — context profiles, characters, glossaries and

@@ -5,6 +5,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const subtitle = require('./subtitle');
+const { isInternalTempFile } = require('./temp');
 
 const IMAGE_CODECS = new Set([
   'hdmv_pgs_subtitle',
@@ -41,7 +42,7 @@ const CONTAINERS = {
 const VIDEO_EXTENSIONS = ['mkv', 'webm', 'mp4', 'm4v', 'mov', 'avi', 'mpg', 'mpeg', 'ts', 'm2ts', 'ogv', 'flv', 'wmv', '3gp'];
 
 function isVideoFile(fileName) {
-  if (/\.subtitle-translator-\d+-/i.test(String(fileName))) return false;
+  if (isInternalTempFile(fileName)) return false;
   return VIDEO_EXTENSIONS.includes(path.extname(fileName).slice(1).toLowerCase());
 }
 

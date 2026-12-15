@@ -51,8 +51,8 @@ Startup:
 1. Load settings/state; seed first-run credentials, session secret, and per-source webhook
    tokens if missing.
 2. Resolve ffmpeg/ffprobe (`FFMPEG_PATH` or PATH).
-3. Clean up stale temp files left by a killed process (sidecar/embed/extraction and
-   settings/state atomic temp files).
+3. Clean up stale temp files left by a killed process (sidecar/embed/mux-probe temps,
+   `DATA_DIR/cache` extraction temps, and settings/state atomic temp files).
 4. Evaluate every known title against the current language profile (recompute target-sub
    detection, track selection, and queue adaptation).
 5. Kick the worker.
@@ -62,8 +62,9 @@ Startup:
 Shutdown (`SIGINT`/`SIGTERM`): aborts the active job and file scan, waits up to ~2 seconds
 for already-accepted webhook events to finish, and persists state. Running jobs are left
 as `running` in the state file; on next load `StateStore` converts them back to `queued`
-so they resume. In-flight media writes are atomic (temp file + rename), so interruption
-cannot leave a truncated output.
+with recovery metadata so the worker rechecks the last completed step before resuming or
+redoing it. In-flight media writes are atomic (temp file + rename), so interruption cannot
+leave a truncated output; unexplainable/empty target sidecars are quarantined and redone.
 
 ## Core modules
 
@@ -160,7 +161,8 @@ Top-level shape:
   language `{ code, tag, origin }`, title, dialogue hint, translatable flag/reason.
 - `queue` holds active jobs (`queued`/`running` with cancel flags and `progress`); history
   holds completed/cancelled/skipped/failed jobs up to 200.
-- `events` records recent webhook/activity summaries (up to 100).
+- `events` records recent webhook and queue-change summaries (up to 100): kind, source,
+  event type, summary/outcome, ok/error, and optional job id.
 - Writes are atomic temp + rename.
 
 ## Security model

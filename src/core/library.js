@@ -68,7 +68,7 @@ function resolveSeasonNumber(title, seasonNumber) {
  * detection and queue adaptation based on the language profile.
  */
 class Library {
-  constructor({ settings, state, queue, tools, logger = console, persistNow = () => {}, kick = () => {} }) {
+  constructor({ settings, state, queue, tools, logger = console, persistNow = () => {}, kick = () => {}, cacheDir = null }) {
     this.settings = settings;
     this.state = state;
     this.queue = queue;
@@ -76,6 +76,7 @@ class Library {
     this.logger = logger;
     this.persistNow = persistNow;
     this.kick = kick;
+    this.cacheDir = cacheDir;
   }
 
   // ---------------------------------------------------------------------------
@@ -275,7 +276,7 @@ class Library {
 
     if (file.exists) {
       try {
-        const probed = await probeVideoFile(mappedPath, this.tools, { inspectDialogue });
+        const probed = await probeVideoFile(mappedPath, this.tools, { inspectDialogue, cacheDir: this.cacheDir });
         file.tracks = probed.tracks;
         file.mtimeMs = probed.mtimeMs;
         file.size = probed.size;
@@ -311,7 +312,7 @@ class Library {
     try {
       const stat = fs.statSync(file.path);
       if (!stat.isFile()) throw new Error('not a regular file');
-      const probed = await probeVideoFile(file.path, this.tools, { inspectDialogue: false, signal });
+      const probed = await probeVideoFile(file.path, this.tools, { inspectDialogue: false, signal, cacheDir: this.cacheDir });
       snapshot = {
         exists: true,
         tracks: probed.tracks,
@@ -379,7 +380,7 @@ class Library {
       const stat = fs.statSync(file.path);
       if (!stat.isFile()) throw new Error('not a regular file');
       file.exists = true;
-      const probed = await probeVideoFile(file.path, this.tools);
+      const probed = await probeVideoFile(file.path, this.tools, { cacheDir: this.cacheDir });
       file.tracks = probed.tracks;
       file.mtimeMs = probed.mtimeMs;
       file.size = probed.size;
@@ -593,26 +594,33 @@ class Library {
     return 1;
   }
 
-  hasTargetSidecarOnDisk(videoPath, targetLang) {
+  findTargetSidecarsOnDisk(videoPath, targetLang) {
     const targetKey = languageProfileKey(String(targetLang ?? '').trim());
-    if (!targetKey) return false;
+    if (!targetKey) return [];
     const dir = path.dirname(videoPath);
     const base = path.basename(videoPath, path.extname(videoPath));
     let siblings = [];
     try {
       siblings = fs.readdirSync(dir);
     } catch {
-      return false;
+      return [];
     }
+    const matches = [];
     for (const name of siblings) {
       if (!isSidecarOf(name, base)) continue;
       const ext = path.extname(name).slice(1).toLowerCase();
       if (!SUBTITLE_EXTENSIONS.has(ext)) continue;
       const token = sidecarLanguageToken(name, base);
       const mapped = fromTag(token, { extended: true });
-      if (mapped?.code && languageProfileKey(mapped.code) === targetKey) return true;
+      if (mapped?.code && languageProfileKey(mapped.code) === targetKey) {
+        matches.push(path.join(dir, name));
+      }
     }
-    return false;
+    return matches;
+  }
+
+  hasTargetSidecarOnDisk(videoPath, targetLang) {
+    return this.findTargetSidecarsOnDisk(videoPath, targetLang).length > 0;
   }
 
   // ---------------------------------------------------------------------------

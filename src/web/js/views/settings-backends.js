@@ -157,22 +157,6 @@ function backendDraftPayload(ui) {
   return payload;
 }
 
-function temperatureOptions(current) {
-  const options = [
-    { value: '', label: "Model's default" },
-    { value: '0', label: '0 — same wording every run' },
-    { value: '0.2', label: '0.2 — low' },
-    { value: '0.4', label: '0.4 — looser phrasing' },
-    { value: '0.7', label: '0.7 — creative' },
-    { value: '1', label: '1 — maximum variation' },
-  ];
-  const currentText = current == null ? '' : String(current);
-  if (currentText !== '' && !options.some((option) => option.value === currentText)) {
-    options.push({ value: currentText, label: `${currentText} — custom` });
-  }
-  return options;
-}
-
 function contextTokenOptions(current) {
   const options = CONTEXT_TOKEN_OPTIONS.slice();
   const currentText = current == null ? '' : String(current);
@@ -200,14 +184,6 @@ function modelPresetFor(model) {
   return null;
 }
 
-function setTemperatureSelect(select, value) {
-  const text = value == null ? '' : String(value);
-  if (!Array.from(select.options).some((option) => option.value === text)) {
-    select.appendChild(h('option', { value: text }, `${text} — custom`));
-  }
-  select.value = text;
-}
-
 function setNumberInput(input, value) {
   input.value = value == null ? '' : String(value);
 }
@@ -218,11 +194,11 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
   const prefix = `backend-${ui.uid}-${tab}`;
   const fieldId = (name) => `${prefix}-${name}`;
 
-  const temperatureSelect = makeSelect(
-    temperatureOptions(settings.temperature),
-    settings.temperature == null ? '' : String(settings.temperature),
-    { id: fieldId('temperature'), class: 'input', 'data-field': 'temperature' },
-  );
+  const temperatureInput = h('input', {
+    type: 'number', id: fieldId('temperature'), class: 'input', 'data-field': 'temperature',
+    min: 0, max: 1, step: '0.01', placeholder: "Model's default",
+    value: settings.temperature == null ? '' : settings.temperature,
+  });
   const reasoningSelect = makeSelect([
     { value: 'off', label: 'Off — default (fastest)' },
     { value: 'low', label: 'Low — some deliberation' },
@@ -269,7 +245,7 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
 
   const applyValues = (values) => {
     const v = values || {};
-    setTemperatureSelect(temperatureSelect, v.temperature);
+    setNumberInput(temperatureInput, v.temperature);
     setNumberInput(topPInput, v.topP);
     setNumberInput(topKInput, v.topK);
     setNumberInput(presencePenaltyInput, v.presencePenalty);
@@ -326,15 +302,15 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
     dataset: { modelPanel: tab },
   },
   h('div', { class: 'form-grid' },
-    fieldWrap('Sampling', temperatureSelect, {
-      hint: "Model's default lets the provider use its own preset; a value overrides it per request.",
-    }),
     fieldWrap('Thinking', reasoningSelect, {
       hint: 'Thinking roughly doubles tokens per batch and does not fix dropped lines.',
     })),
   h('details', { class: 'sampling-details', open: true },
     h('summary', null, 'Advanced sampling'),
     h('div', { class: 'form-grid sampling-grid' },
+      fieldWrap('Temperature', temperatureInput, {
+        hint: "Model's default lets the provider use its own preset; 0–1 overrides it per request.",
+      }),
       fieldWrap('Top P', topPInput),
       fieldWrap('Top K', topKInput),
       fieldWrap('Presence penalty', presencePenaltyInput),

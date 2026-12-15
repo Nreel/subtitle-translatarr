@@ -1,6 +1,9 @@
 # Configuration
 
 Settings are managed in the web UI (**Settings**) and persisted in `DATA_DIR/settings.json`.
+The **Search settings…** box on the Settings page searches every setting across all tabs
+(including per-backend and metadata-provider fields); selecting a result switches to the
+right tab, expands the relevant backend model tab, scrolls to the setting, and highlights it.
 Secrets (backend API keys, Arr/Bazarr API keys, metadata credentials) are stored in that
 file; the browser only receives redacted snapshots (`hasApiKey` flags, webhook URLs).
 
@@ -78,12 +81,10 @@ History lines, Max lines per request, Context budget) and two model-settings tab
 
 Each tab provides:
 
-- **Sampling** select (`Model's default`, 0, 0.2, 0.4, 0.7, 1; saved custom values remain
-  selectable).
 - **Thinking** select (`Off — default (fastest)`, `Low — some deliberation`,
   `Provider default`).
-- **Advanced sampling** details: Top P, Top K, Presence penalty, Frequency penalty, Seed,
-  Extra JSON.
+- **Advanced sampling** details: Temperature (`Model's default` or 0–1), Top P, Top K,
+  Presence penalty, Frequency penalty, Seed, Extra JSON.
 - **Translation preset** / **Context/glossary preset** — sets temperature `0.2`, top_p
   `0.95`, clears top_k/penalties/seed/extra JSON; if the current model matches a built-in
   model preset (Gemma 4), the model preset is applied instead.

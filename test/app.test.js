@@ -116,6 +116,11 @@ test('webhook Download queues context + translation, runs in order and writes th
       backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const events = app.overview().events;
+    const hookEvent = events.find((event) => event.kind === 'webhook' && event.source === 'sonarr');
+    assert.ok(hookEvent, 'webhook event recorded with source');
+    assert.match(hookEvent.summary, /queued 1 translation/, 'webhook event reports what it did');
+    assert.ok(events.some((event) => event.kind === 'queue' && event.eventType === 'queued'), 'queue changes are recorded');
 
     const titleId = 'sonarr:101';
     const title = app.titleView(titleId);
@@ -1787,6 +1792,199 @@ test('restart during an active translation fetch requeues and finishes the job c
   }
 });
 
+test('restart finishes an interrupted translation when a valid sidecar was already committed', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-recover-sidecar-');
+  const { video } = await makeVideoFixtures(dir);
+  const offlineUrl = await closedBackendUrl();
+  const dataDir = path.join(dir, 'data');
+  let app1 = makeApp(dir);
+  let app2 = null;
+  try {
+    await app1.updateSettings(baseSettings({
+      output: { format: 'srt' },
+      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Offline', baseUrl: offlineUrl }],
+    }));
+    await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    assert.equal(await app1.waitFor(
+      () => app1.state.queue.length === 1 && app1.worker.workerState.waitingForBackend === true,
+      { timeoutMs: 10_000 },
+    ), true);
+    const jobId = app1.state.queue[0].id;
+    await app1.stop();
+    app1 = null;
+
+    const statePath = path.join(dataDir, 'state.json');
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const job = raw.queue.find((entry) => entry.id === jobId);
+    assert.ok(job);
+    job.state = 'running';
+    job.startedAt = new Date().toISOString();
+    job.progress = { ...job.progress, phase: 'writing', message: 'writing subtitle files' };
+    const sidecar = path.join(dir, 'video.ru.srt');
+    fs.writeFileSync(sidecar, '1\n00:00:01,000 --> 00:00:02,000\nru: Recovered output\n', 'utf8');
+    const staleTemp = path.join(dir, 'video.ru.srt.subtitle-translator-99-abcdef12.tmp');
+    fs.writeFileSync(staleTemp, 'partial write', 'utf8');
+    fs.writeFileSync(statePath, JSON.stringify(raw, null, 2));
+
+    app2 = new App({
+      dataDir,
+      env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+      tools,
+      fetchImpl: localOnlyFetch,
+      logger: silentLogger,
+    });
+    app2.start();
+    assert.equal(await app2.waitFor(
+      () => app2.state.queue.length === 0
+        && app2.state.history.some((entry) => entry.id === jobId && entry.state === 'done'),
+      { timeoutMs: 10_000 },
+    ), true);
+    const finished = app2.state.history.find((entry) => entry.id === jobId);
+    assert.match(finished.outputPath, /video\.ru\.srt$/);
+    assert.equal(fs.existsSync(staleTemp), false, 'stale sidecar temp removed');
+    assert.equal(fs.existsSync(path.join(dir, 'video.ru.2.srt')), false, 'no duplicate sidecar created');
+    assert.match(fs.readFileSync(sidecar, 'utf8'), /Recovered output/);
+    assert.equal(app2.titleView('sonarr:101').files[0].hasTargetSub, true);
+  } finally {
+    if (app2) await app2.stop();
+    else if (app1) await app1.stop();
+  }
+});
+
+test('restart quarantines a suspicious sidecar and redoes the translation', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-recover-suspect-');
+  const { video } = await makeVideoFixtures(dir);
+  const offlineUrl = await closedBackendUrl();
+  const dataDir = path.join(dir, 'data');
+  const mock = await startMockLmStudio({ catalogue: false });
+  let app1 = makeApp(dir);
+  let app2 = null;
+  try {
+    await app1.updateSettings(baseSettings({
+      output: { format: 'srt' },
+      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Offline', baseUrl: offlineUrl }],
+    }));
+    await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    assert.equal(await app1.waitFor(
+      () => app1.state.queue.length === 1 && app1.worker.workerState.waitingForBackend === true,
+      { timeoutMs: 10_000 },
+    ), true);
+    const jobId = app1.state.queue[0].id;
+    await app1.stop();
+    app1 = null;
+
+    const statePath = path.join(dataDir, 'state.json');
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const job = raw.queue.find((entry) => entry.id === jobId);
+    assert.ok(job);
+    job.state = 'running';
+    job.startedAt = new Date().toISOString();
+    job.progress = { ...job.progress, phase: 'working', message: 'writing subtitle files' };
+    const sidecar = path.join(dir, 'video.ru.srt');
+    fs.writeFileSync(sidecar, '', 'utf8');
+    fs.writeFileSync(statePath, JSON.stringify(raw, null, 2));
+
+    app2 = new App({
+      dataDir,
+      env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+      tools,
+      fetchImpl: localOnlyFetch,
+      logger: silentLogger,
+    });
+    await app2.updateSettings({
+      backends: [{ name: 'Online', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b' }],
+    });
+    app2.start();
+    assert.equal(await app2.waitFor(
+      () => app2.state.queue.length === 0
+        && app2.state.history.some((entry) => entry.id === jobId && entry.state === 'done'),
+      { timeoutMs: 25_000 },
+    ), true);
+    const suspects = fs.readdirSync(dir).filter((name) => name.includes('.suspect-'));
+    assert.equal(suspects.length, 1, 'suspicious sidecar kept aside for inspection');
+    assert.match(fs.readFileSync(sidecar, 'utf8'), /ru: /, 'translation was redone cleanly');
+    assert.equal(fs.existsSync(path.join(dir, 'video.ru.2.srt')), false);
+  } finally {
+    if (app2) await app2.stop();
+    else if (app1) await app1.stop();
+    await mock.close();
+  }
+});
+
+test('restart finishes an interrupted context job when the profile was already committed', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-recover-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const offlineUrl = await closedBackendUrl();
+  const dataDir = path.join(dir, 'data');
+  let app1 = makeApp(dir);
+  let app2 = null;
+  try {
+    await app1.updateSettings(baseSettings({
+      output: { format: 'srt' },
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Offline', baseUrl: offlineUrl }],
+    }));
+    await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    const { jobId } = app1.queueContext(titleId);
+    await app1.stop();
+    app1 = null;
+
+    const statePath = path.join(dataDir, 'state.json');
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const job = raw.queue.find((entry) => entry.id === jobId);
+    assert.ok(job);
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
+    const generatedAt = new Date().toISOString();
+    job.state = 'running';
+    job.startedAt = startedAt;
+    job.progress = { ...job.progress, phase: 'model', message: 'Generating context' };
+    const seasonKey = job.seasonNumber === null || job.seasonNumber === undefined ? 'default' : String(job.seasonNumber);
+    raw.titles[titleId].contexts = {
+      [seasonKey]: {
+        profile: {
+          targetLang: 'RU',
+          synopsis: 'Context already committed before the kill.',
+          genre: '',
+          tone: '',
+          setting: '',
+          notes: '',
+          characters: [],
+          glossary: [],
+          noTranslate: [],
+          style: { formality: 'default', register: '', profanity: 'default', keepLineBreaks: true, maxLineChars: null },
+          window: { previousLines: 12, followingLines: 3, maxChars: 4000, sceneGapSeconds: 3, resetContinuityAtScene: true },
+          updatedAt: generatedAt,
+        },
+        updatedAt: generatedAt,
+        generatedAt,
+        metadata: null,
+      },
+    };
+    fs.writeFileSync(statePath, JSON.stringify(raw, null, 2));
+
+    app2 = new App({
+      dataDir,
+      env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+      tools,
+      fetchImpl: localOnlyFetch,
+      logger: silentLogger,
+    });
+    app2.start();
+    assert.equal(await app2.waitFor(
+      () => app2.state.queue.length === 0
+        && app2.state.history.some((entry) => entry.id === jobId && entry.state === 'done'),
+      { timeoutMs: 10_000 },
+    ), true);
+    assert.equal(app2.titleView(titleId).context.profile.synopsis, 'Context already committed before the kill.');
+  } finally {
+    if (app2) await app2.stop();
+    else if (app1) await app1.stop();
+  }
+});
+
 test('restart during active context generation requeues and completes without partial context', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-restart-active-context-');
   const { video } = await makeVideoFixtures(dir);
@@ -1857,12 +2055,17 @@ test('startup removes stale temp files and keeps intentional translated files', 
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(mediaDir, { recursive: true });
   const videoPath = path.join(mediaDir, 'ep.mkv');
+  const cacheDir = path.join(dataDir, 'cache');
+  fs.mkdirSync(cacheDir, { recursive: true });
   const tempFiles = [
     path.join(mediaDir, 'ep.subtitle-translator-123-0.tmp.mkv'),
     path.join(mediaDir, 'ep.subtitle-translator-123-0.srt'),
+    path.join(mediaDir, 'ep.subtitle-translator-123-0.tmp.mkv.probe.srt'),
     path.join(mediaDir, 'ep.ru.ass.subtitle-translator-55-abcdef12.tmp'),
     path.join(dataDir, '.subtitle-translator-state-1-abc.tmp'),
     path.join(dataDir, '.subtitle-translator-settings-1-abc.tmp'),
+    path.join(cacheDir, 'extract-abcdef12.srt'),
+    path.join(cacheDir, 'dialogue-abcdef12.ass'),
   ];
   const keep = path.join(mediaDir, 'ep.translated.mkv');
   fs.writeFileSync(videoPath, '', 'utf8');

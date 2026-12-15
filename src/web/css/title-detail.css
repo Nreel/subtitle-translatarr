@@ -226,6 +226,19 @@
   white-space: pre-wrap;
 }
 
+.story-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.info-item.info-wide {
+  grid-column: 1 / -1;
+}
+
+.info-item.info-wide dd {
+  max-width: 90ch;
+  line-height: 1.55;
+}
+
 .context-form {
   display: grid;
   gap: 16px;
@@ -274,6 +287,15 @@
 
 .table td.nowrap,
 .table th.nowrap { white-space: nowrap; }
+
+.context-table td {
+  overflow-wrap: break-word;
+  line-height: 1.45;
+}
+
+.context-table td:first-child {
+  font-weight: 600;
+}
 
 .cell-stack {
   display: grid;

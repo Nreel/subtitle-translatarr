@@ -106,6 +106,19 @@
 .live-target { color: var(--text); font-weight: 550; }
 .live-arrow { flex: none; color: var(--muted); }
 
+.history-host {
+  display: grid;
+  gap: 12px;
+}
+
+.history-subhead {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
 .history-table td.details {
   min-width: 220px;
   max-width: 420px;

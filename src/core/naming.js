@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { filenameCode } = require('./lang');
+const { isInternalTempFile } = require('./temp');
 
 /**
  * mpv / VLC / mpv-based players pick subtitle sidecars by matching the video
@@ -33,6 +34,7 @@ function sidecarPath(videoPath, targetCode, format, taken = new Set(), dirOverri
 /** True when a filename is a subtitle file that belongs to the given video. */
 function isSidecarOf(fileName, videoBase) {
   const lower = fileName.toLowerCase();
+  if (isInternalTempFile(fileName)) return false;
   if (!/\.(srt|ass|ssa|vtt)$/.test(lower)) return false;
   const stem = lower.slice(0, lower.lastIndexOf('.'));
   const base = videoBase.toLowerCase();

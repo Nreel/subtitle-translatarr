@@ -26,6 +26,64 @@ function summarizeWebhook(normalized) {
   return parts.join(' — ').slice(0, 300);
 }
 
+function snapshotQueue(queue) {
+  const jobs = typeof queue?.jobs === 'function' ? queue.jobs() : [];
+  const map = new Map();
+  for (const job of Array.isArray(jobs) ? jobs : []) {
+    if (!job || !job.id) continue;
+    map.set(job.id, {
+      type: job.type,
+      state: job.state,
+      trackId: job.trackId ?? null,
+      cancelRequested: Boolean(job.cancelRequested),
+    });
+  }
+  return map;
+}
+
+function summarizeWebhookOutcomes(actions, beforeJobs, queue) {
+  const parts = [];
+  const add = (text) => {
+    if (text && !parts.includes(text)) parts.push(text);
+  };
+  const actionLabels = {
+    'title-upsert': 'title synced',
+    'title-delete': 'title removed',
+    'file-upsert': 'file synced',
+    'file-delete': 'file removed',
+    'file-rename': 'file renamed',
+    'rescan-path': 'path rescanned',
+  };
+  for (const action of Array.isArray(actions) ? actions : []) {
+    if (action && actionLabels[action.type]) add(actionLabels[action.type]);
+  }
+  const afterJobs = snapshotQueue(queue);
+  let queuedTranslation = 0;
+  let queuedContext = 0;
+  let updated = 0;
+  let stopped = 0;
+  let removed = 0;
+  for (const [id, after] of afterJobs.entries()) {
+    const before = beforeJobs.get(id);
+    if (!before) {
+      if (after.type === 'context') queuedContext += 1;
+      else queuedTranslation += 1;
+      continue;
+    }
+    if (before.trackId !== after.trackId) updated += 1;
+    if (!before.cancelRequested && after.cancelRequested) stopped += 1;
+  }
+  for (const id of beforeJobs.keys()) {
+    if (!afterJobs.has(id)) removed += 1;
+  }
+  if (queuedTranslation > 0) add(`queued ${queuedTranslation} translation${queuedTranslation === 1 ? '' : 's'}`);
+  if (queuedContext > 0) add(`queued ${queuedContext} context job${queuedContext === 1 ? '' : 's'}`);
+  if (updated > 0) add(`updated ${updated} queued job${updated === 1 ? '' : 's'}`);
+  if (stopped > 0) add(`stopped ${stopped} running job${stopped === 1 ? '' : 's'}`);
+  if (removed > 0) add(`removed ${removed} queued job${removed === 1 ? '' : 's'}`);
+  return parts;
+}
+
 /**
  * Validates and applies Sonarr/Radarr/Bazarr webhook payloads. Events are
  * processed sequentially in arrival order; HTTP requests return before the
@@ -87,26 +145,31 @@ class WebhookService {
     const { source, eventType } = normalized;
     try {
       if (normalized.test) {
-        this.recordEvent({ source, eventType, summary: 'Test webhook received', ok: true });
+        this.recordEvent({ kind: 'webhook', source, eventType, summary: 'Test webhook received', ok: true });
         return;
       }
       if (normalized.ignored) {
-        this.recordEvent({ source, eventType, summary: normalized.reason || 'Ignored', ok: true });
+        this.recordEvent({ kind: 'webhook', source, eventType, summary: normalized.reason || 'Ignored', ok: true });
         return;
       }
       const warnings = [];
+      const beforeJobs = snapshotQueue(this.queue);
       for (const action of normalized.actions) {
         await this.applyAction(action, warnings);
       }
       this.persistNow();
+      const outcomes = summarizeWebhookOutcomes(normalized.actions, beforeJobs, this.queue);
+      const withOutcomes = outcomes.length > 0 ? `${summary} · ${outcomes.join(', ')}` : summary;
+      const finalSummary = (warnings.length > 0 ? `${withOutcomes} (${warnings.join('; ')})` : withOutcomes).slice(0, 500);
       this.recordEvent({
+        kind: 'webhook',
         source,
         eventType,
-        summary: warnings.length > 0 ? `${summary} (${warnings.join('; ')})` : summary,
+        summary: finalSummary,
         ok: true,
       });
     } catch (error) {
-      this.recordEvent({ source, eventType, summary, ok: false, error: errorText(error) });
+      this.recordEvent({ kind: 'webhook', source, eventType, summary, ok: false, error: errorText(error) });
     }
   }
 

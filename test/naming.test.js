@@ -34,6 +34,9 @@ test('sidecar detection matches mpv-style names only', () => {
   assert.equal(isSidecarOf('movie.mkv', 'movie'), false);
   assert.equal(isSidecarOf('other.srt', 'movie'), false);
   assert.equal(isSidecarOf('movie.srt.bak', 'movie'), false);
+  assert.equal(isSidecarOf('movie.subtitle-translator-1-0.srt', 'movie'), false, 'embed subtitle temp is not a sidecar');
+  assert.equal(isSidecarOf('movie.subtitle-translator-1-0.tmp.mkv.probe.srt', 'movie'), false, 'mux probe temp is not a sidecar');
+  assert.equal(isSidecarOf('movie.translated.srt', 'movie'), true, 'intentional translated sidecar remains valid');
 });
 
 test('language token comes from the filename suffix', () => {

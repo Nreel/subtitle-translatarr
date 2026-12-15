@@ -53,6 +53,17 @@ Scheduling rules:
 - On load, a job left `running` is converted back to `queued` (`Queued after server
   restart`) and re-run by the worker; cancel-requested jobs interrupted before settling are
   moved to history as `cancelled`/`skipped` instead of requeuing.
+- Before redoing an interrupted job, the worker rechecks the last completed step: stale
+  media/extraction temp files are removed, changed media is reprobed, a valid committed
+  sidecar or context finishes the job as `done`, and an empty/unreadable target sidecar is
+  quarantined as `*.suspect-*.bak` so the translation is redone cleanly. Status bar rows
+  show `Recovering` / `Redoing` / `Recovered` recovery states after an unexpected restart.
+- Extraction temps live under `DATA_DIR/cache`; stale sidecar, embed, mux-probe, cache, and
+  atomic state/settings temp files are cleaned at startup and before output writes.
+- Webhook and queue-change events (`state.events`, up to 100) are listed in Queue → History
+  with time, source, event type, what happened, and result; new events also appear as
+  transient status-bar rows. Queue changes cover queued, started, requeued, updated,
+  cancelling, done, failed, cancelled, and skipped transitions.
 - `progress.live` is cleared when a job finishes; active progress is persisted with
   debounced writes (700ms).
 
@@ -196,5 +207,6 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 | Job-level translation/context error | Job finishes `failed` with message; history preserves error. |
 | User cancel | Queued job removed to history `cancelled`; running job aborted and settled. |
 | Pruned by Arr/Bazarr | Job moved to history `skipped` with reason; running aborted. |
-| Restart during running job | Persisted; next load requeues as `queued` and runs again. |
+| Restart during running job | Persisted; next load requeues as `queued`, rechecks committed output/context and temp/sidecar integrity, then finishes or redoes the job; status bar shows the recovery state. |
+| Cancelled during extraction/write | Temp files are cleaned; a committed output/context is verified and finished properly, otherwise the job settles `cancelled` with no partial target. |
 | Bazarr scan-disk request fails | Logged/ignored; translation still succeeds. |

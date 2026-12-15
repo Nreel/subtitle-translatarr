@@ -1,7 +1,6 @@
 'use strict';
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { SettingsStore } = require('./config');
@@ -15,6 +14,7 @@ const { fetchArrLibrary, testArrConnection } = require('./arr-sync');
 const { testBazarrConnection, requestBazarrScan } = require('./bazarr');
 const { probeMetadataProvider, getProvider } = require('./metadata');
 const { AvailabilityMonitor } = require('./availability');
+const { cleanupMediaTempFiles, cleanupDataTempFiles, cleanupCacheTempFiles } = require('./temp');
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -67,7 +67,7 @@ class App {
     this.tools = tools ?? resolveTools({ ffmpegPath: this.settings.getSettings().ffmpegPath });
     this.loader = new TrackLoader({
       tools: this.tools,
-      cacheDir: path.join(os.tmpdir(), 'subtitle-translator-cache'),
+      cacheDir: path.join(this.dataDir, 'cache'),
     });
 
     const poolOptions = {
@@ -105,6 +105,7 @@ class App {
       nextId: (prefix) => this.stateStore.nextId(prefix),
       save: () => this.persistNow(),
       saveSoon: () => this.persistSoon(),
+      recordEvent: (event) => this.recordEvent(event),
     });
 
     const kick = () => {
@@ -118,6 +119,7 @@ class App {
       logger: this.logger,
       persistNow: () => this.persistNow(),
       kick,
+      cacheDir: this.loader.cacheDir,
     });
     this.queue.onRunningCancel = (job) => this.worker?.abortJob(job.id);
 
@@ -714,46 +716,17 @@ class App {
     return summary;
   }
 
-  /** Remove temp files left beside media/data files by a previous killed process. */
+  /** Remove temp files left beside media/data files or in the extraction cache by a killed process. */
   cleanupStaleTempFiles() {
-    const mediaTemp = /\.subtitle-translator-(?:\d+-\d+\.(?:srt|ass|vtt|tmp\.[a-z0-9]+)|\d+-[a-f0-9]+\.tmp)$/i;
-    const dataTemp = /^\.subtitle-translator-(?:state|settings)-.*\.tmp$/i;
     const dirs = new Set();
     for (const title of Object.values(this.state.titles || {})) {
       for (const file of Object.values(title?.files || {})) {
         if (file?.path) dirs.add(path.dirname(file.path));
       }
     }
-    for (const dir of dirs) {
-      let entries;
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (!entry.isFile() || !mediaTemp.test(entry.name)) continue;
-        try {
-          fs.rmSync(path.join(dir, entry.name), { force: true });
-        } catch {
-          // best-effort cleanup
-        }
-      }
-    }
-    let dataEntries = [];
-    try {
-      dataEntries = fs.readdirSync(this.dataDir, { withFileTypes: true });
-    } catch {
-      dataEntries = [];
-    }
-    for (const entry of dataEntries) {
-      if (!entry.isFile() || !dataTemp.test(entry.name)) continue;
-      try {
-        fs.rmSync(path.join(this.dataDir, entry.name), { force: true });
-      } catch {
-        // best-effort cleanup
-      }
-    }
+    for (const dir of dirs) cleanupMediaTempFiles(dir);
+    cleanupDataTempFiles(this.dataDir);
+    cleanupCacheTempFiles(this.loader?.cacheDir);
   }
 
   async stop() {
@@ -847,14 +820,18 @@ class App {
   }
 
   recordEvent(event) {
+    const source = event.source ?? 'unknown';
+    const kind = event.kind || (['sonarr', 'radarr', 'bazarr'].includes(source) ? 'webhook' : 'queue');
     const entry = {
       id: this.stateStore.nextId('evt'),
       at: new Date().toISOString(),
-      source: event.source ?? 'unknown',
+      kind,
+      source,
       eventType: event.eventType ?? null,
       summary: event.summary ?? '',
       ok: event.ok !== false,
       error: event.error ?? null,
+      jobId: event.jobId ?? null,
     };
     this.state.events.unshift(entry);
     if (this.state.events.length > 100) this.state.events.length = 100;

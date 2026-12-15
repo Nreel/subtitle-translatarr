@@ -23,6 +23,17 @@ const statusbarEl = document.getElementById('statusbar');
 const statusbarRowsEl = document.getElementById('statusbar-rows');
 let statusbarRowRefs = new Map();
 let statusbarRowsSig = null;
+const ACTIVITY_NOTICE_MS = 10_000;
+const MAX_ACTIVITY_NOTICES = 3;
+let activityNotices = [];
+let seenEventIds = new Set();
+let eventsInitialized = false;
+
+function resetActivityNotices() {
+  activityNotices = [];
+  seenEventIds = new Set();
+  eventsInitialized = false;
+}
 
 // -----------------------------------------------------------------------------
 // Login, logout, session
@@ -50,6 +61,7 @@ function clearSessionState() {
   document.documentElement.style.removeProperty('--statusbar-height');
   statusbarRowRefs = new Map();
   statusbarRowsSig = null;
+  resetActivityNotices();
 }
 
 function showLogin(message) {
@@ -128,6 +140,7 @@ function onLoginSuccess(username) {
   backendStatusLabelEl = null;
   backendStatusTooltipBase = '';
   resetSettingsState();
+  resetActivityNotices();
   headerEl.hidden = false;
   updateUserLabel();
   if (location.hash !== '#/titles') location.hash = '#/titles';
@@ -376,17 +389,103 @@ function statusSubtaskText(progress) {
   return pmsg || pphase;
 }
 
+function ingestOverviewEvents(overview) {
+  const events = Array.isArray(overview.events) ? overview.events : [];
+  if (!eventsInitialized) {
+    for (const event of events) {
+      if (event && event.id) seenEventIds.add(event.id);
+    }
+    eventsInitialized = true;
+    return;
+  }
+  const fresh = [];
+  for (const event of events) {
+    if (!event || !event.id || seenEventIds.has(event.id)) continue;
+    seenEventIds.add(event.id);
+    fresh.push(event);
+  }
+  if (fresh.length > 0) {
+    const now = Date.now();
+    const active = activityNotices.filter((notice) => notice.expiresAt > now);
+    activityNotices = [...fresh.map((event) => ({ ...event, expiresAt: now + ACTIVITY_NOTICE_MS })), ...active]
+      .sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0))
+      .slice(0, MAX_ACTIVITY_NOTICES);
+  }
+  if (seenEventIds.size > 400) {
+    const keep = new Set(events.map((event) => event && event.id).filter(Boolean));
+    for (const id of Array.from(seenEventIds)) {
+      if (!keep.has(id)) seenEventIds.delete(id);
+    }
+  }
+}
+
+function formatEventTime(value) {
+  const ms = Date.parse(value || '');
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function buildEventStatusTask(event) {
+  const ok = event.ok !== false;
+  const isWebhook = event.kind === 'webhook' || ['sonarr', 'radarr', 'bazarr'].includes(event.source);
+  const sourceLabel = {
+    sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue',
+  }[event.source] || event.source || 'Event';
+  if (isWebhook) {
+    return {
+      key: `event:${event.id}`,
+      kind: 'event',
+      dotClass: ok ? 'ok' : 'bad',
+      warning: !ok,
+      stateText: 'Webhook',
+      stateRunning: false,
+      taskText: `${sourceLabel} · ${event.eventType || 'Event'}`,
+      modelText: '',
+      subtaskText: `${event.summary || 'Webhook received'}${!ok && event.error ? ` — ${event.error}` : ''}`,
+      meta: formatEventTime(event.at),
+      showProgress: false,
+      percent: null,
+      indeterminate: false,
+      cancelJobId: null,
+      title: event.summary || '',
+    };
+  }
+  const type = String(event.eventType || '').trim();
+  return {
+    key: `event:${event.id}`,
+    kind: 'event',
+    dotClass: !ok ? 'bad' : (['done', 'queued', 'started', 'updated', 'requeued'].includes(type) ? 'ok' : 'warn'),
+    warning: !ok,
+    stateText: 'Queue',
+    stateRunning: false,
+    taskText: event.summary || `Queue ${type || 'changed'}`,
+    modelText: '',
+    subtaskText: event.jobId ? `Event: ${type || 'changed'} · job ${event.jobId}` : `Event: ${type || 'changed'}`,
+    meta: formatEventTime(event.at),
+    showProgress: false,
+    percent: null,
+    indeterminate: false,
+    cancelJobId: null,
+    title: event.summary || '',
+  };
+}
+
 function buildStatusTasks(overview) {
   const active = overview.activeJobs || [];
   const runningJobs = active.filter((job) => job.state === 'running');
   const queued = active.filter((job) => job.state === 'queued').length;
   const scan = overview.libraryScan || { running: false, cancelling: false, done: 0, total: 0 };
   const scanRunning = Boolean(scan.running);
+  const recovery = overview.worker && overview.worker.recovery ? overview.worker.recovery : null;
+  const recoveryPending = Number(overview.worker && overview.worker.recoveryPending) || 0;
+  const recoveryJobRunning = Boolean(recovery && recovery.stage === 'redoing'
+    && runningJobs.some((job) => job.id === recovery.jobId));
   const tasks = [];
 
   for (const job of runningJobs) {
     const progress = job.progress || {};
     const backend = pickStatusBackend(overview, progress.backendName);
+    const redoingRecovery = Boolean(recovery && recovery.stage === 'redoing' && recovery.jobId === job.id);
     let percent = null;
     if (typeof progress.percent === 'number' && Number.isFinite(progress.percent)) {
       percent = Math.max(0, Math.min(100, progress.percent));
@@ -395,15 +494,19 @@ function buildStatusTasks(overview) {
     if (percent !== null) metaBits.push(`${Math.round(percent)}%`);
     const elapsed = formatElapsed(job.startedAt);
     if (elapsed) metaBits.push(elapsed);
+    const progressText = statusSubtaskText(progress);
     tasks.push({
       key: `job:${job.id}`,
       kind: 'running',
-      dotClass: 'ok',
-      stateText: job.type === 'context' ? 'Context' : 'Translation',
+      dotClass: redoingRecovery ? 'warn' : 'ok',
+      warning: redoingRecovery,
+      stateText: redoingRecovery ? 'Redoing' : (job.type === 'context' ? 'Context' : 'Translation'),
       stateRunning: true,
       taskText: `${job.titleName || 'Untitled'}${job.episodeLabel ? ` — ${job.episodeLabel}` : ''}`,
       modelText: backend ? `model ${backend.model || backend.name || 'auto'}` : '',
-      subtaskText: statusSubtaskText(progress),
+      subtaskText: redoingRecovery
+        ? `App restarted — rechecking last step and redoing interrupted job${progressText ? ` · ${progressText}` : ''}`
+        : progressText,
       meta: metaBits.join(' · '),
       showProgress: true,
       percent,
@@ -411,6 +514,59 @@ function buildStatusTasks(overview) {
       cancelJobId: job.id,
       title: [progress.message, job.trackLabel].filter(Boolean).join('\n'),
     });
+  }
+
+  let recoveryRowShown = false;
+  if (!recoveryJobRunning && (recovery || recoveryPending > 0)) {
+    const scope = recovery || {
+      jobId: null, stage: 'checking', jobType: 'translate',
+      titleName: '', episodeLabel: null,
+      message: 'App restarted — rechecking the last completed step',
+    };
+    const label = [scope.titleName, scope.episodeLabel].filter(Boolean).join(' — ')
+      || (scope.jobType === 'context' ? 'Context job' : 'Translation job');
+    if (scope.stage === 'recovered') {
+      tasks.push({
+        key: 'recovery',
+        kind: 'recovery',
+        dotClass: 'ok',
+        stateText: 'Recovered',
+        stateRunning: false,
+        taskText: label,
+        modelText: '',
+        subtaskText: scope.message || 'App restarted — last completed step verified',
+        meta: '',
+        showProgress: false,
+        percent: null,
+        indeterminate: false,
+        cancelJobId: null,
+        title: '',
+      });
+      recoveryRowShown = true;
+    } else {
+      const checking = scope.stage === 'checking';
+      const waiting = Boolean(overview.worker && overview.worker.waitingForBackend);
+      tasks.push({
+        key: 'recovery',
+        kind: 'recovery',
+        warning: true,
+        dotClass: 'warn',
+        stateText: checking ? 'Recovering' : 'Redoing',
+        stateRunning: true,
+        taskText: label,
+        modelText: '',
+        subtaskText: scope.message || (checking
+          ? 'App restarted — rechecking the last completed step'
+          : 'App restarted — last step incomplete; redoing the job'),
+        meta: waiting ? 'waiting for backend' : '',
+        showProgress: checking,
+        percent: null,
+        indeterminate: true,
+        cancelJobId: scope.jobId || null,
+        title: '',
+      });
+      recoveryRowShown = true;
+    }
   }
 
   if (scanRunning) {
@@ -440,7 +596,7 @@ function buildStatusTasks(overview) {
     });
   }
 
-  if (overview.worker && overview.worker.waitingForBackend && runningJobs.length === 0) {
+  if (overview.worker && overview.worker.waitingForBackend && runningJobs.length === 0 && !recoveryRowShown) {
     const backend = pickStatusBackend(overview, null);
     tasks.push({
       key: 'waiting',
@@ -459,7 +615,7 @@ function buildStatusTasks(overview) {
       cancelJobId: null,
       title: overview.worker.lastError || '',
     });
-  } else if (queued > 0 && runningJobs.length === 0 && !scanRunning) {
+  } else if (queued > 0 && runningJobs.length === 0 && !scanRunning && !recoveryRowShown) {
     const backend = pickStatusBackend(overview, null);
     tasks.push({
       key: 'queued',
@@ -477,6 +633,12 @@ function buildStatusTasks(overview) {
       cancelJobId: null,
       title: '',
     });
+  }
+
+  const now = Date.now();
+  activityNotices = activityNotices.filter((notice) => notice.expiresAt > now);
+  for (const event of activityNotices) {
+    tasks.push(buildEventStatusTask(event));
   }
 
   if (tasks.length === 0) {
@@ -632,6 +794,7 @@ function updateStatusBar(overview) {
 function applyOverview() {
   const overview = state.overview;
   if (!overview) return;
+  ingestOverviewEvents(overview);
   updateHeaderStatus(overview);
   updateBanners(overview);
   updateQueueBadge(overview);

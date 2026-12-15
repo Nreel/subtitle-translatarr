@@ -286,6 +286,7 @@ function enrichJobView(job, state, settings) {
 }
 
 function buildOverview({ state, settings, queue, pool, tools, worker, libraryScan = null }) {
+  if (typeof worker.syncRecoveryState === 'function') worker.syncRecoveryState();
   const runningIds = [...worker.runningJobs.keys()];
   return {
     libraryScan: {
@@ -301,6 +302,8 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
       lastError: worker.workerState.lastError ?? null,
       currentJobId: runningIds[0] ?? worker.workerState.currentJobId ?? null,
       nextRetryAt: worker.retryAt ? new Date(worker.retryAt).toISOString() : null,
+      recovery: worker.workerState.recovery ? { ...worker.workerState.recovery } : null,
+      recoveryPending: queue.jobs().filter((job) => job.recovery && !job.cancelRequested).length,
     },
     backends: pool.describe(),
     tools: buildToolsView(tools),
@@ -313,11 +316,13 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
     events: state.events.slice(0, 50).map((event) => ({
       id: event.id,
       at: event.at,
+      kind: event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue'),
       source: event.source,
       eventType: event.eventType,
       summary: event.summary,
       ok: event.ok !== false,
       error: event.error ?? null,
+      jobId: event.jobId ?? null,
     })),
   };
 }

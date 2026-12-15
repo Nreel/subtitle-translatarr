@@ -17,6 +17,7 @@ const {
 } = require('./context');
 const { embedStream, verifyMux, embedPlan } = require('./ffmpeg');
 const { sidecarPath } = require('./naming');
+const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, iso3ForCode, languageName } = require('./lang');
 const subtitle = require('./subtitle');
 
@@ -358,7 +359,7 @@ async function runTranslation(options) {
       const target =
         outputMode === 'embed'
           ? await embedIntoVideo(track, serialized, targetLang, tools, signal)
-          : writeSidecar(track, serialized, outputMode, outputFolder, writeFormat, taken, targetLang);
+          : writeSidecar(track, serialized, outputMode, outputFolder, writeFormat, taken, targetLang, { signal });
       results.push({
         id: track.id,
         label,
@@ -390,8 +391,9 @@ async function runTranslation(options) {
  * mpv-compatible sidecar name: `<video>.<lang>.<ext>` next to the video, or the
  * same naming inside a chosen folder. Duplicates get a numeric suffix.
  */
-function writeSidecar(track, text, outputMode, outputFolder, format, taken, targetLang) {
+function writeSidecar(track, text, outputMode, outputFolder, format, taken, targetLang, { signal } = {}) {
   const dir = outputMode === 'folder' ? String(outputFolder) : path.dirname(track.videoPath);
+  cleanupMediaTempFiles(dir);
 
   // Subtitle files already in the directory (for example from an earlier run)
   // must not be overwritten, so treat them as taken names.
@@ -406,7 +408,13 @@ function writeSidecar(track, text, outputMode, outputFolder, format, taken, targ
   // cannot leave a truncated "target" subtitle that later scans treat as done.
   const temp = `${target}.subtitle-translator-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
+    if (signal?.aborted) throw new Error('cancelled');
     fs.writeFileSync(temp, text, 'utf8');
+    const stat = fs.statSync(temp);
+    if (!stat.isFile() || stat.size !== Buffer.byteLength(text, 'utf8')) {
+      throw new Error('written subtitle failed verification');
+    }
+    if (signal?.aborted) throw new Error('cancelled');
     fs.renameSync(temp, target);
   } catch (error) {
     try {
@@ -427,6 +435,7 @@ function writeSidecar(track, text, outputMode, outputFolder, format, taken, targ
 async function embedIntoVideo(track, text, targetLang, tools, signal) {
   if (signal?.aborted) throw new Error('cancelled');
   const dir = path.dirname(track.videoPath);
+  cleanupMediaTempFiles(dir);
   const base = path.basename(track.videoPath, path.extname(track.videoPath));
   const plan = embedPlan(track.videoPath);
   if (plan.error) throw new Error(plan.error);
@@ -443,6 +452,7 @@ async function embedIntoVideo(track, text, targetLang, tools, signal) {
     try {
       await embedStream(track.videoPath, subTemp, videoTemp, tools, options);
       await verifyMux(track.videoPath, videoTemp, tools, { signal });
+      if (signal?.aborted) throw new Error('cancelled');
     } finally {
       removeFile(subTemp);
     }

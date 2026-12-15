@@ -242,14 +242,41 @@ function updateQueueView() {
   }
 
   // History: rebuild only when its data changes.
-  const historySig = JSON.stringify(history);
+  const events = Array.isArray(overview.events) ? overview.events : [];
+  const historySig = JSON.stringify({ history, events });
   if (historySig === refs.historySig) return;
   refs.historySig = historySig;
   clear(refs.historyHost);
+  if (events.length > 0) {
+    const sourceLabel = (source) => ({
+      sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue',
+    }[source] || source || '—');
+    const eventRows = events.map((event) => {
+      const ok = event.ok !== false;
+      const result = h('td', { class: 'nowrap' });
+      result.appendChild(badge(ok ? 'OK' : 'Error', ok ? 'badge-success' : 'badge-danger'));
+      if (event.error) result.appendChild(h('div', { class: 'small form-error' }, event.error));
+      return h('tr', null,
+        h('td', { class: 'nowrap' }, formatDate(event.at)),
+        h('td', { class: 'nowrap' }, badge(sourceLabel(event.source), event.kind === 'queue' ? 'badge-muted' : 'badge-info')),
+        h('td', { class: 'nowrap' }, event.eventType || '—'),
+        h('td', { class: 'details' }, event.summary || '—'),
+        result);
+    });
+    const eventsTable = h('table', { class: 'table history-table events-table' },
+      h('thead', null, h('tr', null,
+        ['Time', 'Source', 'Event', 'What happened', 'Result'].map((label) => h('th', { scope: 'col' }, label)))),
+      h('tbody', null, eventRows));
+    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Webhooks & queue events'));
+    refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, eventsTable));
+  }
   if (history.length === 0) {
     refs.historyHost.appendChild(h('div', { class: 'card empty-state' },
       h('p', null, 'No completed jobs yet.')));
     return;
+  }
+  if (events.length > 0) {
+    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Completed jobs'));
   }
   const tbody = h('tbody', null, history.map((job) => {
     const details = h('td', { class: 'details' });

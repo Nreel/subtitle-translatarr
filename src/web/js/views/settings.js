@@ -9,6 +9,7 @@ import { renderQueueSettings, collectQueueSettings } from './settings-queue.js';
 import { renderMetadataSettings, collectMetadataSettings, updateMetadataHealth } from './settings-metadata.js';
 import { renderConnectionsSettings, collectConnections, updateConnectionsEvents, updateConnectionsHealth } from './settings-connections.js';
 import { renderAccountSettings } from './settings-account.js';
+import { createSettingsSearch } from '../settings-search.js';
 
 const SETTINGS_TABS = [
   ['language', 'Language profile'],
@@ -108,6 +109,29 @@ function renderSettingsTab() {
   }
 }
 
+function navigateToSetting(entry) {
+  if (!entry) return;
+  if (entry.section && entry.section !== state.settingsTab) switchSettingsTab(entry.section);
+  if (entry.modelTab && entry.backendUid != null) {
+    const tabButton = document.getElementById(`backend-${entry.backendUid}-tab-${entry.modelTab}`);
+    if (tabButton) tabButton.click();
+  }
+  const target = entry.selector ? document.querySelector(entry.selector) : null;
+  if (!target) return;
+  const container = target.closest('.field, .checkbox, .webhook-row, .provider-head, .arr-api-card, .mapping-row')
+    || target.closest('.card')
+    || target;
+  document.querySelectorAll('.setting-search-hit').forEach((node) => node.classList.remove('setting-search-hit'));
+  container.classList.add('setting-search-hit');
+  container.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (typeof target.focus === 'function' && !target.disabled) {
+    try { target.focus({ preventScroll: true }); } catch { target.focus(); }
+  }
+  setTimeout(() => {
+    if (container.isConnected) container.classList.remove('setting-search-hit');
+  }, 2400);
+}
+
 function onSettingsOverview() {
   if (!state.activeView || state.activeView.type !== 'settings') return;
   if (state.settingsTab === 'metadata') {
@@ -152,11 +176,13 @@ export function renderSettingsView() {
     if (nextBtn) nextBtn.focus();
   });
 
+  const search = createSettingsSearch({ onNavigate: navigateToSetting, prepare: collectCurrentSettingsTab });
   viewEl.appendChild(h('div', { class: 'page settings-page' },
     h('div', { class: 'page-head' },
       h('div', null,
         h('h1', null, 'Settings'),
         h('p', { class: 'subtitle' }, 'Configure languages, translation backends, queue behavior, metadata, webhooks, and your account.'))),
+    search.node,
     tabsBar,
     contentHost));
 

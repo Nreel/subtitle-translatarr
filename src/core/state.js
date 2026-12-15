@@ -156,6 +156,12 @@ class StateStore {
         continue;
       }
       if (job.state === 'running') {
+        job.recovery = {
+          interruptedAt: nowIso,
+          startedAt: typeof job.startedAt === 'string' ? job.startedAt : null,
+          phase: isPlainObject(job.progress) && typeof job.progress.phase === 'string' ? job.progress.phase : null,
+          message: isPlainObject(job.progress) && typeof job.progress.message === 'string' ? job.progress.message : null,
+        };
         job.state = 'queued';
         job.startedAt = null;
         job.cancelRequested = false;

@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { resolveTools, probeSubtitles, extractStream } = require('../src/core/ffmpeg');
 const { ScanService } = require('../src/core/scan');
-const { runTranslation, embedIntoVideo } = require('../src/core/pipeline');
+const { runTranslation, writeSidecar: writeSidecarOutput, embedIntoVideo } = require('../src/core/pipeline');
 const { fromTag } = require('../src/core/lang');
 const subtitle = require('../src/core/subtitle');
 const { formatTime } = require('../src/core/subtitle/time');
@@ -409,6 +409,23 @@ test('cancelling during track extraction stops cleanly without a track error', a
   assert.equal(result.errors.length, 0);
   assert.ok(!ctx.events.some((event) => event.type === 'track:error'));
   assert.ok(ctx.events.some((event) => event.type === 'state' && event.state === 'stopped'));
+  await ctx.mock.close();
+});
+
+test('cancelled sidecar write leaves no target or temp file and stale temps are removed', async () => {
+  const ctx = await setup();
+  const track = ctx.tracks.find((entry) => entry.source === 'sidecar');
+  const staleTemp = path.join(ctx.dir, 'video.de.srt.subtitle-translator-12-abcdef12.tmp');
+  fs.writeFileSync(staleTemp, 'partial', 'utf8');
+  const controller = new AbortController();
+  controller.abort();
+  assert.throws(
+    () => writeSidecarOutput(track, '1\n00:00:01,000 --> 00:00:02,000\nDE:Hi\n', 'sidecar', null, 'srt', new Set(), 'DE', { signal: controller.signal }),
+    /cancelled/,
+  );
+  assert.equal(fs.existsSync(staleTemp), false, 'stale temp removed before writing');
+  assert.equal(fs.existsSync(path.join(ctx.dir, 'video.de.srt')), false, 'no output written on cancel');
+  assert.deepEqual(fs.readdirSync(ctx.dir).filter((name) => name.includes('subtitle-translator-')), []);
   await ctx.mock.close();
 });
 

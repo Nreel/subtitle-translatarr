@@ -11,18 +11,44 @@ const { normalizeSeasonNumber, seasonKeyFor, seasonLabelFor } = require('./conte
  * the app layer own abort controllers and backend selection.
  */
 class Queue {
-  constructor({ state, nextId, save = () => {}, saveSoon = null, now = () => Date.now() }) {
+  constructor({ state, nextId, save = () => {}, saveSoon = null, now = () => Date.now(), recordEvent = () => {} }) {
     this.state = state;
     this.nextId = nextId;
     this.save = save;
     this.saveSoon = saveSoon ?? save;
     this.now = now;
+    this.recordEvent = recordEvent;
     /** Hook set by the app: called with a running job that should be aborted. */
     this.onRunningCancel = () => {};
   }
 
   iso() {
     return new Date(this.now()).toISOString();
+  }
+
+  jobDescription(job) {
+    const type = job?.type === 'context' ? 'context' : 'translation';
+    const title = job?.titleName || job?.titleId || 'Unknown title';
+    const episode = job?.episodeLabel
+      ? ` — ${job.episodeLabel}`
+      : (job?.type === 'context' && job?.seasonLabel ? ` — ${job.seasonLabel}` : '');
+    return `${type} — ${title}${episode}`;
+  }
+
+  emitQueueEvent(job, eventType, { summary = null, ok = true, error = null } = {}) {
+    try {
+      this.recordEvent({
+        kind: 'queue',
+        source: 'queue',
+        eventType,
+        summary: summary || `${eventType} ${this.jobDescription(job)}`,
+        ok,
+        error: error || null,
+        jobId: job?.id ?? null,
+      });
+    } catch {
+      // Event history is diagnostic only; never block queue transitions.
+    }
   }
 
   defaultProgress(message = 'Queued') {
@@ -140,6 +166,10 @@ class Queue {
           message: 'Replaced by a new track selection',
           updatedAt: this.iso(),
         };
+        this.save();
+        this.emitQueueEvent(existing, 'cancelling', {
+          summary: `Stopping running ${this.jobDescription(existing)} — replaced by a new track selection`,
+        });
         this.onRunningCancel(existing);
       } else if (!existing.cancelRequested) {
         if (existing.trackId === trackId) {
@@ -158,6 +188,9 @@ class Queue {
         existing.seasonLabel = resolvedSeasonLabel;
         existing.progress = this.defaultProgress('Queued');
         this.save();
+        this.emitQueueEvent(existing, 'updated', {
+          summary: `Updated queued ${this.jobDescription(existing)}${trackLabel ? ` — ${trackLabel}` : ''}`,
+        });
         return { job: existing, created: false, updated: true };
       }
     }
@@ -176,6 +209,7 @@ class Queue {
     });
     this.state.queue.push(job);
     this.save();
+    this.emitQueueEvent(job, 'queued', { summary: `Queued ${this.jobDescription(job)}` });
     return { job, created: true };
   }
 
@@ -195,6 +229,7 @@ class Queue {
     });
     this.state.queue.push(job);
     this.save();
+    this.emitQueueEvent(job, 'queued', { summary: `Queued ${this.jobDescription(job)}` });
     return { job, created: true };
   }
 
@@ -232,6 +267,9 @@ class Queue {
       updatedAt: this.iso(),
     };
     this.save();
+    this.emitQueueEvent(job, 'started', {
+      summary: `Started ${this.jobDescription(job)}${backendName ? ` on ${backendName}` : ''}`,
+    });
     return job;
   }
 
@@ -295,6 +333,9 @@ class Queue {
       updatedAt: this.iso(),
     };
     this.save();
+    this.emitQueueEvent(job, 'requeued', {
+      summary: `Requeued ${this.jobDescription(job)} — ${message}`,
+    });
     return job;
   }
 
@@ -313,6 +354,9 @@ class Queue {
           updatedAt: this.iso(),
         };
         this.save();
+        this.emitQueueEvent(job, 'cancelling', {
+          summary: `Cancelling running ${this.jobDescription(job)} — cancelled by user`,
+        });
         this.onRunningCancel(job);
       }
       return job;
@@ -331,11 +375,15 @@ class Queue {
     };
     this.pushHistory(job);
     this.save();
+    this.emitQueueEvent(job, 'cancelled', {
+      summary: `Cancelled queued ${this.jobDescription(job)} — cancelled by user`,
+    });
     return job;
   }
 
   removeMatching(predicate, { reason = 'Removed', state = 'skipped' } = {}) {
     let changed = 0;
+    const pendingEvents = [];
     for (const job of [...this.state.queue]) {
       if (!predicate(job)) continue;
       if (job.state === 'running') {
@@ -350,6 +398,11 @@ class Queue {
           updatedAt: this.iso(),
         };
         changed += 1;
+        pendingEvents.push({
+          job,
+          eventType: 'cancelling',
+          summary: `Stopping running ${this.jobDescription(job)} — ${reason}`,
+        });
         this.onRunningCancel(job);
         continue;
       }
@@ -367,9 +420,17 @@ class Queue {
         updatedAt: this.iso(),
       };
       this.pushHistory(job);
+      pendingEvents.push({
+        job,
+        eventType: state,
+        summary: `${state === 'cancelled' ? 'Cancelled' : 'Skipped'} queued ${this.jobDescription(job)} — ${reason}`,
+      });
       changed += 1;
     }
     if (changed > 0) this.save();
+    for (const entry of pendingEvents) {
+      this.emitQueueEvent(entry.job, entry.eventType, { summary: entry.summary });
+    }
     return changed;
   }
 
@@ -416,9 +477,17 @@ class Queue {
       updatedAt: this.iso(),
     };
     job.cancelRequested = false;
+    delete job.recovery;
     job.finishedAt = this.iso();
     this.pushHistory(job);
     this.save();
+    const verb = { done: 'Completed', failed: 'Failed', cancelled: 'Cancelled', skipped: 'Skipped' }[state] || state;
+    const detail = state === 'failed' ? error : (reason || '');
+    this.emitQueueEvent(job, state, {
+      summary: `${verb} ${this.jobDescription(job)}${detail ? ` — ${detail}` : ''}`,
+      ok: state !== 'failed',
+      error: state === 'failed' ? error : null,
+    });
     return job;
   }
 
