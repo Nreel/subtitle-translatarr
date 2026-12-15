@@ -6,7 +6,7 @@ instead of re-deriving architecture from source.
 ## Project
 
 Subtitle Translator is a self-hosted Docker web app that reacts to Sonarr/Radarr/Bazarr
-webhooks, probes media for embedded/sidecar subtitles, generates per-title context/glossary,
+webhooks, probes media for embedded/sidecar subtitles, generates per-season context/glossary,
 translates through an ordered list of OpenAI-compatible backends, and writes translated
 sidecar subtitles next to the video. Node 24 (CommonJS core/server) + static browser ES
 modules; no runtime npm dependencies, no frontend build step. ffmpeg/ffprobe are required
@@ -59,13 +59,14 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   parallel engine/client path.
 - **Serialized LLM work**: queue concurrency is fixed at 1, `Worker.pump` runs one job,
   and LLM clients are sequential by default. Context jobs block translation jobs for the
-  same title; one active translate job per file path; one active context job per title.
+  same title; one active translate job per file path; one active context job per title and
+  season (context stored in `title.contexts[seasonKey]`, legacy `title.context` migrates).
   Do not add parallelism without explicit design approval.
 - **Queue durability and dynamic pruning**: state persists in `state.json` (atomic
   temp+rename). Running jobs interrupted by shutdown are requeued on load. Arr/Bazarr
   updates must prune/adapt work: title delete removes title jobs; file delete removes
   file jobs; Bazarr target subtitle arrival removes waiting or cancels running translation
-  and removes automatic context jobs when no files need translation; full Sonarr/Radarr
+  and removes automatic context jobs for seasons with no files needing translation; full Sonarr/Radarr
   sync removes titles deleted upstream (`summary.removed`). Keep `Library.evaluateTitle`,
   `Queue.remove*`, `WebhookService.applyAction`, and `App.syncArr` in sync.
 - **Backend settings schema** (`BACKEND_FIELDS`, `normalizeBackend`, `fingerprintFor`,
@@ -93,10 +94,12 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - **Subtitle/path safety**: outputs are sidecars next to the video, unique names, atomic
   write (temp+rename); never overwrite an existing target subtitle; embedded tracks are
   not replaced. Store normalized POSIX paths; Arr path mappings use longest prefix
-  (`mapArrPath`). Image-based subtitle codecs are unsupported (no OCR). ASS particle/effect
-  styles (`Glow`, `FX`, particles, etc.) and vector drawings (`\p1`) are filtered in
-  `src/core/subtitle/ass.js` and must never become translation units; dialogue
-  classification weights text length in `tracks.js`.
+  (`mapArrPath`). Image-based subtitle codecs are unsupported (no OCR). ASS comments,
+  effect/animation styles, vector drawings (`\p1`..), symbol/icon-font glyph events,
+  music-only/glyph-garbage/no-letter lines are filtered in `src/core/subtitle/ass.js` and
+  must never become translation units; parsed ASS keeps raw source lines/segments so
+  serialization preserves header, styles, comments, drawings and event formatting while
+  replacing only translated text; dialogue classification weights text length in `tracks.js`.
 - **Availability monitoring**: shared `AvailabilityMonitor` (`src/core/availability.js`)
   backs both metadata providers and Arr connections. Keep safety guards: single-flight
   per target, sequential probes with a gap, 8 s request timeout, `60–86400 s` interval

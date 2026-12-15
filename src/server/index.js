@@ -319,7 +319,7 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
     if (match && method === 'PUT') {
       const id = decodeSegment(match[1]);
       const body = await readJsonBody(req);
-      const title = app.saveContext(id, body.profile);
+      const title = app.saveContext(id, body.profile, body.season);
       sendJson(res, 200, { ok: true, title });
       return true;
     }
@@ -327,11 +327,14 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
     match = /^\/api\/titles\/([^/]+)\/context\/generate$/.exec(pathname);
     if (match && method === 'POST') {
       const id = decodeSegment(match[1]);
-      const result = app.queueContext(id);
+      const body = await readJsonBody(req);
+      const result = app.queueContext(id, body.season);
       sendJson(res, 200, {
         ok: true,
         jobId: result.jobId,
         queued: result.queued,
+        seasonNumber: result.seasonNumber ?? null,
+        seasonLabel: result.seasonLabel ?? null,
         ...(result.reason ? { reason: result.reason } : {}),
       });
       return true;

@@ -16,19 +16,37 @@ function parse(text, format) {
   const parser = PARSERS[format];
   if (!parser) throw new Error(`unsupported subtitle format: ${format}`);
   const parsed = parser.parse(text);
-  const events = parsed.events
-    .filter((event) => !event.comment)
-    .map((event) => ({
+  const events = [];
+  for (const event of parsed.events) {
+    if (event.comment) continue;
+    let lines;
+    if (format === 'ass') {
+      // ass.js already strips markup, splits \N lines and filters untranslatable
+      // segments while keeping the raw segment list for the round-trip serializer.
+      lines = Array.isArray(event.lines) ? event.lines.filter((line) => line.length > 0) : [];
+    } else {
+      lines = event.lines
+        .flatMap((line) => splitLines(line, format))
+        .map((line) => stripMarkup(line))
+        .filter((line) => line.length > 0);
+    }
+    if (lines.length === 0) continue;
+    const neutral = {
       start: event.start,
       end: event.end,
       style: event.style,
-      lines: event.lines
-        .flatMap((line) => splitLines(line, format))
-        .map((line) => stripMarkup(line))
-        .filter((line) => line.length > 0),
-    }))
-    .filter((event) => event.lines.length > 0);
-  return { format, info: parsed.info ?? {}, events };
+      lines,
+    };
+    if (format === 'ass') {
+      neutral.rawText = event.raw ?? '';
+      neutral.assSegments = Array.isArray(event.assSegments) ? event.assSegments : [];
+      if (event.assSource) neutral.assSource = event.assSource;
+    }
+    events.push(neutral);
+  }
+  const result = { format, info: parsed.info ?? {}, events };
+  if (parsed.source) result.source = parsed.source;
+  return result;
 }
 
 function splitLines(line, format) {
@@ -63,7 +81,12 @@ function fromUnits(subtitle, texts) {
     if (text.length === 0) return;
     events[unit.eventIndex].lines.push(text);
   });
-  return { format: subtitle.format, info: subtitle.info, events: events.filter((event) => event.lines.length > 0) };
+  return {
+    ...subtitle,
+    format: subtitle.format,
+    info: subtitle.info,
+    events: events.filter((event) => event.lines.length > 0),
+  };
 }
 
 function estimateChars(subtitle) {

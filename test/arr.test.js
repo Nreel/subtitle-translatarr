@@ -216,6 +216,28 @@ test('Sonarr Download handles single episodeFile and rename-style fields', () =>
   });
 });
 
+test('Sonarr multi-episode filename resolves season/episode with NxNN naming', () => {
+  const payload = {
+    eventType: 'Download',
+    series: sonarrSeries,
+    episodes: [
+      { id: 201, seasonNumber: 2, episodeNumber: 3, title: 'Three', overview: '', airDate: '2018-01-01' },
+      { id: 202, seasonNumber: 2, episodeNumber: 4, title: 'Four', overview: '', airDate: '2018-01-01' },
+    ],
+    episodeFile: {
+      ...sonarrFile,
+      relativePath: 'Season 2/Dark - 2x03.mkv',
+      path: '/tv/Dark/Season 2/Dark - 2x03.mkv',
+    },
+    isUpgrade: false,
+  };
+  const result = normalizeWebhook('sonarr', payload);
+  assert.equal(result.actions[1].type, 'file-upsert');
+  assert.equal(result.actions[1].file.seasonNumber, 2);
+  assert.equal(result.actions[1].file.episodeNumber, 3);
+  assert.equal(result.actions[1].file.episodeTitle, 'Three');
+});
+
 test('Sonarr Download supports ImportComplete episodeFiles array and upgrade deletedFiles', () => {
   const payload = {
     eventType: 'Download',

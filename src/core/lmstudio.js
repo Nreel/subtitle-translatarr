@@ -481,7 +481,8 @@ function contextPrompt(sourceLabel, targetLabel, hasMetadata = false) {
   if (hasMetadata) {
     return `Read the supplied title metadata and sampled subtitle lines (${sourceLabel} to ${targetLabel}) and draft a translation context profile.`
       + common
-      + ' Title metadata (title, overview, genres, tags, characters with gender, age, role, aliases and description, creators, episode details) is included with the subtitle lines.'
+      + ' Title metadata (title, overview, genres, tags, characters with gender, age, role, aliases and description, creators, series/season/episode details, seasonNumber and seasonLabel) is included with the subtitle lines.'
+      + ' When seasonNumber or seasonLabel is present, draft context for that specific season only.'
       + ' Use the metadata together with the subtitle lines to identify the story, characters and terminology.'
       + ' Use the metadata character records as the primary source for gender, role/position, relationships and speech style; when multiple sources conflict, prefer the more specific and detailed description.'
       + ' Only put glossary entries and characters that actually appear or are clearly relevant in the supplied subtitle lines,'

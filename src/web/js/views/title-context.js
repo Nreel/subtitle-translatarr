@@ -2,6 +2,26 @@
 
 import { h, makeSelect, badge, formatDate, parseBool } from '../dom.js';
 
+export function seasonKeyOf(value) {
+  if (value === null || value === undefined || value === '') return 'default';
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return 'default';
+  return String(Math.trunc(number));
+}
+
+export function seasonLabelOf(value, kind = 'series') {
+  if (value === null || value === undefined || value === '') return kind === 'movie' ? 'Movie' : 'Title';
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return kind === 'movie' ? 'Movie' : 'Title';
+  const season = Math.trunc(number);
+  if (season === 0) return 'Specials';
+  return `Season ${season}`;
+}
+
+export function emptyContextRecord() {
+  return { profile: null, updatedAt: null, generatedAt: null, metadata: null };
+}
+
 export function emptyProfileClient() {
   return {
     synopsis: '', genre: '', tone: '', setting: '',
@@ -33,29 +53,134 @@ function infoItem(label, value) {
   return h('div', { class: 'info-item' }, h('dt', null, label), h('dd', null, text));
 }
 
-export function buildContextPanel(detail, onEdit) {
-  const context = detail.context || {};
+function contextSeasonJob(options, season) {
+  const jobs = Array.isArray(options.contextJobs) ? options.contextJobs : [];
+  const matching = jobs.filter((job) => job && typeof job === 'object'
+    && seasonKeyOf(job.seasonNumber) === season.key);
+  return matching.find((job) => job.state === 'running')
+    || matching.find((job) => job.state === 'queued')
+    || matching.find((job) => job.state === 'failed')
+    || null;
+}
+
+function contextSeasonStatus(detail, season, options, job) {
+  if (job && (job.state === 'running' || job.state === 'queued')) {
+    return {
+      text: job.state === 'running' ? 'Generating…' : 'Queued',
+      variant: 'active',
+    };
+  }
+  const record = detail?.contexts?.[season.key];
+  const profile = record && typeof record === 'object' ? record.profile : null;
+  if (!profile) return { text: 'Missing', variant: 'missing' };
+  const targetLang = options.targetLang || detail?.targetLang || null;
+  const matches = typeof season.contextMatchesTarget === 'boolean'
+    ? season.contextMatchesTarget
+    : (!targetLang || !profile.targetLang
+      ? true
+      : String(profile.targetLang).toUpperCase() === String(targetLang).toUpperCase());
+  if (targetLang && !matches) {
+    return { text: profile.targetLang ? `Stale ${profile.targetLang}` : 'Stale', variant: 'stale' };
+  }
+  return { text: profile.targetLang || 'Ready', variant: 'ready' };
+}
+
+function buildContextTabs(detail, options, seasonNumber) {
+  const seasons = options.seasons;
+  if (seasons.length <= 1) return null;
+  const selectedKey = seasonKeyOf(seasonNumber);
+  const tabList = h('div', {
+    class: 'context-tabs', role: 'tablist', 'aria-label': 'Context seasons',
+  });
+  for (const season of seasons) {
+    const selected = season.key === selectedKey;
+    const job = contextSeasonJob(options, season);
+    const status = contextSeasonStatus(detail, season, options, job);
+    const selectSeason = () => {
+      if (!selected && typeof options.onSeasonChange === 'function') {
+        options.onSeasonChange(season.seasonNumber);
+      }
+    };
+    const tab = h('button', {
+      type: 'button',
+      class: `context-tab${selected ? ' active' : ''}`,
+      role: 'tab',
+      id: `context-season-tab-${season.key}`,
+      'aria-selected': selected ? 'true' : 'false',
+      'aria-controls': 'context-season-panel',
+      tabindex: selected ? '0' : '-1',
+      onclick: selectSeason,
+    },
+    h('span', { class: 'context-tab-label' }, season.label || seasonLabelOf(season.seasonNumber, detail?.kind)),
+    h('span', { class: `context-tab-status ${status.variant}` }, status.text));
+    tabList.appendChild(tab);
+  }
+  tabList.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const currentIndex = Math.max(0, seasons.findIndex((season) => season.key === selectedKey));
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % seasons.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + seasons.length) % seasons.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = seasons.length - 1;
+    const next = seasons[nextIndex];
+    if (next && next.key !== selectedKey && typeof options.onSeasonChange === 'function') {
+      options.onSeasonChange(next.seasonNumber);
+    }
+  });
+  return tabList;
+}
+
+export function buildContextPanel(detail, onEdit, options = {}) {
+  const seasons = Array.isArray(options.seasons) ? options.seasons : [];
+  const seasonNumber = options.seasonNumber ?? null;
+  const seasonLabel = options.seasonLabel || seasonLabelOf(seasonNumber, detail?.kind);
+  const context = options.context || detail?.contexts?.[seasonKeyOf(seasonNumber)] || detail?.context || {};
   const profile = context.profile || null;
+  const targetLang = options.targetLang || detail?.targetLang || null;
+  const contextMatchesTarget = typeof options.contextMatchesTarget === 'boolean'
+    ? options.contextMatchesTarget
+    : (profile && targetLang && profile.targetLang
+      ? String(profile.targetLang).toUpperCase() === String(targetLang).toUpperCase()
+      : true);
+  const targetMismatch = Boolean(profile && targetLang && !contextMatchesTarget);
+
   const head = h('div', { class: 'context-head' },
     h('div', { class: 'context-head-info' },
-      h('h2', null, 'Context & glossary'),
-      profile && profile.targetLang ? badge(`Target: ${profile.targetLang}`, 'badge-muted') : null,
+      h('h2', null, `Context & glossary — ${seasonLabel}`),
+      profile ? badge(`Target: ${profile.targetLang || targetLang || '—'}`, targetMismatch ? 'badge-warning' : 'badge-muted') : null,
+      profile && targetMismatch && targetLang ? badge(`Current: ${targetLang}`, 'badge-muted') : null,
       context.updatedAt ? h('span', { class: 'small muted' }, `Updated ${formatDate(context.updatedAt)}`) : null,
       context.generatedAt ? h('span', { class: 'small muted' }, `Generated ${formatDate(context.generatedAt)}`) : null),
     h('button', {
       type: 'button', class: 'btn btn-sm', id: 'edit-context-btn', onclick: onEdit,
     }, profile ? 'Edit context' : 'Add context manually'));
 
-  const card = h('section', { class: 'card context-panel' }, head);
+  const card = h('section', { class: 'card context-panel' });
+  const tabList = buildContextTabs(detail, { ...options, seasons }, seasonNumber);
+  if (tabList) card.appendChild(tabList);
+  const panel = h('div', {
+    class: 'context-season-panel',
+    id: 'context-season-panel',
+    role: seasons.length > 1 ? 'tabpanel' : undefined,
+    'aria-labelledby': seasons.length > 1 ? `context-season-tab-${seasonKeyOf(seasonNumber)}` : undefined,
+  });
+  card.appendChild(panel);
+  panel.appendChild(head);
+  if (targetMismatch && targetLang) {
+    panel.appendChild(h('p', { class: 'banner banner-warning' },
+      `${seasonLabel} context targets ${profile.targetLang || 'an unknown language'}, but the current target language is ${targetLang}. Generate this season's context again to rebuild it for ${targetLang}.`));
+  }
   if (!profile) {
-    card.appendChild(h('p', { class: 'muted' },
-      'No context or glossary yet. Generate context to build one from title metadata, or add it manually.'));
+    panel.appendChild(h('p', { class: 'muted' },
+      `No context or glossary for ${seasonLabel} yet. Generate context to build one from title metadata, or add it manually.`));
     const metaLine = formatMetadata(context.metadata);
-    if (metaLine) card.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
+    if (metaLine) panel.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
     return card;
   }
 
-  card.appendChild(h('div', { class: 'context-block' },
+  panel.appendChild(h('div', { class: 'context-block' },
     h('h3', null, 'Story'),
     h('dl', { class: 'info-grid' },
       infoItem('Synopsis', profile.synopsis),
@@ -66,7 +191,7 @@ export function buildContextPanel(detail, onEdit) {
 
   const style = profile.style || {};
   const win = profile.window || {};
-  card.appendChild(h('div', { class: 'context-block' },
+  panel.appendChild(h('div', { class: 'context-block' },
     h('h3', null, 'Style & window'),
     h('dl', { class: 'info-grid' },
       infoItem('Formality', style.formality || 'default'),
@@ -97,7 +222,7 @@ export function buildContextPanel(detail, onEdit) {
         h('td', null, character.notes || '—')))));
     charBlock.appendChild(h('div', { class: 'table-wrap' }, table));
   }
-  card.appendChild(charBlock);
+  panel.appendChild(charBlock);
 
   const glossary = Array.isArray(profile.glossary) ? profile.glossary : [];
   const glossaryBlock = h('div', { class: 'context-block' }, h('h3', null, `Glossary (${glossary.length})`));
@@ -114,7 +239,7 @@ export function buildContextPanel(detail, onEdit) {
         h('td', null, entry.caseSensitive ? 'yes' : 'no')))));
     glossaryBlock.appendChild(h('div', { class: 'table-wrap' }, table));
   }
-  card.appendChild(glossaryBlock);
+  panel.appendChild(glossaryBlock);
 
   const noTranslate = Array.isArray(profile.noTranslate) ? profile.noTranslate : [];
   const noTranslateBlock = h('div', { class: 'context-block' }, h('h3', null, 'No-translate terms'));
@@ -124,10 +249,10 @@ export function buildContextPanel(detail, onEdit) {
     noTranslateBlock.appendChild(h('div', { class: 'chips' },
       noTranslate.map((term) => h('span', { class: 'badge badge-muted' }, term))));
   }
-  card.appendChild(noTranslateBlock);
+  panel.appendChild(noTranslateBlock);
 
   const metaLine = formatMetadata(context.metadata);
-  if (metaLine) card.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
+  if (metaLine) panel.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
   return card;
 }
 
@@ -199,7 +324,7 @@ function field(labelText, control, opts) {
   return wrap;
 }
 
-export function buildContextForm(profile, handlers) {
+export function buildContextForm(profile, handlers, options = {}) {
   const fields = {
     synopsis: h('textarea', { id: 'ctx-synopsis', class: 'input', rows: 3, value: profile.synopsis || '' }),
     genre: h('input', { type: 'text', id: 'ctx-genre', class: 'input', value: profile.genre || '' }),
@@ -252,7 +377,7 @@ export function buildContextForm(profile, handlers) {
     onsubmit: (event) => { event.preventDefault(); handlers.onSubmit(); },
   },
   h('div', { class: 'context-head' },
-    h('h2', null, 'Edit context & glossary'),
+    h('h2', null, options.seasonLabel ? `Edit context & glossary — ${options.seasonLabel}` : 'Edit context & glossary'),
     h('span', { class: 'small muted' }, 'Saved values are normalized by the server.')),
   h('div', { class: 'form-grid' },
     field('Synopsis', fields.synopsis, { className: 'span-2' }),

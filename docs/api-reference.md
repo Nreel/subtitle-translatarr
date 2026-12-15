@@ -102,8 +102,8 @@ clears it. Backend fields are normalized/clamped; unknown fields are ignored. Us
 | --- | --- | --- | --- |
 | GET | `/api/titles/:id` | — | `{ title }` full title view (metadata, context, files/tracks/selection, active jobs). |
 | POST | `/api/titles/:id/rescan` | — | `{ ok: true, files }` full track scan for title. |
-| PUT | `/api/titles/:id/context` | `{ profile }` | `{ ok: true, title }`; cancels queued context job for title and saves normalized profile. |
-| POST | `/api/titles/:id/context/generate` | — | `{ ok: true, jobId, queued, reason? }` (queues manual context job). |
+| PUT | `/api/titles/:id/context` | `{ profile, season? }` | `{ ok: true, title }`; saves normalized profile for that season (omitted `season` = title's default/first season, `null` = movie/title-wide) and cancels queued context jobs for that season only. |
+| POST | `/api/titles/:id/context/generate` | `{ season? }` | `{ ok: true, jobId, queued, seasonNumber, seasonLabel, reason? }` (queues manual context job for that season; same-season jobs dedupe). |
 | POST | `/api/titles/:id/queue` | `{ files: [{ fileId, trackId? }] }` | Queue selected files for one title using explicit/selected/profile tracks; returns the same summary counters as `/api/queue/missing`. |
 | POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId }` | `{ ok: true, jobId }`; validates file/scanned/track/target-not-present, marks manual track, queues job. |
 | GET | `/api/titles/:id/files/:fileId/tracks/:trackId/preview` | — | `{ ok: true, ...preview }`; preview lines/cache for a translatable track. |
@@ -192,11 +192,26 @@ to latest 3 in `toView`.
 
 ### Settings & title views
 
-- Full title view includes `context: { profile, updatedAt, generatedAt, metadata }`,
-  files with `path`, `relativePath`, `seasonNumber`, `episodeNumber`, `episodeLabel`,
-  `exists`, `scanned`, `hasTargetSub`, `targetTracks`, selection fields, `tracks[]`
-  (language/codec/title/dialogue/translatable/reason), `activeJobId`, and
-  `contextJob`/`filesNeedingTranslation` summary.
+- Full title view includes `targetLang`, `seasons: [{ key, seasonNumber, label,
+  hasContext, contextTargetLang, contextMatchesTarget }]`, per-season
+  `contexts: { [seasonKey]: { profile, updatedAt, generatedAt, metadata } }`, and a
+  compatibility `context` pointing at the first/default season record. `PUT /api/titles/:id/context`
+  stamps the saved profile with the current `languageProfile.targetLang` when one is
+  configured. Files include
+  `path`, `relativePath`, `seasonNumber`, `episodeNumber`, `episodeLabel`, `exists`,
+  `scanned`, `hasTargetSub`, `targetTracks`, selection fields, `tracks[]`
+  (language/codec/title/dialogue/translatable/reason), `activeJobId`; `contextJobs` lists
+  active context jobs (now carrying `seasonNumber`/`seasonLabel`) plus a compatibility
+  `contextJob` and `filesNeedingTranslation` summary.
+- Overview `activeJobs` and `history` translation job views include `seasonNumber`,
+  `seasonLabel`, and `usedContext: { titleId, titleName, seasonNumber, seasonKey,
+  seasonLabel, hasProfile, profileTargetLang, matchesTarget, link }` where `link` is the
+  title-card URL with `?season=<seasonKey>` selecting that context tab. The queue page
+  renders this as a **Used context:** link.
+- Overview title summaries include `contextSeasons` (per-season `{ key, seasonNumber,
+  label, hasContext, contextTargetLang, contextMatchesTarget }`), `contextReadyLabels`
+  and `contextStaleLabels`; title cards render `Context ready: <seasons>` (and a warning
+  for stale-target seasons) so readiness is shown per season.
 - Settings snapshot includes all configurable values except secrets, with
   `metadata.availableProviders`, `arr.webhooks`, `languages` (full target list).
 

@@ -129,11 +129,14 @@ test('ASS output carries styles and translated text', async () => {
   assert.deepEqual(written, ['video.de.2.ass', 'video.de.3.ass', 'video.de.ass']);
 
   const ass = fs.readFileSync(path.join(ctx.dir, 'out', 'video.de.ass'), 'utf8');
+  assert.match(ass, /Title: fixture/, 'original ASS header stays');
   assert.match(ass, /\[V4\+ Styles\]/);
+  assert.match(ass, /Style: Default,Arial,18/, 'original styles stay');
   assert.match(ass, /PlayResX: 1280/);
   const [firstCue] = await cueTimes(ctx.scan, ctx.tracks[0], '.');
-  const [start, end] = firstCue.split(' --> ');
-  assert.match(ass, new RegExp(`Dialogue: 0,${start},${end},Default,,0,0,0,,DE:Hello, world`), 'timing preserved');
+  assert.ok(ass.includes('Dialogue: 0,0:00:01.50,0:00:03.25,Default,,0,0,0,,{\\c&HFF0000&}DE:Hello, world'), `timing and formatting preserved (${firstCue})`);
+  assert.match(ass, /<i>DE:The meeting starts now<\/i>/, 'whole-line HTML wrappers stay around translated text');
+  assert.match(ass, /DE:Line one\\NDE:Line two/, 'ASS line breaks stay \\N');
   await ctx.mock.close();
 });
 

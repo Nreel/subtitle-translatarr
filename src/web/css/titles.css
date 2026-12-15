@@ -51,8 +51,9 @@
 
 .title-card {
   display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 9px;
-  align-content: start;
+  align-content: stretch;
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -68,6 +69,14 @@
   border-color: var(--accent);
   transform: translateY(-1px);
   box-shadow: var(--shadow-lg);
+}
+
+.title-card-context-badge {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  max-width: 100%;
 }
 
 .title-card-link {

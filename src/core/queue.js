@@ -1,6 +1,7 @@
 'use strict';
 
 const { MAX_HISTORY } = require('./state');
+const { normalizeSeasonNumber, seasonKeyFor, seasonLabelFor } = require('./context');
 
 /**
  * Durable work queue for context-generation and translation jobs.
@@ -50,6 +51,9 @@ class Queue {
       kind: fields.kind ?? 'series',
       filePath: fields.filePath ?? null,
       episodeLabel: fields.episodeLabel ?? null,
+      seasonNumber: normalizeSeasonNumber(fields.seasonNumber),
+      seasonLabel: fields.seasonLabel
+        ?? seasonLabelFor(normalizeSeasonNumber(fields.seasonNumber), fields.kind ?? 'series'),
       trackId: fields.trackId ?? null,
       trackLabel: fields.trackLabel ?? null,
       manual: Boolean(fields.manual),
@@ -80,14 +84,25 @@ class Queue {
     return matches.find((job) => !job.cancelRequested) ?? matches[0];
   }
 
-  findActiveContext(titleId) {
-    return this.state.queue.find(
+  findActiveContexts(titleId) {
+    return this.state.queue.filter(
       (job) => job.type === 'context' && job.titleId === titleId && !job.cancelRequested,
-    ) ?? null;
+    );
   }
 
-  hasActiveContext(titleId) {
-    return Boolean(this.findActiveContext(titleId));
+  /**
+   * Active context job for a title. When `seasonNumber` is supplied, only a job
+   * for that season matches (undefined matches any season).
+   */
+  findActiveContext(titleId, seasonNumber) {
+    const jobs = this.findActiveContexts(titleId);
+    if (seasonNumber === undefined) return jobs[0] ?? null;
+    const key = seasonKeyFor(seasonNumber);
+    return jobs.find((job) => seasonKeyFor(job.seasonNumber) === key) ?? null;
+  }
+
+  hasActiveContext(titleId, seasonNumber) {
+    return Boolean(this.findActiveContext(titleId, seasonNumber));
   }
 
   enqueueTranslate({
@@ -96,10 +111,13 @@ class Queue {
     kind,
     filePath,
     episodeLabel = null,
+    seasonNumber = null,
     trackId,
     trackLabel = null,
     manual = false,
   }) {
+    const normalizedSeason = normalizeSeasonNumber(seasonNumber);
+    const resolvedSeasonLabel = seasonLabelFor(normalizedSeason, kind);
     const existing = this.findActiveForFile(filePath);
     if (existing) {
       if (existing.state === 'running' && !existing.cancelRequested) {
@@ -136,6 +154,8 @@ class Queue {
         existing.trackLabel = trackLabel;
         existing.manual = Boolean(existing.manual || manual);
         existing.episodeLabel = episodeLabel ?? existing.episodeLabel;
+        existing.seasonNumber = normalizedSeason;
+        existing.seasonLabel = resolvedSeasonLabel;
         existing.progress = this.defaultProgress('Queued');
         this.save();
         return { job: existing, created: false, updated: true };
@@ -148,6 +168,8 @@ class Queue {
       kind,
       filePath,
       episodeLabel,
+      seasonNumber: normalizedSeason,
+      seasonLabel: resolvedSeasonLabel,
       trackId,
       trackLabel,
       manual,
@@ -157,14 +179,17 @@ class Queue {
     return { job, created: true };
   }
 
-  enqueueContext({ titleId, titleName, kind, manual = false }) {
-    const existing = this.findActiveContext(titleId);
+  enqueueContext({ titleId, titleName, kind, manual = false, seasonNumber = null }) {
+    const season = normalizeSeasonNumber(seasonNumber);
+    const existing = this.findActiveContext(titleId, season);
     if (existing) return { job: existing, created: false };
     const job = this.createJob({
       type: 'context',
       titleId,
       titleName,
       kind,
+      seasonNumber: season,
+      seasonLabel: seasonLabelFor(season, kind),
       manual: Boolean(manual),
       message: 'Queued for context generation',
     });
@@ -364,9 +389,13 @@ class Queue {
     );
   }
 
-  removeContextForTitle(titleId, { reason = 'Context was edited manually' } = {}) {
+  removeContextForTitle(titleId, { reason = 'Context was edited manually', seasonNumber } = {}) {
+    const seasonKey = seasonNumber === undefined ? null : seasonKeyFor(seasonNumber);
     return this.removeMatching(
-      (job) => job.type === 'context' && job.titleId === titleId && !job.cancelRequested,
+      (job) => job.type === 'context'
+        && job.titleId === titleId
+        && !job.cancelRequested
+        && (seasonKey === null || seasonKeyFor(job.seasonNumber) === seasonKey),
       { reason },
     );
   }
@@ -439,6 +468,8 @@ class Queue {
       titleName: job.titleName ?? '',
       kind: job.kind ?? 'series',
       episodeLabel: job.episodeLabel ?? null,
+      seasonNumber: normalizeSeasonNumber(job.seasonNumber),
+      seasonLabel: job.seasonLabel ?? null,
       filePath: job.filePath ?? null,
       trackLabel: job.trackLabel ?? null,
       manual: Boolean(job.manual),

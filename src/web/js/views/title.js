@@ -8,8 +8,8 @@ import {
 import { api } from '../api.js';
 import { state } from '../store.js';
 import {
-  emptyProfileClient, buildContextPanel, buildContextForm,
-  parseCharacters, parseGlossary, parseLines,
+  emptyProfileClient, emptyContextRecord, buildContextPanel, buildContextForm,
+  parseCharacters, parseGlossary, parseLines, seasonKeyOf, seasonLabelOf,
 } from './title-context.js';
 import { renderFilesSection, chosenTrackFor } from './title-files.js';
 
@@ -22,8 +22,10 @@ let detailForm = null;
 let detailInFlight = null;
 let titleError = null;
 let ctxRef = null;
+let contextSeasonNumber = null;
+let contextSeasonChosen = false;
 
-export function renderTitleDetailView(ctx, titleId) {
+export function renderTitleDetailView(ctx, titleId, route = null) {
   const viewEl = document.getElementById('view');
   if (!viewEl) return;
   clear(viewEl);
@@ -36,6 +38,18 @@ export function renderTitleDetailView(ctx, titleId) {
   detailForm = null;
   detailInFlight = null;
   titleError = null;
+  contextSeasonNumber = null;
+  contextSeasonChosen = false;
+  const requestedSeason = route && route.query ? route.query.season : undefined;
+  if (requestedSeason !== undefined && requestedSeason !== null && requestedSeason !== '') {
+    if (requestedSeason === 'default') {
+      contextSeasonNumber = null;
+      contextSeasonChosen = true;
+    } else if (Number.isFinite(Number(requestedSeason)) && Number(requestedSeason) >= 0) {
+      contextSeasonNumber = Math.trunc(Number(requestedSeason));
+      contextSeasonChosen = true;
+    }
+  }
 
   const headerHost = h('div', { class: 'detail-header-host' },
     h('div', { class: 'card loading-card' }, 'Loading title…'));
@@ -162,13 +176,75 @@ function renderDetailHeader(d) {
       h('div', { class: 'actions' }, rescanBtn, generateBtn))));
 }
 
+function detailSeasons(d) {
+  const seasons = Array.isArray(d?.seasons) ? d.seasons : [];
+  if (seasons.length > 0) return seasons;
+  const keys = new Map();
+  for (const file of Array.isArray(d?.files) ? d.files : []) {
+    const number = file.seasonNumber;
+    keys.set(seasonKeyOf(number), number ?? null);
+  }
+  if (keys.size === 0) keys.set('default', null);
+  return [...keys.entries()]
+    .map(([key, seasonNumber]) => ({
+      key,
+      seasonNumber,
+      label: seasonLabelOf(seasonNumber, d?.kind),
+    }))
+    .sort((a, b) => {
+      if (a.seasonNumber === null && b.seasonNumber === null) return 0;
+      if (a.seasonNumber === null) return 1;
+      if (b.seasonNumber === null) return -1;
+      return a.seasonNumber - b.seasonNumber;
+    });
+}
+
+function selectedContextSeason(d) {
+  const seasons = detailSeasons(d);
+  const fallback = seasons[0] || { key: 'default', seasonNumber: null, label: seasonLabelOf(null, d?.kind) };
+  if (!contextSeasonChosen) return fallback;
+  const key = seasonKeyOf(contextSeasonNumber);
+  return seasons.find((season) => season.key === key) || fallback;
+}
+
+function contextRecordFor(d, season) {
+  const record = d?.contexts?.[season.key];
+  if (record && typeof record === 'object') return record;
+  if (d?.context && typeof d.context === 'object' && season.key === 'default') return d.context;
+  return emptyContextRecord();
+}
+
+function activeContextJobsFor(d) {
+  if (Array.isArray(d?.contextJobs)) return d.contextJobs;
+  return d?.contextJob ? [d.contextJob] : [];
+}
+
 function updateGenerateButton(d) {
   if (!refs || !refs.generateBtn) return;
-  const job = d ? d.contextJob : null;
+  const seasons = detailSeasons(d);
+  const season = selectedContextSeason(d);
+  const context = contextRecordFor(d, season);
+  const hasProfile = Boolean(context.profile);
+  const job = activeContextJobsFor(d)
+    .find((entry) => entry && seasonKeyOf(entry.seasonNumber) === season.key) || null;
   const active = job && (job.state === 'queued' || job.state === 'running');
+  const suffix = seasons.length > 1 ? `${season.label} ` : '';
+  const mismatch = hasProfile && Boolean(d.targetLang) && season.contextMatchesTarget === false;
   refs.generateBtn.disabled = Boolean(active);
-  if (active) refs.generateBtn.textContent = job.state === 'queued' ? 'Context queued…' : 'Generating context…';
-  else refs.generateBtn.textContent = 'Generate context';
+  if (active) {
+    refs.generateBtn.title = `Context job ${job.state} for ${season.label}`;
+    refs.generateBtn.textContent = job.state === 'queued' ? 'Context queued…' : 'Generating context…';
+  } else if (hasProfile) {
+    refs.generateBtn.title = mismatch
+      ? `Regenerate context for ${season.label} in ${d.targetLang}`
+      : `Regenerate context for ${season.label}`;
+    refs.generateBtn.textContent = mismatch && d.targetLang
+      ? `Regenerate ${suffix}for ${d.targetLang}`
+      : `Regenerate ${suffix}context`;
+  } else {
+    refs.generateBtn.title = `Generate context for ${season.label}`;
+    refs.generateBtn.textContent = `Generate ${suffix}context`;
+  }
 }
 
 async function handleRescanTitle() {
@@ -191,10 +267,13 @@ async function handleGenerateContext() {
   if (!detail || !state.activeView || state.activeView.type !== 'title') return;
   const titleId = state.activeView.id;
   const btn = refs && refs.generateBtn;
+  const season = selectedContextSeason(detail);
   if (btn) btn.disabled = true;
   try {
-    const result = await api(`/api/titles/${encodeURIComponent(titleId)}/context/generate`, { method: 'POST' });
-    if (result && result.queued) toast('Context generation queued', 'success');
+    const result = await api(`/api/titles/${encodeURIComponent(titleId)}/context/generate`, {
+      method: 'POST', body: { season: season.seasonNumber },
+    });
+    if (result && result.queued) toast(`${season.label} context generation queued`, 'success');
     else toast((result && result.reason) || 'Context generation request accepted', 'info');
     await Promise.allSettled([refreshDetail(true), ctxRef.refreshOverview()]);
   } catch (err) {
@@ -205,50 +284,91 @@ async function handleGenerateContext() {
 
 function renderContextProgress(d) {
   if (!refs) return;
-  const job = d ? d.contextJob : null;
-  const relevant = job && (job.state === 'queued' || job.state === 'running' || job.state === 'failed');
-  const sig = relevant ? JSON.stringify({
-    id: job.id, state: job.state, progress: job.progress, error: job.error, reason: job.reason,
-  }) : '';
+  const jobs = activeContextJobsFor(d)
+    .filter((job) => job && (job.state === 'queued' || job.state === 'running' || job.state === 'failed'));
+  const sig = jobs.length > 0 ? JSON.stringify(jobs.map((job) => ({
+    id: job.id,
+    state: job.state,
+    seasonNumber: job.seasonNumber ?? null,
+    progress: job.progress,
+    error: job.error,
+    reason: job.reason,
+  }))) : '';
   if (sig === refs.contextProgressSig) return;
   refs.contextProgressSig = sig;
   clear(refs.contextProgressHost);
-  if (!relevant) return;
+  if (jobs.length === 0) return;
 
-  const card = h('section', { class: 'card context-job-card' },
-    h('div', { class: 'context-job-head' },
-      badge('Context', typeBadgeClass('context')),
-      badge(stateLabel(job.state), stateBadgeClass(job.state)),
-      h('span', { class: 'small muted' }, job.episodeLabel || job.titleName || '')));
-  if (job.state === 'queued' || job.state === 'running') card.appendChild(buildProgress(job));
-  else if (job.state === 'failed') card.appendChild(h('p', { class: 'form-error' }, job.error || job.reason || 'Context generation failed.'));
-  refs.contextProgressHost.appendChild(card);
+  for (const job of jobs) {
+    const seasonLabel = job.seasonLabel || seasonLabelOf(job.seasonNumber, d.kind);
+    const card = h('section', { class: 'card context-job-card' },
+      h('div', { class: 'context-job-head' },
+        badge('Context', typeBadgeClass('context')),
+        badge(seasonLabel, 'badge-muted'),
+        badge(stateLabel(job.state), stateBadgeClass(job.state)),
+        h('span', { class: 'small muted' }, job.episodeLabel || job.titleName || '')));
+    if (job.state === 'queued' || job.state === 'running') card.appendChild(buildProgress(job));
+    else if (job.state === 'failed') card.appendChild(h('p', { class: 'form-error' }, job.error || job.reason || 'Context generation failed.'));
+    refs.contextProgressHost.appendChild(card);
+  }
 }
 
 function renderContextPanel(d) {
   if (!refs || detailEditing) return;
-  const context = d.context || {};
+  const seasons = detailSeasons(d);
+  const season = selectedContextSeason(d);
+  const context = contextRecordFor(d, season);
+  const jobs = activeContextJobsFor(d);
   const sig = JSON.stringify({
+    season: season.key,
+    seasons,
+    targetLang: d.targetLang || null,
     profile: context.profile || null,
     updatedAt: context.updatedAt || null,
     generatedAt: context.generatedAt || null,
     metadata: context.metadata || null,
+    jobs: jobs.map((job) => ({
+      id: job.id,
+      state: job.state,
+      seasonNumber: job.seasonNumber ?? null,
+    })),
   });
   if (sig === refs.contextSig) return;
   refs.contextSig = sig;
   const activeEl = document.activeElement;
   const activeId = activeEl && refs.contextHost.contains(activeEl) ? activeEl.id : null;
   clear(refs.contextHost);
-  refs.contextHost.appendChild(buildContextPanel(d, startEditContext));
+  refs.contextHost.appendChild(buildContextPanel(d, startEditContext, {
+    seasons,
+    seasonNumber: season.seasonNumber,
+    seasonLabel: season.label,
+    context,
+    targetLang: d.targetLang || null,
+    contextMatchesTarget: season.contextMatchesTarget,
+    contextJobs: jobs,
+    onSeasonChange: (nextSeasonNumber) => {
+      contextSeasonNumber = nextSeasonNumber;
+      contextSeasonChosen = true;
+      if (!refs) return;
+      refs.contextSig = null;
+      renderContextPanel(detail);
+      updateGenerateButton(detail);
+    },
+  }));
   if (activeId) {
-    const restore = document.getElementById(activeId);
+    const restoreId = activeId.startsWith('context-season-tab-')
+      ? `context-season-tab-${season.key}`
+      : activeId;
+    const restore = document.getElementById(restoreId);
     if (restore && refs.contextHost.contains(restore)) restore.focus({ preventScroll: true });
   }
 }
 
 function startEditContext() {
   if (!detail || !refs) return;
-  const profile = deepClone((detail.context && detail.context.profile) || emptyProfileClient());
+  const season = selectedContextSeason(detail);
+  const context = contextRecordFor(detail, season);
+  const profile = deepClone((context && context.profile) || emptyProfileClient());
   const empty = emptyProfileClient();
   profile.style = Object.assign({}, empty.style, profile.style || {});
   profile.window = Object.assign({}, empty.window, profile.window || {});
@@ -256,7 +376,7 @@ function startEditContext() {
   profile.glossary = Array.isArray(profile.glossary) ? profile.glossary : [];
   profile.noTranslate = Array.isArray(profile.noTranslate) ? profile.noTranslate : [];
   detailEditing = true;
-  renderContextForm(profile);
+  renderContextForm(profile, season);
 }
 
 function cancelEditContext() {
@@ -269,10 +389,12 @@ function cancelEditContext() {
   if (btn) btn.focus();
 }
 
-function renderContextForm(profile) {
+function renderContextForm(profile, season) {
   if (!refs) return;
   clear(refs.contextHost);
-  const fields = buildContextForm(profile, { onSubmit: saveContextForm, onCancel: cancelEditContext });
+  const fields = buildContextForm(profile, { onSubmit: saveContextForm, onCancel: cancelEditContext }, {
+    seasonLabel: season?.label ?? '',
+  });
   detailForm = fields;
   refs.contextHost.appendChild(fields.form);
   window.setTimeout(() => {
@@ -284,6 +406,7 @@ async function saveContextForm() {
   const fields = detailForm;
   if (!fields || !detail || !refs || !state.activeView || state.activeView.type !== 'title') return;
   const titleId = state.activeView.id;
+  const season = selectedContextSeason(detail);
   const profile = {
     synopsis: fields.synopsis.value,
     genre: fields.genre.value,
@@ -307,8 +430,6 @@ async function saveContextForm() {
       sceneGapSeconds: parseOptionalNumber(fields.sceneGapSeconds.value),
       resetContinuityAtScene: fields.resetContinuityAtScene.checked,
     },
-    targetLang: (detail.context && detail.context.profile && detail.context.profile.targetLang) || null,
-    updatedAt: (detail.context && detail.context.profile && detail.context.profile.updatedAt) || null,
   };
   // Fill server defaults for cleared window numbers.
   if (profile.window.previousLines === null) profile.window.previousLines = 12;
@@ -323,7 +444,7 @@ async function saveContextForm() {
   if (cancelBtn) cancelBtn.disabled = true;
   try {
     const result = await api(`/api/titles/${encodeURIComponent(titleId)}/context`, {
-      method: 'PUT', body: { profile },
+      method: 'PUT', body: { profile, season: season.seasonNumber },
     });
     toast('Context saved', 'success');
     detailEditing = false;

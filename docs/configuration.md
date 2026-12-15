@@ -108,8 +108,12 @@ JSON explain these settings on hover/keyboard focus.
 
 - **Auto translate** — automatically queue translation for missing target-language
   subtitles on title/file events and scans (when enabled).
-- **Auto context** — automatically queue context/glossary generation for titles that need
-  translation and have no saved context profile.
+- **Auto context** — automatically queue context/glossary generation for every title and
+  season that needs translation and lacks a saved profile for the **current target
+  language** (no profile, `profile.targetLang` missing, or it differs from
+  `languageProfile.targetLang`). Runs on title/file events and scans, startup
+  reconciliation, and when the target language changes or auto context is enabled.
+  Movies/unseasoned titles use the title-wide `default` profile.
 - **Concurrency** — fixed at `1`: one LLM job/request at a time.
 - **Backend online check interval** — `queue.backendCheckSeconds`, 5–300 seconds, default
   **10 seconds**. Used both for background idle backend availability probes and for
@@ -235,7 +239,9 @@ Normalization rules include:
 
 ## Context profile fields and limits
 
-Generated or edited per title (`title.context.profile`):
+Generated or edited per season of a title (`title.contexts[seasonKey].profile`; season
+keys `"1"`, `"2"`, `"0"` for specials, `"default"` for movies/unseasoned files; legacy
+single-title `title.context` is migrated on load):
 
 | Group | Fields / defaults / limits |
 | --- | --- |

@@ -115,6 +115,76 @@
   flex-wrap: wrap;
 }
 
+.context-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow-x: auto;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.context-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 650;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.context-tab:hover { color: var(--text); }
+
+.context-tab.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.context-tab-status {
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.context-tab-status.missing,
+.context-tab-status.stale {
+  color: var(--warning);
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.context-tab-status.active {
+  color: var(--accent);
+  border-color: var(--info-border);
+  background: var(--accent-soft);
+}
+
+.context-tab-status.ready {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}
+
+.context-season-panel {
+  display: grid;
+  gap: 16px;
+}
+
 .context-block {
   display: grid;
   gap: 8px;

@@ -127,12 +127,12 @@ The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:
 | External event | Queue behavior |
 | --- | --- |
 | Backend unavailable | Jobs stay queued with progress phase `waiting`; worker re-checks every `queue.backendCheckSeconds` (default 10s); banners show next check. |
-| Bazarr target subtitle arrives | Waiting translation job for that file is removed (`skipped`, reason `Target-language subtitle is already present`); a running translation is cancelled via abort and writes no output; automatic context job is removed if no files still need translation (manual context jobs remain). |
+| Bazarr target subtitle arrives | Waiting translation job for that file is removed (`skipped`, reason `Target-language subtitle is already present`); a running translation is cancelled via abort and writes no output; a season's automatic context job is removed if no files in that season still need translation or scanning (manual context jobs remain). |
 | Sonarr `SeriesDelete` / Radarr `MovieDelete` | `title-delete`: title removed; all queued translation and context jobs for that title are skipped/cancelled (running job aborted). |
 | Sonarr `EpisodeFileDelete` / Radarr `MovieFileDelete` | Matching file removed; queue jobs for that file removed by arrFileId, path, or relative path. |
 | Rename event | Old file path queued jobs removed; new file path imported; if target subtitle moved alongside, no new translation job is queued. |
 | Track selection changes | Queued auto job track updated; running auto job canceled and requeued if new track selected; manual jobs not silently replaced. |
-| Manual context edit | Waiting/running auto or manual context job for title removed; context profile saved. |
+| Manual context edit | Waiting/running auto or manual context job for that title and season removed; context profile saved for that season. |
 | File becomes missing on disk | File marked missing and its queued jobs removed. |
 | Full API sync | Titles deleted upstream removed with their queued jobs; new/updated titles/files imported. |
 

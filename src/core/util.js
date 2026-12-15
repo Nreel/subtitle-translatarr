@@ -91,6 +91,12 @@ function compactMetadataForPrompt(metadata) {
     altTitles: strings(metadata.altTitles, 8),
     year: metadata.year ?? null,
     kind: metadata.kind ?? '',
+    seasonNumber: Number.isFinite(metadata.seasonNumber)
+      ? Math.trunc(metadata.seasonNumber)
+      : (isPlainObject(metadata.episode) && Number.isFinite(metadata.episode.season)
+        ? Math.trunc(metadata.episode.season)
+        : null),
+    seasonLabel: typeof metadata.seasonLabel === 'string' ? metadata.seasonLabel : '',
     overview: typeof metadata.overview === 'string' ? metadata.overview.slice(0, 1600) : '',
     genres: strings(metadata.genres, 12),
     tags: strings(metadata.tags, 16),

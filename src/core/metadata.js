@@ -964,10 +964,11 @@ async function tmdbFetchDetail({ id, mode, kind, season, episode, apiKey, fetchI
   let episodeInfo = null;
   if (!isMovie && (season !== null || episode !== null)) {
     let matched = null;
+    let seasonData = null;
     if (season !== null) {
       try {
         const seasonPath = `/tv/${encoded}/season/${encodeURIComponent(String(season))}`;
-        const seasonData = await tmdbGet(seasonPath, {}, { apiKey, fetchImpl, signal });
+        seasonData = await tmdbGet(seasonPath, {}, { apiKey, fetchImpl, signal });
         if (Array.isArray(seasonData?.episodes) && episode !== null) {
           matched = seasonData.episodes.find((entry) => Number(entry?.episode_number) === episode) || null;
         }
@@ -975,11 +976,12 @@ async function tmdbFetchDetail({ id, mode, kind, season, episode, apiKey, fetchI
         if (isAbortError(error, signal)) throw error;
       }
     }
+    const seasonNumberFromApi = Number(seasonData?.season_number);
     episodeInfo = {
-      season: season ?? matched?.season_number ?? 1,
+      season: season ?? (Number.isFinite(seasonNumberFromApi) ? seasonNumberFromApi : 1),
       episode: episode ?? matched?.episode_number ?? null,
-      title: cleanText(matched?.name),
-      overview: stripHtml(matched?.overview),
+      title: cleanText(matched?.name) || cleanText(seasonData?.name),
+      overview: stripHtml(matched?.overview) || stripHtml(seasonData?.overview),
     };
   }
 

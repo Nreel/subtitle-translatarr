@@ -703,16 +703,28 @@ function onVisibilityChange() {
 
 function parseRoute() {
   let raw = location.hash.replace(/^#\/?/, '');
+  let queryText = '';
   const queryIndex = raw.indexOf('?');
-  if (queryIndex >= 0) raw = raw.slice(0, queryIndex);
+  if (queryIndex >= 0) {
+    queryText = raw.slice(queryIndex + 1);
+    raw = raw.slice(0, queryIndex);
+  }
+  const query = {};
+  if (queryText) {
+    try {
+      for (const [key, value] of new URLSearchParams(queryText)) query[key] = value;
+    } catch {
+      // ignore malformed query strings
+    }
+  }
   const parts = raw.split('/').filter(Boolean).map((part) => {
     try { return decodeURIComponent(part); } catch (err) { return part; }
   });
-  if (parts.length === 0) return { name: 'titles' };
-  if (parts[0] === 'titles') return parts[1] ? { name: 'title', id: parts[1] } : { name: 'titles' };
-  if (parts[0] === 'queue') return { name: 'queue' };
-  if (parts[0] === 'settings') return { name: 'settings' };
-  return { name: 'titles' };
+  if (parts.length === 0) return { name: 'titles', query };
+  if (parts[0] === 'titles') return parts[1] ? { name: 'title', id: parts[1], query } : { name: 'titles', query };
+  if (parts[0] === 'queue') return { name: 'queue', query };
+  if (parts[0] === 'settings') return { name: 'settings', query };
+  return { name: 'titles', query };
 }
 
 function renderRoute() {
@@ -721,7 +733,7 @@ function renderRoute() {
   state.route = route;
   state.activeView = null;
   setNavActive(route.name);
-  if (route.name === 'title') renderTitleDetailView(ctx, route.id);
+  if (route.name === 'title') renderTitleDetailView(ctx, route.id, route);
   else if (route.name === 'queue') renderQueueView(ctx);
   else if (route.name === 'settings') renderSettingsView();
   else renderTitlesView(ctx);

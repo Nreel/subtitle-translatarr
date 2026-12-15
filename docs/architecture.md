@@ -149,9 +149,13 @@ Top-level shape:
 ```
 
 - Titles are keyed by `sourceId` (`sonarr:<tvdbId|id>`, `radarr:<tmdbId|id>`) and contain
-  metadata, optional `context: { profile, updatedAt, generatedAt, metadata }`, and
-  `files` keyed by a path-derived id. Each file has `path`, `arrPath`, `relativePath`,
-  `exists`, `scanned`, `tracks`, `hasTargetSub`, selection fields, timestamps/error.
+  metadata, per-season `contexts: { [seasonKey]: { profile, updatedAt, generatedAt,
+  metadata } }` (`"1"`, `"2"`, `"0"` for specials, `"default"` for movies/unseasoned
+  files; legacy `context` migrates on load; profile `targetLang` records the language it
+  was written for), and `files` keyed by a path-derived id. Series files missing
+  `seasonNumber` infer it from `relativePath`/`path` on load and import. Each file has
+  `path`, `arrPath`, `relativePath`, `exists`, `scanned`, `tracks`, `hasTargetSub`,
+  selection fields, timestamps/error.
 - Tracks contain kind (`embedded`/`sidecar`/`image`/`unsupported`), source, codec/format,
   language `{ code, tag, origin }`, title, dialogue hint, translatable flag/reason.
 - `queue` holds active jobs (`queued`/`running` with cancel flags and `progress`); history

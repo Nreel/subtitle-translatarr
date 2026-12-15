@@ -2,6 +2,44 @@
 
 Versions follow semver.
 
+## 2.3.0
+
+- **Per-season context/glossary** — context profiles, characters, glossaries and
+  no-translate terms are now stored per season (`title.contexts[seasonKey]`), generated
+  from that season's episodes and metadata, queued/deduped/edited per season, and selected
+  for translation by the file's season. Movies/unseasoned titles use the `default` key;
+  legacy single-title context profiles migrate automatically on load. The title page uses
+  per-season tabs (ready / missing / stale target / queued / generating status) to review,
+  edit, generate or regenerate each season. Auto context now checks whether each season has
+  a profile for the current target language, sweeps every show/season missing it (startup,
+  target-language change, enabling auto context, and title/file events), and series files
+  without `seasonNumber` are detected from `SxxEyy`, `Season N`, `NxNN` or folder patterns.
+  Context generation includes season metadata in the prompt and translation jobs use the
+  matching season's profile/glossary. Active/history translation queue items now show
+  `Used context: <title> — <season>` (or `none`) linking directly to that season's context
+  tab via `#/titles/<id>?season=<seasonKey>`. Title cards now list exactly which seasons
+  have current-language context (`Context ready: Season 1, Season 2`) and flag stale
+  target-language seasons.
+- **Complex ASS handling and speedup** — ASS parsing/serialization now round-trips the
+  original script: headers, `[V4+ Styles]`, fonts/graphics attachments, comments, drawing
+  and effect events stay untouched, and only translated dialogue/sign text is replaced.
+  Leading/trailing override blocks, whole-line HTML/music wrappers, line-global
+  position/animation tags and `\N`/`\n` separators are preserved around translations.
+  Non-dialogue events are filtered out of translation units: effect/animation styles,
+  vector drawings in any position, karaoke/song/OP/ED/credit/insert/romaji styles and
+  `\k`/`\kf`/`\ko`/`\kt` karaoke-timed events, symbol/icon fonts (including Segoe UI
+  Symbol/Emoji and MDL2 Assets) and inline `\fn` overrides, PUA/control/replacement
+  glyphs, music-only lines, no-letter lines and short Latin+Greek glyph-index garbage in
+  sign/typesetting styles. Kanji/romaji ending-credit tracks with tens of thousands of
+  per-syllable events are now kept raw instead of being sent to the model
+  syllable-by-syllable; opaque karaoke style names are also detected by their volume of
+  tiny syllable fragments. Generic content heuristics also skip clip-mask animation
+  styles (many vector-clip events with sub-second durations), flicker/title-frame styles,
+  and individual events shorter than 60 ms across anime, series and film tracks. Based on
+  SubtitleEdit's raw-preserving ASS parser/`AssaTagStripper`/`Formatting` approach plus
+  app-specific karaoke style/tag detection (SubtitleEdit itself only handles
+  music-symbol wrappers and drawings).
+
 ## 2.2.8
 
 - **Opaque bottom status bar** — the orange warning state background is now fully opaque

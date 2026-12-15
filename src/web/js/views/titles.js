@@ -251,7 +251,24 @@ function updateTitlesGrid() {
     }
     if (title.targetPresentCount > 0) badges.appendChild(badge('target subs present', 'badge-success'));
     if (title.unscannedCount > 0) badges.appendChild(badge(`${title.unscannedCount} unscanned`, 'badge-muted'));
-    if (title.hasContext) badges.appendChild(badge('Context ready', 'badge-info'));
+    const readyLabels = Array.isArray(title.contextReadyLabels) ? title.contextReadyLabels : [];
+    const staleLabels = Array.isArray(title.contextStaleLabels) ? title.contextStaleLabels : [];
+    if (readyLabels.length > 0) {
+      const readyBadge = badge(`Context ready: ${readyLabels.join(', ')}`, 'badge-info');
+      readyBadge.classList.add('title-card-context-badge');
+      readyBadge.title = `Context/glossary ready for ${readyLabels.join(', ')}`;
+      badges.appendChild(readyBadge);
+    } else if (title.hasContext && staleLabels.length === 0) {
+      const readyBadge = badge('Context ready', 'badge-info');
+      readyBadge.classList.add('title-card-context-badge');
+      badges.appendChild(readyBadge);
+    }
+    if (staleLabels.length > 0) {
+      const staleBadge = badge(`Context stale: ${staleLabels.join(', ')}`, 'badge-warning');
+      staleBadge.classList.add('title-card-context-badge');
+      staleBadge.title = `Context exists for ${staleLabels.join(', ')} but targets another language; regenerate for the current target`;
+      badges.appendChild(staleBadge);
+    }
     if (title.queuedCount > 0) badges.appendChild(badge(`${title.queuedCount} queued`, 'badge-info'));
     if (title.runningCount > 0) badges.appendChild(badge(`${title.runningCount} running`, 'badge-running'));
 

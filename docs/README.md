@@ -2,7 +2,7 @@
 
 Subtitle Translator is a self-hosted, webhook-driven subtitle translation service for
 Sonarr/Radarr/Bazarr libraries. It probes media files for embedded and sidecar subtitle
-tracks, generates per-title translation context/glossary, translates through a priority
+tracks, generates per-season translation context/glossary, translates through a priority
 queue of OpenAI-compatible backends, and writes translated sidecars beside the video.
 
 The application is a single Node.js service (Node built-ins only, no runtime npm
@@ -34,9 +34,9 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.2.8` (and `2.2`, `2` for a `v2.2.8` tag) — pinned release tags
+- `2.3.0` (and `2.3`, `2` for a `v2.3.0` tag) — pinned release tags
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.2.8` in the environment or edit `docker-compose.yml` to
+Set `SUBTITLE_TRANSLATOR_TAG=2.3.0` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 
@@ -62,7 +62,7 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
   periodically ping metadata sources and Sonarr/Radarr/Bazarr connections with safe
   intervals/backoff and show Available/Alive badges with latency and errors.
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
-  sampled subtitle lines generate editable per-title context, characters, terminology and
+  sampled subtitle lines generate editable per-season context, characters, terminology and
   style rules.
 - **Backend priority queue** — ordered OpenAI-compatible backends (LM Studio, llama.cpp,
   PolyStrata, vLLM, hosted APIs). Offline backends leave jobs queued/waiting; the queue

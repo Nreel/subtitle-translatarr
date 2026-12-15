@@ -58,6 +58,73 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Signs,,0,0,0,,A readable sign
   assert.deepEqual(parsed.events.map((event) => event.lines), [['Real dialogue'], ['A readable sign']]);
 });
 
+test('ASS parse skips karaoke/OP/ED/lyric styles and karaoke-timed events', () => {
+  const ass = `[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Real dialogue
+Dialogue: 0,0:00:02.00,0:00:02.10,ED - R,,0,0,0,,{\\an5\\pos(778,96)}to
+Dialogue: 0,0:00:02.10,0:00:02.20,ED - E,,0,0,0,,Standing in this frozen landscape
+Dialogue: 0,0:00:02.20,0:00:02.30,OP 1,,0,0,0,,Opening song line
+Dialogue: 0,0:00:02.30,0:00:02.40,Karaoke,,0,0,0,,ka
+Dialogue: 0,0:00:02.40,0:00:02.50,Insert,,0,0,0,,Memories
+Dialogue: 0,0:00:02.50,0:00:02.60,Default,,0,0,0,,{\\k20}to{\\k30}ki
+Dialogue: 0,0:00:02.60,0:00:02.70,Default,,0,0,0,,Snow
+Dialogue: 0,0:00:02.70,0:00:02.80,Signs,,0,0,0,,A readable sign
+`;
+  const parsed = subtitle.parse(ass, 'ass');
+  assert.deepEqual(
+    parsed.events.map((event) => event.lines),
+    [['Real dialogue'], ['Snow'], ['A readable sign']],
+    'karaoke/credit styles and \\k-timed events stay out while short dialogue and signs remain',
+  );
+  const rebuilt = subtitle.fromUnits(parsed, parsed.events.map((event) => event.lines.join(' ')));
+  const out = subtitle.serialize(rebuilt, 'ass');
+  assert.ok(out.includes('ED - R'));
+  assert.ok(out.includes('{\\k20}to{\\k30}ki'));
+  assert.ok(out.includes('Insert,,0,0,0,,Memories'));
+});
+
+test('ASS parse detects karaoke-like styles with opaque names by tiny-fragment volume', () => {
+  const lines = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Real dialogue',
+  ];
+  const syllables = ['to', 'ki', 'ga', 'na', 'ru', 'ya'];
+  for (let i = 0; i < 120; i += 1) {
+    lines.push(`Dialogue: 0,0:00:03.00,0:00:03.10,WeirdK,,0,0,0,,${syllables[i % syllables.length]}`);
+  }
+  const parsed = subtitle.parse(lines.join('\n'), 'ass');
+  assert.deepEqual(parsed.events.map((event) => event.lines), [['Real dialogue']]);
+});
+
+test('ASS parse skips ultra-short animation frames and clip-animated title styles', () => {
+  const lines = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Readable dialogue',
+    'Dialogue: 0,0:00:02.00,0:00:02.04,Default,,0,0,0,,Flash frame',
+    'Dialogue: 0,0:00:03.00,0:00:05.00,Title Card,,0,0,0,,The Journey Begins',
+  ];
+  for (let i = 0; i < 40; i += 1) {
+    lines.push(`Dialogue: 0,0:00:06.${String(i).padStart(2, '0')},0:00:06.${String(i + 10).padStart(2, '0')},Episode Title,,0,0,0,,{\\clip(m 0 0 l 10 10)\\pos(100,100)}"B8To!`);
+  }
+  const parsed = subtitle.parse(lines.join('\n'), 'ass');
+  assert.deepEqual(
+    parsed.events.map((event) => event.lines),
+    [['Readable dialogue'], ['The Journey Begins']],
+  );
+});
+
 test('SRT parse handles multi-line cues and index-free files', () => {
   const parsed = subtitle.parse(SRT, 'srt');
   assert.equal(parsed.events.length, 2);
@@ -184,4 +251,86 @@ test('SRT serialization skips empty events and renumbers cues', () => {
 test('preview returns no lines for a non-positive limit', () => {
   const parsed = subtitle.parse(SRT, 'srt');
   assert.deepEqual(subtitle.preview(parsed, 0), []);
+});
+
+test('ASS parse skips symbol fonts, glyph garbage, drawings and music-only lines', () => {
+  const ass = `[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment
+Style: Default,Arial,20,&Hffffff,&H000000,&H000000,0,0,100,100,0,0,1,2,0,2
+Style: Icons,Wingdings,20,&Hffffff,&H000000,&H000000,0,0,100,100,0,0,1,2,0,2
+Style: Signs,Arial,20,&Hffffff,&H000000,&H000000,0,0,100,100,0,0,1,2,0,2
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.10,Default,,0,0,0,,Hidden note
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Real dialogue
+Dialogue: 0,0:00:02.00,0:00:03.00,Icons,,0,0,0,,A readable-looking icon glyph
+Dialogue: 0,0:00:03.00,0:00:04.00,Signs,,0,0,0,,1jβj?
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\an8\\p2}m 0 0 l 10 10{\\p0}
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,♪ ♪
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\\fnWingdings}Icon text
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,visible text
+`;
+  const parsed = subtitle.parse(ass, 'ass');
+  assert.deepEqual(parsed.events.map((event) => event.lines), [['Real dialogue'], ['visible text']]);
+});
+
+test('ASS round-trip preserves header, styles, non-dialogue events and formatting', () => {
+  const ass = `[Script Info]
+Title: Original
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment
+Style: Default,Arial,20,&Hffffff,&H000000,&H000000,0,0,100,100,0,0,1,2,0,2
+Style: Signs,Arial,20,&Hffffff,&H000000,&H000000,0,0,100,100,0,0,1,2,0,2
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.10,Default,,0,0,0,,keep this comment
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}<i>Hello there</i>
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,First\\NSecond
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,♪ Singing now ♪
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\pos(10,20)}Middle{\\i1} styled{\\i0} words
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Overboard{\\fad(200,200)}
+Dialogue: 0,0:00:06.00,0:00:06.10,Signs,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}
+Dialogue: 0,0:00:06.10,0:00:06.20,Signs,,0,0,0,,1jβj?
+`;
+  const parsed = subtitle.parse(ass, 'ass');
+  assert.deepEqual(parsed.events.map((event) => event.lines), [
+    ['Hello there'],
+    ['First', 'Second'],
+    ['Singing now'],
+    ['Middle styled words'],
+    ['Overboard'],
+  ]);
+
+  const units = subtitle.toUnits(parsed);
+  const translated = ['Привет там', 'Первый', 'Второй', 'Поёт сейчас', 'Средние слова', 'За бортом'];
+  assert.equal(units.length, translated.length);
+  const rebuilt = subtitle.fromUnits(parsed, translated);
+  const out = subtitle.serialize(rebuilt, 'ass');
+
+  // Script metadata/styles/events that were not translated stay byte-for-byte intact.
+  assert.ok(out.includes('Title: Original'));
+  assert.ok(out.includes('PlayResX: 1920'));
+  assert.ok(out.includes('Style: Signs,Arial,20'));
+  assert.ok(out.includes('Comment: 0,0:00:00.00,0:00:00.10,Default,,0,0,0,,keep this comment'));
+  assert.ok(out.includes('Dialogue: 0,0:00:06.00,0:00:06.10,Signs,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}'));
+  assert.ok(out.includes('Dialogue: 0,0:00:06.10,0:00:06.20,Signs,,0,0,0,,1jβj?'));
+
+  // Translate only the text while keeping timing, wrappers, tags and line breaks.
+  assert.ok(out.includes('Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}<i>Привет там</i>'));
+  assert.ok(out.includes('Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Первый\\NВторой'));
+  assert.ok(out.includes('Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,♪ Поёт сейчас ♪'));
+  assert.ok(out.includes('Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\pos(10,20)}Средние слова'));
+  assert.ok(out.includes('Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,За бортом{\\fad(200,200)}'));
+
+  // Serializing an unmodified parse reproduces the source edit-for-edit.
+  assert.equal(subtitle.serialize(parsed, 'ass'), ass);
 });

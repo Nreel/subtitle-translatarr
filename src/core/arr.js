@@ -1,5 +1,7 @@
 'use strict';
 
+const { parseSeasonEpisode } = require('./context');
+
 const ARR_SOURCES = new Set(['sonarr', 'radarr', 'bazarr']);
 
 const IGNORED_EVENTS = new Set([
@@ -118,15 +120,12 @@ function resolveEpisode(episodes, relativePath, path) {
   if (episodes.length === 1) {
     return isPlainObject(episodes[0]) ? episodes[0] : null;
   }
-  const text = relativePath || path || '';
-  const match = /S(\d+)E(\d+)/i.exec(String(text));
-  if (!match) return null;
-  const seasonNumber = Number(match[1]);
-  const episodeNumber = Number(match[2]);
+  const parsed = parseSeasonEpisode(relativePath, path);
+  if (parsed.seasonNumber === null) return null;
   const found = episodes.find(
     (ep) => isPlainObject(ep)
-      && Number(ep.seasonNumber) === seasonNumber
-      && Number(ep.episodeNumber) === episodeNumber,
+      && Number(ep.seasonNumber) === parsed.seasonNumber
+      && (parsed.episodeNumber === null || Number(ep.episodeNumber) === parsed.episodeNumber),
   );
   return found || null;
 }

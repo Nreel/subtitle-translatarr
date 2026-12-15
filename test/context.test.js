@@ -7,6 +7,12 @@ const {
   emptyProfile,
   normalizeContextProfile,
   normalizeContextProfileMap,
+  normalizeSeasonNumber,
+  seasonKeyFor,
+  seasonNumberForKey,
+  seasonLabelFor,
+  parseSeasonEpisode,
+  contextMatchesTargetLang,
   isContextEmpty,
   effectiveGlossary,
   formatLLMContext,
@@ -235,6 +241,41 @@ test('normalizeContextProfile sanitizes characters, glossary and noTranslate lis
   assert.equal(normalized.noTranslate[0], 'Foo');
   assert.equal(normalized.noTranslate[1], 'bar');
   assert.ok(!normalized.noTranslate.slice(0, 2).includes('foo'));
+});
+
+test('season helpers normalize numbers, keys and labels', () => {
+  assert.equal(normalizeSeasonNumber(2), 2);
+  assert.equal(normalizeSeasonNumber('03'), 3);
+  assert.equal(normalizeSeasonNumber(0), 0);
+  assert.equal(normalizeSeasonNumber(-1), null);
+  assert.equal(normalizeSeasonNumber('abc'), null);
+  assert.equal(normalizeSeasonNumber(null), null);
+  assert.equal(seasonKeyFor(0), '0');
+  assert.equal(seasonKeyFor(4), '4');
+  assert.equal(seasonKeyFor(null), 'default');
+  assert.equal(seasonNumberForKey('default'), null);
+  assert.equal(seasonNumberForKey('3'), 3);
+  assert.equal(seasonLabelFor(1, 'series'), 'Season 1');
+  assert.equal(seasonLabelFor(0, 'series'), 'Specials');
+  assert.equal(seasonLabelFor(null, 'series'), 'Title');
+  assert.equal(seasonLabelFor(null, 'movie'), 'Movie');
+});
+
+test('parseSeasonEpisode recognizes common series naming patterns', () => {
+  assert.deepEqual(parseSeasonEpisode('Show.S02E03.mkv'), { seasonNumber: 2, episodeNumber: 3 });
+  assert.deepEqual(parseSeasonEpisode('Season 2/Dark - 2x03.mkv'), { seasonNumber: 2, episodeNumber: 3 });
+  assert.deepEqual(parseSeasonEpisode('Show Season 4 Episode 5.mkv'), { seasonNumber: 4, episodeNumber: 5 });
+  assert.deepEqual(parseSeasonEpisode('Show.S03.1080p.mkv'), { seasonNumber: 3, episodeNumber: null });
+  assert.deepEqual(parseSeasonEpisode('Movie.2024.1080p.mkv'), { seasonNumber: null, episodeNumber: null });
+  assert.deepEqual(parseSeasonEpisode('Show.1920x1080.mkv'), { seasonNumber: null, episodeNumber: null });
+});
+
+test('contextMatchesTargetLang requires the saved profile target language to match', () => {
+  assert.equal(contextMatchesTargetLang({ targetLang: 'ru' }, 'RU'), true);
+  assert.equal(contextMatchesTargetLang({ targetLang: 'EN-US' }, 'en'), true);
+  assert.equal(contextMatchesTargetLang({ targetLang: 'EN' }, 'RU'), false);
+  assert.equal(contextMatchesTargetLang({ targetLang: null }, 'RU'), false);
+  assert.equal(contextMatchesTargetLang({ targetLang: 'RU' }, null), false);
 });
 
 test('normalizeContextProfileMap normalizes profiles and skips invalid entries', () => {

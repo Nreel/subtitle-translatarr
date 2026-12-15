@@ -4,7 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { mapArrPath } = require('./arr');
-const { normalizeContextProfile } = require('./context');
+const {
+  normalizeContextProfile,
+  normalizeSeasonNumber,
+  seasonKeyFor,
+  seasonLabelFor,
+  parseSeasonEpisode: parseSeasonEpisodeText,
+  contextMatchesTargetLang,
+} = require('./context');
 const {
   probeVideoFile,
   selectSourceTrack,
@@ -29,6 +36,32 @@ const SUBTITLE_EXTENSIONS = new Set(['srt', 'ass', 'ssa', 'vtt']);
 const VIDEO_EXTENSIONS = new Set([
   'mkv', 'mp4', 'm4v', 'mov', 'avi', 'webm', 'ts', 'm2ts',
 ]);
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function titleSeasonNumbers(title) {
+  const seasons = new Set();
+  for (const file of Object.values(title?.files || {})) {
+    if (!isPlainObject(file)) continue;
+    const season = normalizeSeasonNumber(file.seasonNumber);
+    if (season !== null) seasons.add(season);
+  }
+  return [...seasons].sort((a, b) => a - b);
+}
+
+function defaultSeasonNumberForTitle(title) {
+  const seasons = titleSeasonNumbers(title);
+  return seasons.length > 0 ? seasons[0] : null;
+}
+
+/** Omitted season means the title's default season; explicit null means movie/title-wide. */
+function resolveSeasonNumber(title, seasonNumber) {
+  if (title?.kind === 'movie') return null;
+  if (seasonNumber === undefined) return defaultSeasonNumberForTitle(title);
+  return normalizeSeasonNumber(seasonNumber);
+}
 
 /**
  * Library state: titles, media files, track selection, target-subtitle
@@ -72,7 +105,7 @@ class Library {
       genres: Array.isArray(input.genres) ? input.genres : existing?.genres ?? [],
       images: Array.isArray(input.images) ? input.images : existing?.images ?? [],
       originalLanguage: input.originalLanguage ?? existing?.originalLanguage ?? null,
-      context: existing?.context ?? null,
+      contexts: isPlainObject(existing?.contexts) ? existing.contexts : {},
       files: existing?.files ?? {},
       addedAt: existing?.addedAt ?? now,
       updatedAt: now,
@@ -83,12 +116,29 @@ class Library {
   }
 
   parseSeasonEpisode(...texts) {
-    for (const text of texts) {
-      if (typeof text !== 'string') continue;
-      const match = /S(\d{1,2})[ ._-]*E(\d{1,3})/i.exec(text);
-      if (match) return { seasonNumber: Number(match[1]), episodeNumber: Number(match[2]) };
+    return parseSeasonEpisodeText(...texts);
+  }
+
+  /**
+   * Resolve the season a title file belongs to. Movies always use the
+   * title-wide default; series files fall back to parsing relativePath/path
+   * when older metadata lacked seasonNumber.
+   */
+  seasonNumberForFile(title, file) {
+    if (!file) return null;
+    if (title?.kind === 'movie') return null;
+    const direct = normalizeSeasonNumber(file.seasonNumber);
+    if (direct !== null) return direct;
+    const parsed = parseSeasonEpisodeText(file.relativePath, file.path);
+    if (parsed.seasonNumber !== null) {
+      file.seasonNumber = parsed.seasonNumber;
+      if ((file.episodeNumber === null || file.episodeNumber === undefined)
+        && parsed.episodeNumber !== null) {
+        file.episodeNumber = parsed.episodeNumber;
+      }
+      return parsed.seasonNumber;
     }
-    return { seasonNumber: null, episodeNumber: null };
+    return null;
   }
 
   // ---------------------------------------------------------------------------
@@ -573,19 +623,42 @@ class Library {
    * Recompute per-file target detection and track selection, adapt the queue,
    * and (when enabled) queue context + translation for missing target subs.
    */
-  evaluateTitle(title, { kick = true, autoQueue = false, autoQueuePaths = null } = {}) {
+  evaluateTitle(title, {
+    kick = true,
+    autoQueue = false,
+    autoQueuePaths = null,
+    autoContextQueue = false,
+  } = {}) {
     if (!title) return;
     const profile = this.settings.getLanguageProfile();
     const queueSettings = this.settings.getQueueSettings();
     const now = new Date().toISOString();
     const allowAutoQueue = (file) => autoQueue && (!autoQueuePaths || autoQueuePaths.has(file.path));
-    let needsTranslation = false;
-    let hasUnscanned = false;
-
+    const seasonActivity = new Map();
+    const activityFor = (seasonNumber) => {
+      const normalizedSeason = normalizeSeasonNumber(seasonNumber);
+      const key = seasonKeyFor(normalizedSeason);
+      let activity = seasonActivity.get(key);
+      if (!activity) {
+        activity = {
+          seasonNumber: normalizedSeason,
+          needs: false,
+          unscanned: false,
+        };
+        seasonActivity.set(key, activity);
+      }
+      return activity;
+    };
+    const seasonHasCurrentContext = (seasonNumber) => {
+      const record = this.contextForSeason(title, seasonNumber);
+      return Boolean(record && contextMatchesTargetLang(record.profile, profile.targetLang));
+    };
     for (const file of Object.values(title.files || {})) {
       if (!file || !file.path) continue;
+      const fileSeasonNumber = this.seasonNumberForFile(title, file);
+      const activity = activityFor(fileSeasonNumber);
       if (file.scanned === false) {
-        hasUnscanned = true;
+        activity.unscanned = true;
         file.hasTargetSub = false;
         file.selectedTrackId = null;
         file.selectedSource = null;
@@ -640,7 +713,7 @@ class Library {
         continue;
       }
 
-      needsTranslation = true;
+      activity.needs = true;
       const active = this.queue.findActiveForFile(file.path);
       if (active && !active.cancelRequested) {
         if (active.trackId !== selected.id) {
@@ -660,6 +733,7 @@ class Library {
                 kind: title.kind,
                 filePath: file.path,
                 episodeLabel: file.episodeLabel || null,
+                seasonNumber: fileSeasonNumber,
                 trackId: selected.id,
                 trackLabel: trackLabel(selected),
                 manual: Boolean(file.manualTrackId && selected.id === file.manualTrackId),
@@ -674,6 +748,7 @@ class Library {
           kind: title.kind,
           filePath: file.path,
           episodeLabel: file.episodeLabel || null,
+          seasonNumber: fileSeasonNumber,
           trackId: selected.id,
           trackLabel: trackLabel(selected),
           manual: Boolean(file.manualTrackId && selected.id === file.manualTrackId),
@@ -681,19 +756,29 @@ class Library {
       }
     }
 
-    if (!needsTranslation && !hasUnscanned) {
-      const activeContext = this.queue.findActiveContext(title.id);
-      if (activeContext && !activeContext.manual) {
+    for (const activeContext of this.queue.findActiveContexts(title.id)) {
+      if (activeContext.manual) continue;
+      const key = seasonKeyFor(activeContext.seasonNumber ?? null);
+      const activity = seasonActivity.get(key) || { needs: false, unscanned: false };
+      if (!activity.needs && !activity.unscanned) {
         this.queue.removeContextForTitle(title.id, {
+          seasonNumber: activeContext.seasonNumber ?? null,
           reason: 'Target-language subtitle is already present',
         });
       }
-    } else if (autoQueue && queueSettings.autoContext && needsTranslation && !title.context?.profile) {
-      if (!this.queue.findActiveContext(title.id)) {
+    }
+
+    if ((autoQueue || autoContextQueue) && queueSettings.autoContext && profile.targetLang) {
+      for (const activity of seasonActivity.values()) {
+        if (!activity.needs) continue;
+        if (seasonHasCurrentContext(activity.seasonNumber)) continue;
+        if (this.queue.findActiveContext(title.id, activity.seasonNumber)) continue;
         this.queue.enqueueContext({
           titleId: title.id,
           titleName: title.title,
           kind: title.kind,
+          seasonNumber: activity.seasonNumber,
+          seasonLabel: seasonLabelFor(activity.seasonNumber, title.kind),
         });
       }
     }
@@ -702,12 +787,22 @@ class Library {
     if (kick) this.kick();
   }
 
-  /** Subtitle tracks to sample for context generation. */
-  sampleTracksForTitle(title, profile) {
+  /** Stored context record for one season (null key = movie/title-wide). */
+  contextForSeason(title, seasonNumber) {
+    const contexts = isPlainObject(title?.contexts) ? title.contexts : null;
+    if (!contexts) return null;
+    const record = contexts[seasonKeyFor(seasonNumber)];
+    return isPlainObject(record) && isPlainObject(record.profile) ? record : null;
+  }
+
+  /** Subtitle tracks in one season to sample for context generation. */
+  sampleTracksForSeason(title, profile, seasonNumber = null) {
+    const wantedKey = seasonKeyFor(seasonNumber);
     const tracks = [];
     const seen = new Set();
     for (const file of Object.values(title.files || {})) {
       if (!file.exists) continue;
+      if (seasonKeyFor(this.seasonNumberForFile(title, file)) !== wantedKey) continue;
       const fileTracks = Array.isArray(file.tracks) ? file.tracks : [];
       let chosen = file.selectedTrackId
         ? fileTracks.find((track) => track.id === file.selectedTrackId && track.translatable)
@@ -757,6 +852,7 @@ class Library {
       kind: title.kind,
       filePath: file.path,
       episodeLabel: file.episodeLabel || null,
+      seasonNumber: this.seasonNumberForFile(title, file),
       trackId: track.id,
       trackLabel: trackLabel(track),
       manual: true,
@@ -841,6 +937,7 @@ class Library {
           kind: title.kind,
           filePath: file.path,
           episodeLabel: file.episodeLabel || null,
+          seasonNumber: this.seasonNumberForFile(title, file),
           trackId: track.id,
           trackLabel: trackLabel(track),
           manual: Boolean(file.manualTrackId && track.id === file.manualTrackId),
@@ -954,6 +1051,7 @@ class Library {
         kind: title.kind,
         filePath: file.path,
         episodeLabel: file.episodeLabel || null,
+        seasonNumber: this.seasonNumberForFile(title, file),
         trackId: track.id,
         trackLabel: trackLabel(track),
         manual: Boolean(file.manualTrackId && track.id === file.manualTrackId),
@@ -975,13 +1073,17 @@ class Library {
     return summary;
   }
 
-  queueContext(titleId) {
+  queueContext(titleId, seasonNumber) {
     const title = this.state.titles[titleId];
     if (!title) throw httpError(404, 'Title not found');
+    const season = resolveSeasonNumber(title, seasonNumber);
+    const seasonLabel = seasonLabelFor(season, title.kind);
     const result = this.queue.enqueueContext({
       titleId: title.id,
       titleName: title.title,
       kind: title.kind,
+      seasonNumber: season,
+      seasonLabel,
       manual: true,
     });
     this.persistNow();
@@ -990,28 +1092,37 @@ class Library {
       jobId: result.job.id,
       queued: result.created,
       reason: result.created ? null : 'already-queued',
+      seasonNumber: season,
+      seasonLabel,
     };
   }
 
-  saveContext(titleId, profile) {
+  saveContext(titleId, profile, seasonNumber) {
     const title = this.state.titles[titleId];
     if (!title) throw httpError(404, 'Title not found');
     if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
       throw httpError(400, 'invalid context profile');
     }
+    const season = resolveSeasonNumber(title, seasonNumber);
+    const key = seasonKeyFor(season);
+    const existing = this.contextForSeason(title, season);
     const now = new Date().toISOString();
     const targetLang = this.settings.getLanguageProfile().targetLang;
     const normalized = normalizeContextProfile({
       ...profile,
-      targetLang: profile.targetLang || targetLang || null,
+      targetLang: targetLang || profile.targetLang || null,
       updatedAt: now,
     });
-    this.queue.removeContextForTitle(titleId, { reason: 'Context was edited manually' });
-    title.context = {
+    this.queue.removeContextForTitle(titleId, {
+      reason: 'Context was edited manually',
+      seasonNumber: season,
+    });
+    if (!isPlainObject(title.contexts)) title.contexts = {};
+    title.contexts[key] = {
       profile: normalized,
       updatedAt: now,
-      generatedAt: title.context?.generatedAt ?? null,
-      metadata: title.context?.metadata ?? null,
+      generatedAt: existing?.generatedAt ?? null,
+      metadata: existing?.metadata ?? null,
     };
     title.updatedAt = now;
     this.persistNow();

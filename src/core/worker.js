@@ -16,7 +16,15 @@ function liveCurrent(job) {
   return live && typeof live === 'object' && !Array.isArray(live) ? live : {};
 }
 
-const { normalizeContextProfile, isContextEmpty, formatLLMContext } = require('./context');
+const {
+  normalizeContextProfile,
+  isContextEmpty,
+  formatLLMContext,
+  normalizeSeasonNumber,
+  seasonKeyFor,
+  seasonLabelFor,
+  parseSeasonEpisode,
+} = require('./context');
 const { selectSourceTrack, hasTargetSubtitle } = require('./tracks');
 const { runTranslation } = require('./pipeline');
 const { toSourceCode, languageName, filenameCode } = require('./lang');
@@ -306,14 +314,18 @@ class Worker {
     const { signal } = controller;
     const backend = resolved.backend;
     const client = resolved.client;
+    const seasonNumber = title.kind === 'movie' ? null : normalizeSeasonNumber(job.seasonNumber);
+    const seasonLabel = title.kind === 'movie'
+      ? seasonLabelFor(null, title.kind)
+      : (job.seasonLabel || seasonLabelFor(seasonNumber, title.kind));
 
     this.queue.setProgress(job, {
       phase: 'preparing',
       percent: 5,
-      message: 'Collecting subtitle samples',
+      message: `Collecting subtitle samples (${seasonLabel})`,
     });
 
-    const sourceTracks = this.library.sampleTracksForTitle(title, profile);
+    const sourceTracks = this.library.sampleTracksForSeason(title, profile, seasonNumber);
     let lines = [];
     if (sourceTracks.length > 0) {
       try {
@@ -360,7 +372,7 @@ class Worker {
             providerId: best.providerId,
             id: best.id,
             kind,
-            season: null,
+            season: kind === 'series' ? seasonNumber : null,
             episode: null,
             credentials: credentialsByProvider[best.providerId] || {},
             fetchImpl: typeof this.fetchImpl === 'function' ? this.fetchImpl : undefined,
@@ -373,6 +385,8 @@ class Worker {
             title: metadata.title ?? title.title,
             year: metadata.year ?? null,
             kind: metadata.kind ?? title.kind,
+            seasonNumber,
+            seasonLabel,
             url: metadata.url ?? null,
             sources: Array.isArray(metadata.sources) ? metadata.sources.slice(0, 5) : [],
             characters: Array.isArray(metadata.characters) ? metadata.characters.length : 0,
@@ -392,7 +406,7 @@ class Worker {
     this.queue.setProgress(job, {
       phase: 'model',
       percent: 35,
-      message: `Generating context with ${backend.name || backend.id}`,
+      message: `Generating ${seasonLabel} context with ${backend.name || backend.id}`,
       backendName: backend.name || backend.id,
     });
 
@@ -407,6 +421,16 @@ class Worker {
       }
     };
 
+    const promptMetadata = compactMetadataForPrompt({
+      ...(metadata && typeof metadata === 'object' ? metadata : {}),
+      title: metadata?.title || title.title || '',
+      originalTitle: metadata?.originalTitle || title.originalTitle || '',
+      year: metadata?.year ?? title.year ?? null,
+      kind: metadata?.kind || title.kind || '',
+      seasonNumber: title.kind === 'movie' ? null : seasonNumber,
+      seasonLabel: title.kind === 'movie' ? null : seasonLabel,
+    });
+
     let draft;
     try {
       draft = await client.generateContext({
@@ -415,7 +439,7 @@ class Worker {
         targetName: languageName(targetLang) || targetLang,
         sourceLang,
         sourceName: sourceLang ? languageName(sourceLang) : null,
-        metadata: compactMetadataForPrompt(metadata),
+        metadata: promptMetadata,
         signal,
       });
     } catch (error) {
@@ -436,7 +460,10 @@ class Worker {
     const now = new Date().toISOString();
     const normalized = normalizeContextProfile({ ...draft, targetLang, updatedAt: now });
     if (isContextEmpty(normalized)) throw new Error('The model returned an empty context draft');
-    title.context = {
+    if (!title.contexts || typeof title.contexts !== 'object' || Array.isArray(title.contexts)) {
+      title.contexts = {};
+    }
+    title.contexts[seasonKeyFor(seasonNumber)] = {
       profile: normalized,
       updatedAt: now,
       generatedAt: now,
@@ -447,7 +474,7 @@ class Worker {
     this.queue.setProgress(job, {
       phase: 'done',
       percent: 100,
-      message: 'Context generated',
+      message: `${seasonLabel} context generated`,
     });
     return { outputPath: null };
   }
@@ -489,7 +516,22 @@ class Worker {
       path.dirname(file.path),
       `${path.basename(file.path, path.extname(file.path))}.${filenameCode(targetLang)}.${format}`,
     ));
-    const contextProfile = normalizeContextProfile(title.context?.profile ?? null);
+    const seasonNumber = this.library?.seasonNumberForFile
+      ? this.library.seasonNumberForFile(title, file)
+      : (title.kind === 'movie'
+        ? null
+        : (normalizeSeasonNumber(file.seasonNumber)
+          ?? parseSeasonEpisode(file.relativePath, file.path).seasonNumber));
+    const resolvedSeasonLabel = seasonLabelFor(seasonNumber, title.kind);
+    if (job.seasonNumber !== seasonNumber || job.seasonLabel !== resolvedSeasonLabel) {
+      job.seasonNumber = seasonNumber;
+      job.seasonLabel = resolvedSeasonLabel;
+      this.queue.save();
+    }
+    const contextRecord = this.library?.contextForSeason
+      ? this.library.contextForSeason(title, seasonNumber)
+      : (title.contexts?.[seasonKeyFor(seasonNumber)] ?? null);
+    const contextProfile = normalizeContextProfile(contextRecord?.profile ?? null);
     const backend = resolved.backend;
     const client = resolved.client;
     const { signal } = controller;

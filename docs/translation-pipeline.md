@@ -79,17 +79,60 @@ Supported inputs are parsed into a neutral model:
 { format, info, events: [{ start, end, style, lines: [...] }] }
 ```
 
-- Markup (ASS override tags, HTML tags) is stripped; ASS `\N` becomes multi-line split;
-  empty lines are dropped.
-- ASS visual-effect/particle styles (`Glow`, `FX`, `Effect`, `Particle`, `Spark`, `Sparkle`,
-  `Flare`, `Beam`, `Ray`, `Dust`, `Orb`, `Shape`, `Mask`, `Drawing`, optionally numbered)
-  and vector drawing events (`{\p1}...{\p0}`) are skipped during parsing: they are
-  animation/shape data, not translatable words, and can appear tens of thousands of times
-  in anime "Full Subtitles" tracks. ASS dialogue classification (`detectAssDialogue`)
-  compares dialogue vs non-dialogue by text length, not raw event count, so tiny sign/
-  karaoke fragments cannot outvote real dialogue. (Similar in spirit to SubtitleEdit's
-  ASSA tag stripper/drawing handling, which keeps drawings and nothing-to-translate lines
-  away from translation engines.)
+- Markup (ASS override tags, HTML tags) is stripped for the model; ASS `\N` becomes
+  multi-line split; empty lines are dropped.
+- ASS parsing keeps the original script structure (`source.lines`, header, `[V4+ Styles]`,
+  `[Fonts]`/`[Graphics]`, comments, drawings and effect events) so serialization can
+  round-trip it and replace only translated text. Events that are not translatable stay in
+  the file untouched and never become translation units:
+  - comments; non-empty `Effect:` field; visual/animation styles (`Glow`, `FX`, `Effect`,
+    `Particle`, `Spark`, `Sparkle`, `Flare`, `Beam`, `Ray`, `Dust`, `Orb`, `Shape`, `Mask`,
+    `Drawing`, `Light`, `Flash`, `Blur`, `Smoke`, `Fire`, `Rain`, `Snow`, `Wind`, `Wave`,
+    `Motion`, `Speed`, `Impact`, `Shake`, `Glitter`, `Overlay`, `Background`, `Texture`,
+    `Pattern`, `Circle`, `Square`, `Triangle`, `Star`, `Heart`, `Bubble`, `Aura`, etc.,
+    optionally numbered/prefixed);
+  - karaoke/song/credit styles (`Karaoke`, `KFX`, `Song`, `Lyrics`, `OP`/`ED`,
+    `Opening`/`Ending`, `Credits`, `Staff`, `NCOP`/`NCED`, `Insert`, `Romaji`,
+    `Furigana`, etc.) and events using karaoke timing tags (`\k`, `\kf`, `\ko`, `\kt`).
+    Real anime `Dialog - ENG` tracks can contain tens of thousands of per-syllable
+    `ED - R` karaoke events; those stay raw in the output and never reach the LLM.
+    Content heuristics also work for opaque style names across anime, TV/series and
+    film tracks: a style is skipped when it has ≥100 events with ≥70% of them ≤4
+    characters and average length ≤5 (karaoke syllables), or ≥30 vector-clip animated
+    events averaging under 1 s (title/typesetting animation), or ≥50 events with ≥80%
+    under 0.3 s and average under 0.3 s (flicker/frame animation). Individual events
+    shorter than 60 ms are always ignored as unreadable animation frames;
+  - vector drawings (`{\p1}...{\p0}`, `\p2`..`\p9`, in leading/middle/trailing blocks) and
+    bare drawing-command lines (`m 0 0 l ...`);
+  - symbol/icon font styles or inline `\fn` overrides (`Wingdings`, `Webdings`, `Symbol`,
+    `Dingbats`, `FontAwesome`, `Material Icons`, emoji/bravura/stix font families, etc.);
+  - lines containing private-use/control/replacement glyphs, music-only lines (`♪ ♪`),
+    lines with no Unicode letter, and short whitespace-free Latin+Greek glyph-index
+    strings (e.g. `1jβj?`) in non-dialogue (sign/typesetting/effect) styles;
+  - pure tag lines (nothing left after stripping override blocks and HTML).
+- Round-trip formatting preservation: leading and trailing override blocks are removed
+  before translation and glued back verbatim around the translated text; whole-line
+  `<i>/<b>/<u>/<font>` and `♪/♫` wrappers are peeled and restored; whole-line
+  position/animation/alignment tags (`\an`, `\a`, `\q`, `\pos`, `\move`, `\org`, `\fad`,
+  `\fade`, `\clip`, `\iclip`) found mid-line are hoisted to the front; `\N`/`\n` line
+  breaks keep their original separators. Inline mid-line styling blocks are dropped (no
+  reliable mapping across translated word order); unchanged/identical lines keep their
+  raw formatting byte-exact. When converting SRT/VTT input to ASS, the minimal default
+  header is still generated.
+- ASS dialogue classification (`detectAssDialogue`) compares dialogue vs non-dialogue by
+  text length, not raw event count, so tiny sign/karaoke fragments cannot outvote real
+  dialogue.
+- Research basis (SubtitleEdit): SubtitleEdit keeps ASS text raw with `Paragraph.Text` and
+  header/footer strings (`AdvancedSubStationAlpha.LoadSubtitle`), strips leading/trailing
+  override blocks and drawings with `AssaTagStripper`/`StrippedLine`, classifies
+  nothing-to-translate lines and hoists global tags in `Formatting`, protects literal
+  `\N`/`\n`/`\h` in `TranslationCueFormatter`, and removes drawing/tag blocks in
+  `Utilities.RemoveSsaTags`/`RemoveDrawingTag`. SubtitleEdit has no built-in
+  dialogue/sign/karaoke classifier or symbol-font/PUA garbage detector: its Formatting
+  only no-translates blank/music-symbol/drawing lines, and its auto-translate music-line
+  option is a simple ♪/♫ wrapper check, not a style classifier. The style/`\k` karaoke
+  filtering here goes beyond SubtitleEdit and was added after an actual `Dialog - ENG`
+  track contained 72,411 `ED - R` karaoke syllable events.
 - Translation units are one per subtitle line (`toUnits`), so multi-line cues stay grouped
   and timing is preserved exactly when rebuilding (`fromUnits`).
 - Output is written next to the video as `<base>.<lang-code>.<ass|srt>`; existing target
@@ -100,14 +143,36 @@ Supported inputs are parsed into a neutral model:
 
 ## 3. Context and glossary
 
-Per title, the app stores an optional context profile. It can be:
+Context/glossary is stored **per season** of a series (movies and files without a season
+use the title-wide `default` key). Legacy single-title contexts migrate on load: a
+single-season series gets it on that season, multi-season titles get a copy on each known
+season so seasons can diverge independently. Translation and context generation use the
+context belonging to the file's job season; new seasons get their own generated/edited
+profile.
 
-- Generated by an LLM context job from selected metadata providers + sampled subtitle
-  lines. Context jobs fetch metadata (best-effort; failure still allows subtitle-only
+Season detection uses `file.seasonNumber` when present; series files whose metadata lacks
+it fall back to parsing `relativePath`/`path` (`S01E02`, `Season 2`, `2x03`, bare `S02`)
+on import and state load. Movies always use `default`. Context jobs store
+`seasonNumber`/`seasonLabel`, sample only that season's files, pass title +
+`seasonNumber`/`seasonLabel` metadata to the model (and season to metadata providers when
+supported), and save under that season key. Translation jobs resolve the file's season the
+same way and pass that season's profile, characters, glossary and no-translate terms to
+the pipeline. A saved profile counts as present for the current target language only when
+`profile.targetLang` matches `languageProfile.targetLang` (base-language comparison); a
+stale/missing target language is what auto context regenerates.
+
+Each season's optional context profile can be:
+
+- Generated by an LLM context job for that season from selected metadata providers (season
+  metadata when the provider supports it) + sampled subtitle lines from that season's
+  files. Context jobs fetch metadata (best-effort; failure still allows subtitle-only
   generation), sample lines from source tracks, call the resolved backend's
   `generateContext()` with the backend's **Context / glossary** sampling settings
-  (`contextSettings`, falling back to global `context`), and save the normalized profile.
-- Edited manually in the title detail UI.
+  (`contextSettings`, falling back to global `context`), and save the normalized profile
+  under `title.contexts[seasonKey]`.
+- Edited, generated or regenerated per season in the title detail UI (per-season tabs in
+  the Context & glossary card; tabs show current target, stale target, missing, queued or
+  generating status).
 
 Generation output is bounded (long output budget ~8192 tokens; schema limits synopsis
 1200 etc. in the model prompt). Structured output is requested as JSON schema, degrading

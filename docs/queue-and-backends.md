@@ -5,12 +5,19 @@
 A job (`src/core/queue.js`) is one of two types:
 
 - `translate` — translates one file's selected source track to a target-language sidecar.
-- `context` — generates the per-title context/glossary profile from metadata + subtitle
-  samples.
+- `context` — generates the per-season context/glossary profile from metadata + subtitle
+  samples from that season's files (movies/unseasoned titles use `seasonNumber: null` /
+  `seasonLabel: "Movie"` or `"Title"`, keyed as `default`). Series files without an
+  explicit `seasonNumber` are matched by `relativePath`/`path`. Automatic context jobs
+  are queued only for seasons that need translation and lack a profile for the current
+  target language; enabling auto context or changing the target language sweeps all
+  titles/seasons, and startup reconciles them as well.
 
 Fields include `id`, `type`, `titleId`, `titleName`, `kind`, `filePath` (translate),
-`episodeLabel`, `trackId`/`trackLabel`, `manual`, `state`, `progress`, `error`, `reason`,
-`outputPath`, cancel flags, and timestamps.
+`episodeLabel`, `seasonNumber`/`seasonLabel` (both context and translation jobs; translation
+jobs use the resolved file season so the queue can link to that season's context),
+`trackId`/`trackLabel`, `manual`, `state`, `progress`, `error`, `reason`, `outputPath`,
+cancel flags, and timestamps.
 
 States:
 
@@ -26,7 +33,7 @@ Scheduling rules:
   active context via `hasActiveContext`), so context is generated before translation.
 - Only one active translate job per file path; manual selection can supersede a running
   auto job (old job canceled/skipped and replacement queued); duplicate enqueues dedupe.
-- At most one active context job per title.
+- At most one active context job per title and season (different seasons queue separately).
 
 ### When settings changes take effect
 
@@ -130,6 +137,10 @@ Job progress (`job.progress`) fields:
   plus current batch). Strings are truncated to 400 chars.
 - Queue page and title progress cards render current batch range/source and recent
   source → translated results via `buildProgress` (`src/web/js/dom.js`).
+- Translation queue items show **Used context: `<title>` — `<season>`** (or
+  `Used context: none` when that season has no profile yet) as a link to
+  `#/titles/<titleId>?season=<seasonKey>`, which opens the title card with that season's
+  Context & glossary tab selected.
 - Context jobs have progress/phase messages but no live line translation preview.
 
 Overview (`GET /api/overview`) polling every 1.5s drives:

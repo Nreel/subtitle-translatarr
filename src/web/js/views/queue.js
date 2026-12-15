@@ -120,12 +120,34 @@ function buildScanTaskCard(scan) {
         h('div', { class: 'progress-meta' }, metaBits.join(' · ')))));
 }
 
+function usedContextText(job) {
+  const ctx = job && job.usedContext;
+  if (!ctx) return '';
+  const title = ctx.titleName || job.titleName || 'Untitled';
+  const label = ctx.seasonLabel ? `${title} — ${ctx.seasonLabel}` : title;
+  return ctx.hasProfile ? `Used context: ${label}` : `Used context: none (${label})`;
+}
+
+function buildUsedContextLink(job) {
+  const ctx = job && job.usedContext;
+  if (!ctx || !ctx.link) return null;
+  const season = ctx.seasonLabel || 'season';
+  return h('a', {
+    class: 'queue-context-link',
+    href: ctx.link,
+    title: ctx.hasProfile
+      ? `Open ${season} context in the title card`
+      : `Open ${season} in the title card to add context`,
+  }, usedContextText(job));
+}
+
 function buildActiveJobCard(job) {
   const active = job.state === 'queued' || job.state === 'running';
   const cancelBtn = active ? h('button', {
     type: 'button', class: 'btn btn-sm btn-danger', id: `cancel-${job.id}`,
     onclick: () => refs.ctx.cancelJob(job.id, cancelBtn),
   }, 'Cancel') : null;
+  const contextLink = buildUsedContextLink(job);
 
   const progressHost = h('div', { class: 'job-card-progress' }, buildProgress(job));
   const card = h('article', { class: 'card job-card', dataset: { jobId: job.id } },
@@ -138,6 +160,7 @@ function buildActiveJobCard(job) {
         h('div', { class: 'badge-row' },
           badge(stateLabel(job.state), stateBadgeClass(job.state)),
           job.kind ? badge(kindLabel(job.kind), 'badge-muted') : null),
+        contextLink ? h('div', { class: 'job-details queue-context-row' }, contextLink) : null,
         h('div', { class: 'job-details' },
           job.trackLabel ? h('span', null, job.trackLabel) : null,
           job.filePath ? h('span', { class: 'mono' }, job.filePath) : null),
@@ -182,8 +205,10 @@ function updateQueueView() {
   // Active jobs: rebuild only when structure changes; update progress in place.
   const activeSig = JSON.stringify({ scanRunning, jobs: activeJobs.map((job) => ({
     id: job.id, type: job.type, state: job.state, titleId: job.titleId, titleName: job.titleName,
-    kind: job.kind, episodeLabel: job.episodeLabel, filePath: job.filePath, trackLabel: job.trackLabel,
+    kind: job.kind, episodeLabel: job.episodeLabel, seasonNumber: job.seasonNumber, seasonLabel: job.seasonLabel,
+    filePath: job.filePath, trackLabel: job.trackLabel,
     manual: job.manual, createdAt: job.createdAt, startedAt: job.startedAt, error: job.error, reason: job.reason,
+    usedContext: job.usedContext || null,
   })) });
   if (activeSig !== refs.activeSig) {
     const activeEl = document.activeElement;
@@ -232,6 +257,7 @@ function updateQueueView() {
     if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
     if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
     if (!job.error && !job.reason && !job.outputPath) details.appendChild(h('span', { class: 'muted' }, '—'));
+    const contextLink = buildUsedContextLink(job);
     return h('tr', null,
       h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),
       h('td', { class: 'nowrap' }, badge(typeLabel(job.type), typeBadgeClass(job.type))),
@@ -239,6 +265,7 @@ function updateQueueView() {
         h('div', { class: 'cell-stack' },
           h('span', { class: 'track-title' }, job.titleName || 'Untitled'),
           h('span', { class: 'sub' }, job.episodeLabel || ''),
+          contextLink ? h('span', { class: 'sub' }, contextLink) : null,
           job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
           job.filePath ? h('span', { class: 'sub mono' }, job.filePath) : null)),
       h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),

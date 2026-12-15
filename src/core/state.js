@@ -4,6 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const {
+  normalizeSeasonNumber,
+  seasonKeyFor,
+  seasonLabelFor,
+  parseSeasonEpisode,
+} = require('./context');
+
 const MAX_HISTORY = 200;
 const MAX_EVENTS = 100;
 
@@ -58,7 +65,46 @@ class StateStore {
     for (const title of Object.values(state.titles)) {
       if (!isPlainObject(title)) continue;
       if (!isPlainObject(title.files)) title.files = {};
-      if (title.context === undefined) title.context = null;
+      if (!isPlainObject(title.contexts)) title.contexts = {};
+      // Older imported series files may lack seasonNumber despite a
+      // recognizable relativePath/path (Season 2/..., S02E01, 2x03). Infer it
+      // before migrating legacy context or keying future context jobs.
+      if (title.kind !== 'movie') {
+        for (const file of Object.values(title.files)) {
+          if (!isPlainObject(file)) continue;
+          if (normalizeSeasonNumber(file.seasonNumber) !== null) continue;
+          const parsed = parseSeasonEpisode(file.relativePath, file.path);
+          if (parsed.seasonNumber !== null) {
+            file.seasonNumber = parsed.seasonNumber;
+            if ((file.episodeNumber === null || file.episodeNumber === undefined)
+              && parsed.episodeNumber !== null) {
+              file.episodeNumber = parsed.episodeNumber;
+            }
+          }
+        }
+      }
+      // Legacy single per-title context becomes per-season. A single-season series
+      // gets the old profile on its season; multi-season titles keep a copy on every
+      // known season so existing translations keep their context and seasons can
+      // diverge from here.
+      if (isPlainObject(title.context) && isPlainObject(title.context.profile)) {
+        const keys = new Set();
+        for (const file of Object.values(title.files)) {
+          if (isPlainObject(file)) keys.add(seasonKeyFor(file.seasonNumber));
+        }
+        if (keys.size === 0) keys.add('default');
+        for (const key of keys) {
+          if (!title.contexts[key]) title.contexts[key] = JSON.parse(JSON.stringify(title.context));
+        }
+      }
+      delete title.context;
+      for (const [key, record] of Object.entries(title.contexts)) {
+        if (!isPlainObject(record)) {
+          delete title.contexts[key];
+          continue;
+        }
+        if (!isPlainObject(record.profile)) delete title.contexts[key];
+      }
       for (const file of Object.values(title.files)) {
         if (!isPlainObject(file)) continue;
         const hasProbeData = Boolean(file.lastScannedAt)
@@ -72,6 +118,20 @@ class StateStore {
 
     const settledCancellations = [];
     const nowIso = new Date().toISOString();
+    for (const job of [...state.queue, ...state.history]) {
+      if (!isPlainObject(job) || job.type !== 'context') continue;
+      if (job.seasonNumber !== undefined) continue;
+      const title = state.titles[job.titleId];
+      const seasons = title
+        ? [...new Set(Object.values(title.files || {})
+          .filter((file) => isPlainObject(file) && file.seasonNumber !== null && file.seasonNumber !== undefined)
+          .map((file) => normalizeSeasonNumber(file.seasonNumber))
+          .filter((value) => value !== null))].sort((a, b) => a - b)
+        : [];
+      job.seasonNumber = seasons.length > 0 ? seasons[0] : null;
+      job.seasonLabel = seasonLabelFor(job.seasonNumber, title?.kind ?? job.kind);
+    }
+
     for (const job of state.queue) {
       if (!isPlainObject(job)) continue;
       if ((job.state === 'running' || job.state === 'queued') && job.cancelRequested) {

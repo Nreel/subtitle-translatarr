@@ -330,8 +330,12 @@ class App {
     this.arrMonitor.start();
     this.restartBackendHealthMonitor(true);
     this.cleanupStaleTempFiles();
+    const queueSettings = this.settings.getQueueSettings();
     for (const title of Object.values(this.state.titles)) {
-      this.library.evaluateTitle(title, { kick: false });
+      this.library.evaluateTitle(title, {
+        kick: false,
+        autoContextQueue: queueSettings.autoContext,
+      });
     }
     this.persistNow();
     this.worker.kick();
@@ -923,8 +927,15 @@ class App {
     for (const source of ['sonarr', 'radarr', 'bazarr']) {
       beforeArr[source] = JSON.stringify(this.settings.getArrConnection(source));
     }
+    const beforeTargetLang = before.languageProfile?.targetLang ?? null;
+    const beforeAutoContext = before.queue?.autoContext !== false;
     this.settings.save(patch);
     const after = this.settings.getSettings();
+    const afterTargetLang = after.languageProfile?.targetLang ?? null;
+    const afterAutoContext = after.queue?.autoContext !== false;
+    const targetLangChanged = beforeTargetLang !== afterTargetLang;
+    const autoContextEnabled = !beforeAutoContext && afterAutoContext;
+    const autoContextQueue = afterAutoContext && (targetLangChanged || autoContextEnabled);
     const metaChanged = beforeMeta.providers !== JSON.stringify(after.metadata?.providers ?? [])
       || beforeMeta.credentials !== JSON.stringify(after.metadata?.credentials ?? {});
     const metaIntervalChanged = beforeMeta.interval !== after.metadata?.checkIntervalSeconds;
@@ -954,14 +965,14 @@ class App {
       || (isPlainObject(patch.queue) && patch.queue.backendCheckSeconds !== undefined)) {
       this.restartBackendHealthMonitor(Object.prototype.hasOwnProperty.call(patch, 'backends'));
     }
-    this.reconcileAll();
+    this.reconcileAll({ autoContextQueue });
     this.worker.kick();
     return this.settingsView();
   }
 
-  reconcileAll() {
+  reconcileAll({ autoContextQueue = false } = {}) {
     for (const title of Object.values(this.state.titles)) {
-      this.library.evaluateTitle(title, { kick: false });
+      this.library.evaluateTitle(title, { kick: false, autoContextQueue });
     }
     this.persistNow();
   }
@@ -978,8 +989,8 @@ class App {
     return this.library.queueTranslation(titleId, fileId, trackId);
   }
 
-  queueContext(titleId) {
-    return this.library.queueContext(titleId);
+  queueContext(titleId, seasonNumber) {
+    return this.library.queueContext(titleId, seasonNumber);
   }
 
   queueMissingTranslations(options = {}) {
@@ -993,8 +1004,8 @@ class App {
     return this.library.queueSelectedTranslations(titleId, files);
   }
 
-  saveContext(titleId, profile) {
-    this.library.saveContext(titleId, profile);
+  saveContext(titleId, profile, seasonNumber) {
+    this.library.saveContext(titleId, profile, seasonNumber);
     return this.titleView(titleId);
   }
 

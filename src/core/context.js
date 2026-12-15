@@ -1,5 +1,7 @@
 'use strict';
 
+const { languageProfileKey } = require('./language-profile');
+
 const MAX_CHARACTERS = 100;
 const MAX_GLOSSARY = 500;
 const MAX_NO_TRANSLATE = 200;
@@ -152,6 +154,7 @@ function emptyProfile() {
 
 function normalizeContextProfile(value) {
   const source = isPlainObject(value) ? value : {};
+  const targetLang = nullableString(source.targetLang);
   return {
     synopsis: trimmedString(source.synopsis, 2000),
     genre: trimmedString(source.genre, 200),
@@ -163,9 +166,72 @@ function normalizeContextProfile(value) {
     style: normalizeStyle(source.style),
     window: normalizeWindow(source.window),
     notes: trimmedString(source.notes, 4000),
-    targetLang: nullableString(source.targetLang),
+    targetLang: targetLang ? targetLang.toUpperCase() : null,
     updatedAt: nullableString(source.updatedAt),
   };
+}
+
+/** Season numbers are non-negative integers; anything else means title-wide/movie context. */
+function normalizeSeasonNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  return Math.trunc(number);
+}
+
+function seasonKeyFor(value) {
+  const seasonNumber = normalizeSeasonNumber(value);
+  return seasonNumber === null ? 'default' : String(seasonNumber);
+}
+
+function seasonNumberForKey(key) {
+  if (key === 'default' || key === null || key === undefined) return null;
+  return normalizeSeasonNumber(key);
+}
+
+function seasonLabelFor(value, kind = 'series') {
+  const seasonNumber = normalizeSeasonNumber(value);
+  if (seasonNumber === null) return kind === 'movie' ? 'Movie' : 'Title';
+  if (seasonNumber === 0) return 'Specials';
+  return `Season ${seasonNumber}`;
+}
+
+/**
+ * Extract season/episode numbers from common media naming patterns:
+ * S01E02, Season 2 / Season 2 Episode 3, 2x03, and bare S02.
+ */
+function parseSeasonEpisode(...texts) {
+  for (const raw of texts) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const text = raw.replace(/[._]+/g, ' ');
+    let match = /\bS(\d{1,2})\s*E(\d{1,4})\b/i.exec(text);
+    if (match) {
+      return { seasonNumber: Number(match[1]), episodeNumber: Number(match[2]) };
+    }
+    match = /(?:^|[^0-9])(\d{1,2})x(\d{2,4})(?![0-9])/i.exec(text);
+    if (match) {
+      return { seasonNumber: Number(match[1]), episodeNumber: Number(match[2]) };
+    }
+    match = /\bSeason\s+(\d{1,2})(?:\s*(?:Episode|Ep)\s*(\d{1,4}))?\b/i.exec(text);
+    if (match) {
+      return {
+        seasonNumber: Number(match[1]),
+        episodeNumber: match[2] !== undefined ? Number(match[2]) : null,
+      };
+    }
+    match = /\bS(\d{1,2})\b/i.exec(text);
+    if (match) {
+      return { seasonNumber: Number(match[1]), episodeNumber: null };
+    }
+  }
+  return { seasonNumber: null, episodeNumber: null };
+}
+
+/** True when a saved context profile was written for the current target language. */
+function contextMatchesTargetLang(profile, targetLang) {
+  const wanted = languageProfileKey(targetLang);
+  const actual = languageProfileKey(profile?.targetLang);
+  return Boolean(wanted && actual && wanted === actual);
 }
 
 function normalizeContextProfileMap(value) {
@@ -651,6 +717,12 @@ module.exports = {
   emptyProfile,
   normalizeContextProfile,
   normalizeContextProfileMap,
+  normalizeSeasonNumber,
+  seasonKeyFor,
+  seasonNumberForKey,
+  seasonLabelFor,
+  parseSeasonEpisode,
+  contextMatchesTargetLang,
   isContextEmpty,
   effectiveGlossary,
   formatLLMContext,

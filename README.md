@@ -24,8 +24,10 @@ video file.
   instead of failing.
 - **Durable queue** — jobs are persisted in the data directory with progress reporting,
   automatic retry, and manual cancellation. Queue state survives restarts.
-- **Per-title context** — translation context, characters, and glossary are generated from
-  metadata sources and can be edited per title before or after translation.
+- **Per-season context** — translation context, characters, and glossary are generated
+  per season of a series (per title for movies) from metadata sources, auto-generated for
+  every season missing the current target language, and can be reviewed/edited/generated
+  via per-season tabs before or after translation.
 - **Source availability monitoring** — Settings → Metadata and Settings → Connections can
   test metadata providers and Sonarr/Radarr/Bazarr API connections on demand or on a safe
   configurable interval (default 5 min, anti-spam guards) and show Available/Alive badges,
@@ -43,7 +45,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.2.8 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.3.0 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source
@@ -150,7 +152,8 @@ sudo chown -R 1000:1000 /path/to/media
 ### Queue
 
 - **Auto translate** — automatically queue translation for files missing target-language subtitles.
-- **Auto context** — automatically queue context/glossary generation for titles that need translation.
+- **Auto context** — automatically queue context/glossary generation for every title and season that needs translation and lacks a context profile for the current target language (including stale profiles from another target language).
+- **Queue context links** — each translation queue item shows which title/season context it uses and links straight to that season's Context & glossary tab in the title card.
 - **Concurrency** — fixed at 1: one LLM request runs at a time (context and translation never run in parallel).
 - **Backend online check interval** — how often to re-test backends while queued jobs wait
   for one to come online (5–300 seconds; default **10 seconds**). New work is tried
@@ -283,11 +286,16 @@ section in `docker-compose.yml`.
 
 ## Context and glossary
 
-For each title, the app generates a context profile from the configured metadata sources:
-synopsis, characters, glossary/terminology, style, and other translation guidance. Context
-can be regenerated or edited per title in the web UI. Glossary entries and character names
-are passed to the translation backend so names and terms stay consistent across episodes
-and files.
+For each season of a series (movies use a title-wide profile), the app generates a context
+profile from the configured metadata sources: synopsis, characters,
+glossary/terminology, style, and other translation guidance. Each season has its own
+profile, so a new arc, cast, or setting can use different terminology. Context can be
+reviewed, edited, generated or regenerated per season in the web UI using the season tabs
+in the Context & glossary card; tabs show whether each season is ready, missing, stale for
+the current target language, queued or generating. Season detection reads Arr metadata and
+falls back to filename/path patterns. Glossary entries and character names are passed to
+the translation backend for the file's season so names and terms stay consistent across
+episodes and files of that season.
 
 ### Library scan, previews and activity bar
 

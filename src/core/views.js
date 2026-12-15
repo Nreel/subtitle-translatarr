@@ -3,6 +3,60 @@
 const { episodeLabel } = require('./tracks');
 const { languageProfileKey } = require('./language-profile');
 const { normalizePath } = require('./util');
+const {
+  normalizeSeasonNumber,
+  seasonKeyFor,
+  seasonNumberForKey,
+  seasonLabelFor,
+  parseSeasonEpisode,
+  contextMatchesTargetLang,
+} = require('./context');
+
+function emptyContextView() {
+  return { profile: null, updatedAt: null, generatedAt: null, metadata: null };
+}
+
+function contextRecordView(record) {
+  if (!record || typeof record !== 'object' || !record.profile) return emptyContextView();
+  return {
+    profile: record.profile,
+    updatedAt: record.updatedAt ?? null,
+    generatedAt: record.generatedAt ?? null,
+    metadata: record.metadata ?? null,
+  };
+}
+
+function fileSeasonNumber(title, file) {
+  if (title.kind === 'movie') return null;
+  const direct = normalizeSeasonNumber(file?.seasonNumber);
+  if (direct !== null) return direct;
+  return parseSeasonEpisode(file?.relativePath, file?.path).seasonNumber;
+}
+
+function titleSeasons(title) {
+  const seasons = new Map();
+  for (const file of Object.values(title.files || {})) {
+    if (!file || typeof file !== 'object') continue;
+    const seasonNumber = fileSeasonNumber(title, file);
+    seasons.set(seasonKeyFor(seasonNumber), seasonNumber);
+  }
+  for (const key of Object.keys(title.contexts || {})) {
+    if (!seasons.has(key)) seasons.set(key, seasonNumberForKey(key));
+  }
+  if (seasons.size === 0) seasons.set('default', null);
+  return [...seasons.entries()]
+    .map(([key, seasonNumber]) => ({
+      key,
+      seasonNumber,
+      label: seasonLabelFor(seasonNumber, title.kind),
+    }))
+    .sort((a, b) => {
+      if (a.seasonNumber === null && b.seasonNumber === null) return 0;
+      if (a.seasonNumber === null) return 1;
+      if (b.seasonNumber === null) return -1;
+      return a.seasonNumber - b.seasonNumber;
+    });
+}
 
 function pickPoster(images) {
   if (!Array.isArray(images)) return null;
@@ -38,7 +92,7 @@ function buildSettingsView(settings, tools) {
   return { ...settings.snapshot(), tools: buildToolsView(tools) };
 }
 
-function buildTitleSummary(title, queue) {
+function buildTitleSummary(title, queue, targetLang = null) {
   const files = Object.values(title.files || {});
   const scannedFiles = files.filter((file) => file.exists && file.scanned !== false);
   const jobs = queue.jobs();
@@ -47,6 +101,24 @@ function buildTitleSummary(title, queue) {
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
     return tracks.some((track) => track.id === file.selectedTrackId && track.translatable);
   }).length;
+  const contextSeasons = titleSeasons(title).map((season) => {
+    const record = title.contexts?.[season.key];
+    const profile = record && typeof record === 'object' && record.profile && typeof record.profile === 'object'
+      ? record.profile
+      : null;
+    return {
+      ...season,
+      hasContext: Boolean(profile),
+      contextTargetLang: profile?.targetLang ?? null,
+      contextMatchesTarget: Boolean(profile && contextMatchesTargetLang(profile, targetLang)),
+    };
+  });
+  const readySeasons = contextSeasons.filter((season) => (
+    season.hasContext && (!targetLang || season.contextMatchesTarget)
+  ));
+  const staleSeasons = contextSeasons.filter((season) => (
+    season.hasContext && Boolean(targetLang) && !season.contextMatchesTarget
+  ));
   return {
     id: title.id,
     source: title.source,
@@ -58,7 +130,10 @@ function buildTitleSummary(title, queue) {
     queueableMissingCount,
     targetPresentCount: scannedFiles.filter((file) => file.hasTargetSub).length,
     unscannedCount: files.filter((file) => file.exists && file.scanned === false).length,
-    hasContext: Boolean(title.context?.profile),
+    hasContext: contextSeasons.some((season) => season.hasContext),
+    contextSeasons,
+    contextReadyLabels: readySeasons.map((season) => season.label),
+    contextStaleLabels: staleSeasons.map((season) => season.label),
     poster: pickPoster(title.images),
     queuedCount: jobs.filter((job) => job.titleId === title.id && job.state === 'queued').length,
     runningCount: jobs.filter((job) => job.titleId === title.id && job.state === 'running').length,
@@ -93,7 +168,26 @@ function buildTitleView({ state, settings, queue, titleId }) {
   const title = state.titles[titleId];
   if (!title) return null;
   const profile = settings.getLanguageProfile();
-  const activeContextJob = queue.findActiveContext(titleId);
+  const targetLang = profile.targetLang ?? null;
+  const rawSeasons = titleSeasons(title);
+  const contexts = {};
+  for (const season of rawSeasons) {
+    contexts[season.key] = contextRecordView(title.contexts?.[season.key] ?? null);
+  }
+  const seasons = rawSeasons.map((season) => {
+    const record = contexts[season.key];
+    return {
+      ...season,
+      hasContext: Boolean(record.profile),
+      contextTargetLang: record.profile?.targetLang ?? null,
+      contextMatchesTarget: Boolean(record.profile && contextMatchesTargetLang(record.profile, targetLang)),
+    };
+  });
+  const firstSeasonKey = seasons[0]?.key ?? 'default';
+  const activeContextJobs = queue.findActiveContexts(titleId).map((job) => queue.toView(job));
+  const contextJob = activeContextJobs.find((job) => seasonKeyFor(job.seasonNumber) === firstSeasonKey)
+    ?? activeContextJobs[0]
+    ?? null;
   const files = Object.values(title.files || {}).map((file) => {
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
     const activeJob = queue.findActiveForFile(file.path);
@@ -109,7 +203,7 @@ function buildTitleView({ state, settings, queue, titleId }) {
       id: file.id,
       path: file.path,
       relativePath: file.relativePath ?? null,
-      seasonNumber: file.seasonNumber ?? null,
+      seasonNumber: fileSeasonNumber(title, file),
       episodeNumber: file.episodeNumber ?? null,
       episodeTitle: file.episodeTitle ?? null,
       episodeLabel: file.episodeLabel || episodeLabel(file.seasonNumber, file.episodeNumber, file.episodeTitle) || null,
@@ -127,14 +221,7 @@ function buildTitleView({ state, settings, queue, titleId }) {
     };
   }).sort((a, b) => String(a.episodeLabel || a.path).localeCompare(String(b.episodeLabel || b.path)));
 
-  const context = title.context?.profile
-    ? {
-        profile: title.context.profile,
-        updatedAt: title.context.updatedAt ?? null,
-        generatedAt: title.context.generatedAt ?? null,
-        metadata: title.context.metadata ?? null,
-      }
-    : { profile: null, updatedAt: null, generatedAt: null, metadata: null };
+  const context = contexts[firstSeasonKey] ?? emptyContextView();
 
   return {
     id: title.id,
@@ -150,10 +237,51 @@ function buildTitleView({ state, settings, queue, titleId }) {
     genres: Array.isArray(title.genres) ? title.genres : [],
     images: Array.isArray(title.images) ? title.images : [],
     poster: pickPoster(title.images),
+    targetLang,
     context,
+    contexts,
+    seasons,
     files,
-    contextJob: activeContextJob ? queue.toView(activeContextJob) : null,
+    contextJob,
+    contextJobs: activeContextJobs,
     filesNeedingTranslation: files.filter((file) => file.exists && file.scanned !== false && !file.hasTargetSub && file.selectedTrackId).length,
+  };
+}
+
+function jobSeasonNumber(title, job) {
+  if (title?.kind === 'movie') return null;
+  const direct = normalizeSeasonNumber(job?.seasonNumber);
+  if (direct !== null) return direct;
+  const file = Object.values(title?.files || {}).find((entry) => entry && entry.path === job?.filePath);
+  return file ? fileSeasonNumber(title, file) : null;
+}
+
+function enrichJobView(job, state, settings) {
+  if (!job || job.type !== 'translate' || !job.titleId) return job;
+  const title = state.titles?.[job.titleId] ?? null;
+  const seasonNumber = jobSeasonNumber(title, job);
+  const seasonKey = seasonKeyFor(seasonNumber);
+  const seasonLabel = job.seasonLabel || seasonLabelFor(seasonNumber, title?.kind || job.kind);
+  const record = title?.contexts?.[seasonKey];
+  const profile = record && typeof record === 'object' && record.profile && typeof record.profile === 'object'
+    ? record.profile
+    : null;
+  const targetLang = settings.getLanguageProfile().targetLang ?? null;
+  return {
+    ...job,
+    seasonNumber,
+    seasonLabel,
+    usedContext: {
+      titleId: job.titleId,
+      titleName: title?.title || job.titleName || '',
+      seasonNumber,
+      seasonKey,
+      seasonLabel,
+      hasProfile: Boolean(profile),
+      profileTargetLang: profile?.targetLang ?? null,
+      matchesTarget: Boolean(profile && contextMatchesTargetLang(profile, targetLang)),
+      link: `#/titles/${encodeURIComponent(job.titleId)}?season=${encodeURIComponent(seasonKey)}`,
+    },
   };
 }
 
@@ -177,10 +305,10 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
     backends: pool.describe(),
     tools: buildToolsView(tools),
     languageProfile: settings.getLanguageProfile(),
-    activeJobs: queue.activeViews(),
-    history: queue.historyViews(50),
+    activeJobs: queue.activeViews().map((job) => enrichJobView(job, state, settings)),
+    history: queue.historyViews(50).map((job) => enrichJobView(job, state, settings)),
     titles: Object.values(state.titles)
-      .map((title) => buildTitleSummary(title, queue))
+      .map((title) => buildTitleSummary(title, queue, settings.getLanguageProfile().targetLang ?? null))
       .sort((a, b) => String(a.title).localeCompare(String(b.title))),
     events: state.events.slice(0, 50).map((event) => ({
       id: event.id,

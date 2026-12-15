@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { App } = require('../src/core/app');
+const { StateStore } = require('../src/core/state');
 const { resolveTools } = require('../src/core/ffmpeg');
 const { startMockLmStudio } = require('./helpers/mock-lmstudio');
 const { makeVideoFixtures, writeSidecar, SRT_EN } = require('./helpers/fixtures');
@@ -822,6 +823,367 @@ test('context can be edited manually and manual context jobs dedupe and replace 
   } finally {
     await app.stop();
   }
+});
+
+test('context is stored, edited and queued independently per season', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    const titleId = 'sonarr:101';
+    const initial = app.titleView(titleId);
+    assert.deepEqual(initial.seasons.map((season) => season.key), ['1', '2']);
+    assert.deepEqual(initial.files.map((file) => file.seasonNumber).sort(), [1, 2]);
+
+    app.saveContext(titleId, { synopsis: 'Season one plot', glossary: [{ source: 'club', target: 'клуб' }] }, 1);
+    app.saveContext(titleId, { synopsis: 'Season two plot', glossary: [{ source: 'tower', target: 'башня' }] }, 2);
+    let view = app.titleView(titleId);
+    assert.equal(view.contexts['1'].profile.synopsis, 'Season one plot');
+    assert.equal(view.contexts['2'].profile.synopsis, 'Season two plot');
+    assert.equal(view.contexts['2'].profile.glossary[0].target, 'башня');
+    assert.equal(view.context.profile.synopsis, 'Season one plot', 'legacy context points at the first season');
+    const summary = app.overview().titles.find((entry) => entry.id === titleId);
+    assert.deepEqual(summary.contextReadyLabels, ['Season 1', 'Season 2']);
+    assert.deepEqual(summary.contextStaleLabels, []);
+
+    const first = app.queueContext(titleId, 1);
+    assert.equal(first.queued, true);
+    assert.equal(first.seasonNumber, 1);
+    assert.equal(app.state.queue.find((job) => job.id === first.jobId).seasonNumber, 1);
+    const second = app.queueContext(titleId, 2);
+    assert.equal(second.queued, true);
+    assert.equal(second.seasonNumber, 2);
+    assert.equal(app.queueContext(titleId, 2).jobId, second.jobId, 'same-season context jobs dedupe');
+    assert.equal(app.state.queue.filter((job) => job.type === 'context').length, 2, 'different seasons queue separately');
+
+    // Editing one season only cancels that season's queued context job.
+    app.saveContext(titleId, { synopsis: 'Season one rewritten' }, 1);
+    assert.equal(app.state.queue.some((job) => job.id === first.jobId), false);
+    const remaining = app.state.queue.find((job) => job.id === second.jobId);
+    assert.ok(remaining, 'season two context job is untouched');
+    assert.equal(remaining.seasonNumber, 2);
+    assert.equal(app.titleView(titleId).contexts['1'].profile.synopsis, 'Season one rewritten');
+    assert.equal(app.titleView(titleId).contexts['2'].profile.synopsis, 'Season two plot');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('auto context queues separate context jobs for seasons that need translation', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-auto-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    assert.equal(await app.waitFor(
+      () => app.state.queue.filter((job) => job.type === 'context').length === 2,
+      { timeoutMs: 10_000 },
+    ), true);
+    const contextJobs = app.state.queue.filter((job) => job.type === 'context');
+    assert.deepEqual(contextJobs.map((job) => job.seasonNumber).sort(), [1, 2]);
+    assert.deepEqual(contextJobs.map((job) => job.seasonLabel).sort(), ['Season 1', 'Season 2']);
+    assert.equal(contextJobs.every((job) => job.titleId === 'sonarr:101'), true);
+    assert.equal(app.titleView('sonarr:101').contextJobs.length, 2);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('auto context regenerates every show and season missing the current target language', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-target-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    // Show A: season 1 context is current RU, season 2 context is stale EN.
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    // Show B: missing context entirely.
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video, seriesId: 2, tvdbId: 202, title: 'Missing Show', season: 1, episodeFileId: 20,
+    }));
+    const titleId = 'sonarr:101';
+    app.saveContext(titleId, { synopsis: 'Season one RU' }, 1);
+    app.saveContext(titleId, { synopsis: 'Season two EN' }, 2);
+    app.state.titles[titleId].contexts['2'].profile.targetLang = 'EN';
+    app.persistNow();
+
+    let view = app.titleView(titleId);
+    assert.equal(view.targetLang, 'RU');
+    assert.equal(view.seasons.find((season) => season.key === '1').contextMatchesTarget, true);
+    assert.equal(view.seasons.find((season) => season.key === '2').contextMatchesTarget, false);
+    const summary = app.overview().titles.find((entry) => entry.id === titleId);
+    assert.deepEqual(summary.contextReadyLabels, ['Season 1']);
+    assert.deepEqual(summary.contextStaleLabels, ['Season 2']);
+
+    // Turning auto context on sweeps every season of every title that needs translation.
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const jobs = () => app.state.queue
+      .filter((job) => job.type === 'context')
+      .map((job) => `${job.titleId}:${job.seasonNumber}`)
+      .sort();
+    assert.equal(await app.waitFor(() => jobs().length === 2, { timeoutMs: 10_000 }), true);
+    assert.deepEqual(jobs(), ['sonarr:101:2', 'sonarr:202:1']);
+    view = app.titleView(titleId);
+    assert.equal(view.seasons.find((season) => season.key === '1').contextMatchesTarget, true);
+    assert.equal(view.seasons.find((season) => season.key === '2').contextMatchesTarget, false);
+
+    // Changing the target language marks the previously matching season stale
+    // and queues it without duplicating already queued seasons.
+    await app.updateSettings(baseSettings({
+      languageProfile: { targetLang: 'DE', sourceLanguages: ['FR', 'JA', 'EN'], preferDialogue: true },
+      queue: { autoTranslate: false, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    assert.equal(await app.waitFor(() => jobs().includes('sonarr:101:1'), { timeoutMs: 10_000 }), true);
+    assert.deepEqual(jobs(), ['sonarr:101:1', 'sonarr:101:2', 'sonarr:202:1']);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('context generation targets the requested season and translation jobs use its glossary', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-generation-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const mock = await startMockLmStudio({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 2
+        && app.titleView(titleId).files.every((file) => file.scanned && file.selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+
+    app.queueContext(titleId, 1);
+    app.queueContext(titleId, 2);
+    assert.equal(await app.waitFor(
+      () => app.state.history.filter((job) => job.type === 'context' && job.state === 'done').length === 2,
+      { timeoutMs: 25_000 },
+    ), true);
+    const contextRequests = mock.requests.filter((request) => request.contextRequest);
+    const seasons = contextRequests.map((request) => JSON.parse(request.lastUser).metadata.seasonNumber).sort();
+    assert.deepEqual(seasons, [1, 2]);
+    const labels = contextRequests.map((request) => JSON.parse(request.lastUser).metadata.seasonLabel).sort();
+    assert.deepEqual(labels, ['Season 1', 'Season 2']);
+    const generated = app.titleView(titleId);
+    assert.equal(generated.contexts['1'].profile.targetLang, 'RU');
+    assert.equal(generated.contexts['2'].profile.targetLang, 'RU');
+
+    app.saveContext(titleId, {
+      synopsis: 'Season one synopsis',
+      glossary: [{ source: 'club', target: 'клуб' }],
+    }, 1);
+    app.saveContext(titleId, {
+      synopsis: 'Season two synopsis',
+      glossary: [{ source: 'tower', target: 'башня' }],
+    }, 2);
+    const files = app.titleView(titleId).files;
+    const season1File = files.find((file) => file.seasonNumber === 1);
+    const season2File = files.find((file) => file.seasonNumber === 2);
+    app.queueTranslation(titleId, season1File.id, season1File.selectedTrackId);
+    app.queueTranslation(titleId, season2File.id, season2File.selectedTrackId);
+    assert.equal(await app.waitFor(
+      () => app.state.history.filter((job) => job.type === 'translate' && job.state === 'done').length === 2,
+      { timeoutMs: 25_000 },
+    ), true);
+    const systems = mock.requests.filter((request) => !request.contextRequest).map((request) => request.system);
+    assert.ok(systems.some((system) => system.includes('Season one synopsis')
+      && system.includes('клуб') && !system.includes('башня')));
+    assert.ok(systems.some((system) => system.includes('Season two synopsis')
+      && system.includes('башня') && !system.includes('клуб')));
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('queued translation jobs expose their used season context and title-card link', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-used-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 2
+        && app.titleView(titleId).files.every((file) => file.scanned && file.selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    app.saveContext(titleId, { synopsis: 'Season two context' }, 2);
+    const files = app.titleView(titleId).files;
+    const season1File = files.find((file) => file.seasonNumber === 1);
+    const season2File = files.find((file) => file.seasonNumber === 2);
+    app.queueTranslation(titleId, season1File.id, season1File.selectedTrackId);
+    app.queueTranslation(titleId, season2File.id, season2File.selectedTrackId);
+
+    const active = app.overview().activeJobs.filter((job) => job.type === 'translate');
+    const season2Job = active.find((job) => job.seasonNumber === 2);
+    assert.equal(season2Job.seasonLabel, 'Season 2');
+    assert.equal(season2Job.usedContext.titleId, titleId);
+    assert.equal(season2Job.usedContext.titleName, 'Test Show');
+    assert.equal(season2Job.usedContext.seasonLabel, 'Season 2');
+    assert.equal(season2Job.usedContext.hasProfile, true);
+    assert.equal(season2Job.usedContext.matchesTarget, true);
+    assert.equal(season2Job.usedContext.link, '#/titles/sonarr%3A101?season=2');
+
+    const season1Job = active.find((job) => job.seasonNumber === 1);
+    assert.equal(season1Job.seasonLabel, 'Season 1');
+    assert.equal(season1Job.usedContext.hasProfile, false);
+    assert.equal(season1Job.usedContext.link, '#/titles/sonarr%3A101?season=1');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('translation jobs use the context profile of the file season', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-translate-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const mock = await startMockLmStudio({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 2
+        && app.titleView(titleId).files.every((file) => file.scanned && file.selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    app.saveContext(titleId, { synopsis: 'Season one synopsis' }, 1);
+    app.saveContext(titleId, { synopsis: 'Season two synopsis' }, 2);
+
+    const files = app.titleView(titleId).files;
+    const season1File = files.find((file) => file.seasonNumber === 1);
+    const season2File = files.find((file) => file.seasonNumber === 2);
+    app.queueTranslation(titleId, season1File.id, season1File.selectedTrackId);
+    app.queueTranslation(titleId, season2File.id, season2File.selectedTrackId);
+
+    assert.equal(await app.waitFor(
+      () => app.state.history.filter((job) => job.type === 'translate' && job.state === 'done').length === 2,
+      { timeoutMs: 25_000 },
+    ), true);
+    const systems = mock.requests.filter((request) => !request.contextRequest).map((request) => request.system);
+    assert.ok(systems.some((system) => system.includes('Season one synopsis')), 'season 1 request gets season 1 context');
+    assert.ok(systems.some((system) => system.includes('Season two synopsis')), 'season 2 request gets season 2 context');
+    assert.ok(!systems.some((system) => system.includes('Season one synopsis') && system.includes('Season two synopsis')));
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('state load migrates legacy single-title context to per-season contexts', () => {
+  const dir = tempDir('translatarr-state-migration-');
+  const statePath = path.join(dir, 'state.json');
+  fs.writeFileSync(statePath, JSON.stringify({
+    version: 1,
+    seq: 3,
+    titles: {
+      'sonarr:1': {
+        id: 'sonarr:1',
+        kind: 'series',
+        title: 'Show',
+        files: {
+          a: { id: 'a', path: '/media/s01e01.mkv', seasonNumber: 1, tracks: [] },
+          b: { id: 'b', path: '/media/s02e01.mkv', seasonNumber: 2, tracks: [] },
+          c: {
+            id: 'c',
+            path: '/media/Season 3/episode.mkv',
+            relativePath: 'Season 3/episode.mkv',
+            seasonNumber: null,
+            tracks: [],
+          },
+        },
+        context: {
+          profile: { synopsis: 'Legacy story', glossary: [] },
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          generatedAt: '2026-01-01T00:00:00.000Z',
+          metadata: { title: 'Show' },
+        },
+      },
+      'radarr:2': {
+        id: 'radarr:2',
+        kind: 'movie',
+        title: 'Movie',
+        files: {},
+        context: {
+          profile: { synopsis: 'Movie story', glossary: [] },
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          generatedAt: null,
+          metadata: null,
+        },
+      },
+    },
+    queue: [],
+    history: [],
+    events: [],
+  }), 'utf8');
+  const store = new StateStore({ path: statePath });
+  const state = store.load();
+  const series = state.titles['sonarr:1'];
+  assert.equal(series.context, undefined);
+  assert.equal(series.contexts['1'].profile.synopsis, 'Legacy story');
+  assert.equal(series.contexts['2'].profile.synopsis, 'Legacy story');
+  assert.equal(series.files.c.seasonNumber, 3, 'season is inferred from the file path before context migration');
+  assert.equal(series.contexts['3'].profile.synopsis, 'Legacy story');
+  assert.equal(state.titles['radarr:2'].contexts.default.profile.synopsis, 'Movie story');
 });
 
 test('syncArr pulls Sonarr/Radarr titles while preserving existing files and context', { skip: integrationSkip }, async () => {
