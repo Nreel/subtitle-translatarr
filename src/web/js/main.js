@@ -12,6 +12,9 @@ const headerEl = document.getElementById('app-header');
 const bannersEl = document.getElementById('banners');
 const viewEl = document.getElementById('view');
 const backendStatusEl = document.getElementById('backend-status');
+let backendStatusMeta = null;
+let backendStatusLabelEl = null;
+let backendStatusTooltipBase = '';
 const currentUserEl = document.getElementById('current-user');
 const logoutBtn = document.getElementById('logout-btn');
 const queueBadgeEl = document.getElementById('nav-queue-badge');
@@ -32,6 +35,9 @@ function clearSessionState() {
   state.activeView = null;
   state.lastHeaderSig = null;
   state.lastBannerSig = null;
+  backendStatusMeta = null;
+  backendStatusLabelEl = null;
+  backendStatusTooltipBase = '';
   resetSettingsState();
   headerEl.hidden = true;
   clear(bannersEl);
@@ -118,6 +124,9 @@ function onLoginSuccess(username) {
   state.activeView = null;
   state.lastHeaderSig = null;
   state.lastBannerSig = null;
+  backendStatusMeta = null;
+  backendStatusLabelEl = null;
+  backendStatusTooltipBase = '';
   resetSettingsState();
   headerEl.hidden = false;
   updateUserLabel();
@@ -165,29 +174,96 @@ function updateQueueBadge(overview) {
   queueBadgeEl.hidden = count === 0;
 }
 
+function formatRetryCountdown(targetMs, now = Date.now()) {
+  const seconds = Math.max(0, Math.ceil((targetMs - now) / 1000));
+  if (seconds <= 0) return 'now';
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+}
+
+function waitingBackendSubtask(overview, now = Date.now()) {
+  const target = Date.parse(overview?.worker?.nextRetryAt || '');
+  if (Number.isFinite(target)) {
+    const countdown = formatRetryCountdown(target, now);
+    if (countdown === 'now') return 'No backend available — rechecking backend availability now…';
+    return `No backend available — rechecking backend availability in ${countdown}`;
+  }
+  return 'No backend available — rechecking backend availability…';
+}
+
+function refreshHeaderBackendStatusText() {
+  if (!backendStatusMeta || !backendStatusLabelEl) return;
+  const { mode, nextRetryAt } = backendStatusMeta;
+  let label;
+  let dynamicLine = '';
+  if (mode === 'online') {
+    label = 'Backend online';
+  } else if (mode === 'none') {
+    label = 'No enabled backends';
+  } else if (mode === 'waiting') {
+    if (nextRetryAt) {
+      const countdown = formatRetryCountdown(nextRetryAt);
+      if (countdown === 'now') {
+        label = 'No backend — rechecking now…';
+        dynamicLine = 'Rechecking backend availability now…';
+      } else {
+        label = `No backend — rechecking in ${countdown}`;
+        dynamicLine = `Rechecking backend availability in ${countdown}`;
+      }
+    } else {
+      label = 'No backend — rechecking availability…';
+      dynamicLine = 'Rechecking backend availability…';
+    }
+  } else if (mode === 'unavailable') {
+    label = 'No backend available';
+    dynamicLine = 'No backend is available; queued jobs will recheck automatically.';
+  } else {
+    label = 'Checking backends…';
+  }
+  backendStatusLabelEl.textContent = label;
+  const warning = mode === 'none' || mode === 'waiting' || mode === 'unavailable';
+  backendStatusEl.classList.toggle('is-warning', warning);
+  const tooltip = [backendStatusTooltipBase, dynamicLine].filter(Boolean).join('\n') || label;
+  backendStatusEl.title = tooltip;
+  backendStatusEl.setAttribute('aria-label', `Backend status: ${label}${dynamicLine ? `. ${dynamicLine}.` : ''}`);
+}
+
 function updateHeaderStatus(overview) {
   const backends = (overview && overview.backends) || [];
   const waiting = Boolean(overview && overview.worker && overview.worker.waitingForBackend);
   const running = Boolean(overview && overview.worker && overview.worker.running);
   const enabled = backends.filter((b) => b.enabled);
   const anyHealthy = enabled.some((b) => b.health && b.health.ok === true);
+  const anyFailed = enabled.some((b) => b.health && b.health.ok === false);
+  const nextRetryAt = Date.parse(overview?.worker?.nextRetryAt || '');
 
-  let label;
-  if (enabled.length === 0) label = 'No enabled backends';
-  else if (anyHealthy || running) label = 'Backend online';
-  else if (waiting) label = 'Waiting for backend';
-  else label = 'Backends unavailable';
+  let mode;
+  if (enabled.length === 0) mode = 'none';
+  else if (anyHealthy || running) mode = 'online';
+  else if (waiting) mode = 'waiting';
+  else if (anyFailed) mode = 'unavailable';
+  else mode = 'checking';
+
+  backendStatusMeta = {
+    mode,
+    waiting,
+    nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+  };
 
   const sig = JSON.stringify({
+    mode,
     waiting,
-    label,
     backends: enabled.map((b) => ({
       id: b.id, name: b.name, ok: b.health ? b.health.ok : null,
       error: b.health ? b.health.error : null,
       cooldownUntil: b.health ? b.health.cooldownUntil : null,
     })),
   });
-  if (sig === state.lastHeaderSig) return;
+  if (sig === state.lastHeaderSig) {
+    refreshHeaderBackendStatusText();
+    return;
+  }
   state.lastHeaderSig = sig;
 
   clear(backendStatusEl);
@@ -213,9 +289,10 @@ function updateHeaderStatus(overview) {
       }));
     }
   }
-  backendStatusEl.appendChild(h('span', { class: 'backend-status-label' }, label));
-  backendStatusEl.title = tooltipParts.length ? tooltipParts.join('\n') : label;
-  backendStatusEl.setAttribute('aria-label', `Backend status: ${label}`);
+  backendStatusLabelEl = h('span', { class: 'backend-status-label' });
+  backendStatusEl.appendChild(backendStatusLabelEl);
+  backendStatusTooltipBase = tooltipParts.join('\n');
+  refreshHeaderBackendStatusText();
 }
 
 function updateBanners(overview) {
@@ -355,9 +432,7 @@ function buildStatusTasks(overview) {
       stateRunning: false,
       taskText: `${queued} queued job${queued === 1 ? '' : 's'}`,
       modelText: backend ? `model ${backend.model || backend.name || 'auto'}` : '',
-      subtaskText: overview.worker.lastError
-        ? String(overview.worker.lastError)
-        : 'Jobs will start automatically when a backend is online',
+      subtaskText: waitingBackendSubtask(overview),
       meta: '',
       showProgress: false,
       percent: null,
@@ -467,6 +542,7 @@ function createStatusRow(task) {
 }
 
 function updateStatusBarRow(refs, task) {
+  refs.row.classList.toggle('is-warning', task.kind === 'waiting');
   refs.dot.className = `status-dot ${task.dotClass}`;
   refs.state.textContent = task.stateText;
   refs.state.classList.toggle('running', Boolean(task.stateRunning));
@@ -492,6 +568,7 @@ function updateStatusBar(overview) {
   if (!statusbarEl || !statusbarRowsEl) return;
   statusbarEl.hidden = false;
   const { tasks } = buildStatusTasks(overview);
+  statusbarEl.classList.toggle('is-warning', tasks.some((task) => task.kind === 'waiting'));
   const maxRows = 4;
   const visible = tasks.length > maxRows ? tasks.slice(0, maxRows - 1) : tasks;
   const overflow = tasks.length - visible.length;
@@ -526,6 +603,19 @@ function applyOverview() {
   updateBanners(overview);
   updateQueueBadge(overview);
   updateStatusBar(overview);
+}
+
+function updateLiveCountdowns() {
+  if (!state.authenticated || !state.overview) return;
+  refreshHeaderBackendStatusText();
+  const overview = state.overview;
+  if (!overview.worker || !overview.worker.waitingForBackend) return;
+  const refs = statusbarRowRefs.get('waiting');
+  if (!refs) return;
+  const text = waitingBackendSubtask(overview);
+  refs.subtaskEl.textContent = text;
+  refs.subtaskEl.title = overview.worker.lastError || text;
+  refs.subtaskEl.hidden = !text;
 }
 
 async function refreshOverview() {
@@ -638,6 +728,7 @@ window.addEventListener('hashchange', () => {
 });
 document.addEventListener('visibilitychange', onVisibilityChange);
 window.setInterval(pollTick, 1500);
+window.setInterval(updateLiveCountdowns, 1000);
 
 async function boot() {
   try {

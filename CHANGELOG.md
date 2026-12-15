@@ -2,6 +2,15 @@
 
 Versions follow semver.
 
+## 2.2.4
+
+- **Orange no-backend state with live retry countdown** — when no backend is available,
+  the header backend status pill and bottom status bar switch to an orange warning state
+  and show that backend availability is being rechecked with a per-second countdown to
+  the next retry (`No backend — rechecking in 8s`). The bottom waiting row reads
+  `No backend available — rechecking backend availability in 8s` and updates live from
+  `worker.nextRetryAt`; the header tooltip also includes the next-check countdown.
+
 ## 2.2.3
 
 - **Clearer Context mode descriptions** — Context mode select options now explain the

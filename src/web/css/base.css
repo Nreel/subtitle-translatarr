@@ -287,6 +287,16 @@ a:focus-visible {
   font-weight: 600;
 }
 
+.backend-status.is-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.backend-status.is-warning .backend-status-label {
+  color: var(--warning);
+}
+
 /* Banners */
 
 .banners {
@@ -813,6 +823,16 @@ input[type="radio"] {
 
 .statusbar[hidden] {
   display: none;
+}
+
+.statusbar.is-warning {
+  border-color: var(--warning-border);
+  background: color-mix(in srgb, var(--warning-bg) 55%, var(--surface));
+}
+
+.statusbar-row.is-warning .statusbar-state,
+.statusbar-row.is-warning .statusbar-subtask {
+  color: var(--warning);
 }
 
 .statusbar-main {

@@ -73,7 +73,9 @@ Setting: **Settings → Queue → Backend online check interval (seconds)**,
 - While jobs are waiting, the timer invalidates pool health and re-runs resolution at this
   interval. New jobs trigger an immediate attempt when queued.
 - `overview.worker.nextRetryAt` exposes the next check timestamp; the UI waiting banner
-  displays it, and waiting job messages include `checking again every Ns`.
+  displays it, and waiting job messages include `checking again every Ns`. While waiting,
+  the header backend pill and bottom status bar switch to an orange warning state and
+  show a per-second recheck countdown (for example `No backend — rechecking in 8s`).
 
 ## Backend configuration and model settings
 
