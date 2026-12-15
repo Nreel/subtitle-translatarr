@@ -251,40 +251,21 @@ function recheckLabel(targetMs, now = Date.now()) {
 function refreshHeaderBackendStatusText() {
   if (!backendStatusMeta || !backendStatusLabelEl) return;
   const { mode, nextRetryAt, nextHealthAt } = backendStatusMeta;
-  let label;
+  const label = mode === 'online' ? 'Backend online' : 'No backend currently online';
   let dynamicLine = '';
-  if (mode === 'online') {
-    label = 'Backend online';
-  } else if (mode === 'none') {
-    label = 'No enabled backends';
-    dynamicLine = 'Add an OpenAI-compatible backend in Settings → Backends.';
+  if (mode === 'none') {
+    dynamicLine = 'No translation backend configured. Add one in Settings → Backends.';
   } else if (mode === 'waiting') {
     const recheck = recheckLabel(nextRetryAt);
-    if (recheck.label) {
-      label = `No backend — ${recheck.label}`;
-      dynamicLine = recheck.line;
-    } else {
-      label = 'No backend — rechecking availability…';
-      dynamicLine = 'Rechecking backend availability…';
-    }
+    dynamicLine = recheck.label ? recheck.line : 'Rechecking backend availability…';
   } else if (mode === 'unavailable') {
     const recheck = recheckLabel(nextHealthAt);
-    if (recheck.label) {
-      label = `No backend — ${recheck.label}`;
-      dynamicLine = recheck.line;
-    } else {
-      label = 'No backend available';
-      dynamicLine = 'No backend is available; background checks will recheck automatically.';
-    }
-  } else {
+    dynamicLine = recheck.label
+      ? recheck.line
+      : 'No backend is available; background checks will recheck automatically.';
+  } else if (mode === 'checking') {
     const recheck = recheckLabel(nextHealthAt);
-    if (recheck.label) {
-      label = `Checking backend — next check ${recheck.label.replace('rechecking ', '')}`;
-      dynamicLine = recheck.line;
-    } else {
-      label = 'Checking backend…';
-      dynamicLine = 'Checking backend availability…';
-    }
+    dynamicLine = recheck.label ? recheck.line : 'Checking backend availability…';
   }
   backendStatusLabelEl.textContent = label;
   const warning = mode !== 'online';
@@ -341,7 +322,7 @@ function updateHeaderStatus(overview) {
       let statusText = 'not checked yet';
       if (ok === true) { cls = 'ok'; statusText = 'healthy'; }
       else if (ok === false) {
-        cls = waiting ? 'warn' : 'bad';
+        cls = 'warn';
         statusText = b.health && b.health.error ? `unreachable (${b.health.error})` : 'unreachable';
       }
       if (b.health && b.health.cooldownUntil) statusText += `, cooling down until ${formatDate(b.health.cooldownUntil)}`;
