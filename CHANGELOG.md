@@ -2,6 +2,14 @@
 
 Versions follow semver.
 
+## 2.2.7
+
+- **Grey static header backend state** — the top-right backend pill is now grey with a
+  grey dot and static `No backend currently available` text when no enabled backend is
+  healthy (no countdown or orange warning there). The orange bottom status bar keeps the
+  live `Scanning for backend in Ns` countdown; the header tooltip explains that
+  background availability checks run automatically.
+
 ## 2.2.6
 
 - **Simpler header backend state** — the top-right backend pill now just reads

@@ -236,40 +236,18 @@ function idleBackendSubtask(overview, now = Date.now()) {
   return 'Checking backend availability…';
 }
 
-function recheckLabel(targetMs, now = Date.now()) {
-  if (!Number.isFinite(targetMs)) return { label: null, line: '' };
-  const countdown = formatRetryCountdown(targetMs, now);
-  if (countdown === 'now') {
-    return { label: 'rechecking now…', line: 'Rechecking backend availability now…' };
-  }
-  return {
-    label: `rechecking in ${countdown}`,
-    line: `Rechecking backend availability in ${countdown}`,
-  };
-}
-
 function refreshHeaderBackendStatusText() {
   if (!backendStatusMeta || !backendStatusLabelEl) return;
-  const { mode, nextRetryAt, nextHealthAt } = backendStatusMeta;
-  const label = mode === 'online' ? 'Backend online' : 'No backend currently online';
+  const { mode } = backendStatusMeta;
+  const label = mode === 'online' ? 'Backend online' : 'No backend currently available';
   let dynamicLine = '';
   if (mode === 'none') {
     dynamicLine = 'No translation backend configured. Add one in Settings → Backends.';
-  } else if (mode === 'waiting') {
-    const recheck = recheckLabel(nextRetryAt);
-    dynamicLine = recheck.label ? recheck.line : 'Rechecking backend availability…';
-  } else if (mode === 'unavailable') {
-    const recheck = recheckLabel(nextHealthAt);
-    dynamicLine = recheck.label
-      ? recheck.line
-      : 'No backend is available; background checks will recheck automatically.';
-  } else if (mode === 'checking') {
-    const recheck = recheckLabel(nextHealthAt);
-    dynamicLine = recheck.label ? recheck.line : 'Checking backend availability…';
+  } else if (mode !== 'online') {
+    dynamicLine = 'No backend is available; background availability checks recheck automatically.';
   }
   backendStatusLabelEl.textContent = label;
-  const warning = mode !== 'online';
-  backendStatusEl.classList.toggle('is-warning', warning);
+  backendStatusEl.classList.remove('is-warning');
   const tooltip = [backendStatusTooltipBase, dynamicLine].filter(Boolean).join('\n') || label;
   backendStatusEl.title = tooltip;
   backendStatusEl.setAttribute('aria-label', `Backend status: ${label}${dynamicLine ? `. ${dynamicLine}.` : ''}`);
@@ -289,12 +267,7 @@ function updateHeaderStatus(overview) {
   else if (snap.failed) mode = 'unavailable';
   else mode = 'checking';
 
-  backendStatusMeta = {
-    mode,
-    waiting,
-    nextRetryAt: Number.isFinite(snap.workerNextAt) ? snap.workerNextAt : null,
-    nextHealthAt: Number.isFinite(snap.healthNextAt) ? snap.healthNextAt : null,
-  };
+  backendStatusMeta = { mode };
 
   const sig = JSON.stringify({
     mode,
@@ -322,7 +295,7 @@ function updateHeaderStatus(overview) {
       let statusText = 'not checked yet';
       if (ok === true) { cls = 'ok'; statusText = 'healthy'; }
       else if (ok === false) {
-        cls = 'warn';
+        cls = mode === 'online' ? 'bad' : 'unknown';
         statusText = b.health && b.health.error ? `unreachable (${b.health.error})` : 'unreachable';
       }
       if (b.health && b.health.cooldownUntil) statusText += `, cooling down until ${formatDate(b.health.cooldownUntil)}`;
@@ -667,7 +640,6 @@ function applyOverview() {
 
 function updateLiveCountdowns() {
   if (!state.authenticated || !state.overview) return;
-  refreshHeaderBackendStatusText();
   const overview = state.overview;
   if (overview.worker && overview.worker.waitingForBackend) {
     const refs = statusbarRowRefs.get('waiting');

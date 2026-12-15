@@ -287,16 +287,6 @@ a:focus-visible {
   font-weight: 600;
 }
 
-.backend-status.is-warning {
-  border-color: var(--warning-border);
-  background: var(--warning-bg);
-  color: var(--warning);
-}
-
-.backend-status.is-warning .backend-status-label {
-  color: var(--warning);
-}
-
 /* Banners */
 
 .banners {
