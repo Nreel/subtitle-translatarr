@@ -817,7 +817,7 @@ input[type="radio"] {
 
 .statusbar.is-warning {
   border-color: var(--warning-border);
-  background: color-mix(in srgb, var(--warning-bg) 55%, var(--surface));
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
 }
 
 .statusbar-row.is-warning .statusbar-state,

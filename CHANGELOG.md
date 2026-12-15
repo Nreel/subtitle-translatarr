@@ -2,6 +2,13 @@
 
 Versions follow semver.
 
+## 2.2.8
+
+- **Opaque bottom status bar** — the orange warning state background is now fully opaque
+  (`color-mix(in srgb, var(--warning) 14%, var(--surface))` instead of blending the
+  translucent warning background), so the state bar text stays readable when title cards
+  or posters scroll behind it.
+
 ## 2.2.7
 
 - **Grey static header backend state** — the top-right backend pill is now grey with a
