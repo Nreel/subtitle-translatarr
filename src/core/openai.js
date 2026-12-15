@@ -5,15 +5,15 @@
  * `/models` and `/chat/completions` endpoints under a configurable base path
  * (default `https://api.openai.com/v1`, or a self-hosted endpoint).
  *
- * It reuses the translation pipeline of LMStudioClient, but requests go to the
+ * It reuses the translation pipeline of OpenAICompatibleClient, but requests go to the
  * normalised base URL directly (the base already carries `/v1` or a custom
- * path), model discovery never probes LM Studio's own `/api/v1/models`
- * catalogue, and requests carry `Authorization: Bearer <key>` when a key is
+ * path), model discovery only uses OpenAI-style `/models` (no optional server
+ * catalogue), and requests carry `Authorization: Bearer <key>` when a key is
  * configured. Some OpenAI models reject `max_tokens` or a custom `temperature`;
  * the chat retry loop adapts to those 400 responses.
  */
 
-const { LMStudioClient } = require('./lmstudio');
+const { OpenAICompatibleClient } = require('./openai-compatible');
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
@@ -63,8 +63,8 @@ function normalizeOpenAIBaseUrl(value) {
   return `${url.protocol}//${url.hostname}${port ? `:${port}` : ''}${pathname}`;
 }
 
-class OpenAIClient extends LMStudioClient {
-  /** @param {ConstructorParameters<typeof LMStudioClient>[0]} options */
+class OpenAIClient extends OpenAICompatibleClient {
+  /** @param {ConstructorParameters<typeof OpenAICompatibleClient>[0]} options */
   constructor({ baseUrl, ...options } = {}) {
     super({
       ...options,
@@ -74,7 +74,7 @@ class OpenAIClient extends LMStudioClient {
       label: options.label ?? 'OpenAI-compatible',
     });
     this.baseUrl = normalizeOpenAIBaseUrl(baseUrl);
-    // Single-model OpenAI-compatible servers (llama.cpp, LM Studio, PolyStrata)
+    // Single-model OpenAI-compatible servers (llama.cpp, PolyStrata)
     // queue concurrent chat requests and warn about it; serialize batches by
     // default. Callers with true parallel capacity can pass sequential: false.
     this.sequential = typeof options.sequential === 'boolean'

@@ -9,7 +9,7 @@
  */
 
 const { OpenAIClient, normalizeOpenAIBaseUrl } = require('./openai');
-const { LMStudioClient, normalizeReasoning, CONTEXT_MODES } = require('./lmstudio');
+const { OpenAICompatibleClient, normalizeReasoning, CONTEXT_MODES } = require('./openai-compatible');
 
 const BACKEND_FIELDS = [
   'id',
@@ -27,6 +27,7 @@ const BACKEND_FIELDS = [
   'frequencyPenalty',
   'seed',
   'extraJson',
+  'systemPrompt',
   'reasoning',
   'contextTokens',
   'maxLines',
@@ -68,6 +69,11 @@ function clampNullableNumber(value, min, max) {
 
 function trimmedString(value) {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeSystemPrompt(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\r\n?/g, '\n').trim().slice(0, 12000);
 }
 
 function isPlainObject(value) {
@@ -121,6 +127,7 @@ function normalizeBackend(value, index = 0, { existing } = {}) {
     frequencyPenalty: clampNullableNumber(source.frequencyPenalty, -2, 2),
     seed: clampNullableInt(source.seed, 0, 2147483647),
     extraJson: extra,
+    systemPrompt: normalizeSystemPrompt(source.systemPrompt),
     reasoning: normalizeReasoning(source.reasoning),
     contextTokens: clampNullableInt(source.contextTokens, 1024, 1_000_000),
     maxLines: clampInt(source.maxLines, 1, 50, 12),
@@ -189,6 +196,7 @@ function buildClient(backend, { forContext = false, contextSettings = {}, model 
     frequencyPenalty: useContext ? settings.frequencyPenalty ?? null : source.frequencyPenalty ?? null,
     seed: useContext ? settings.seed ?? null : source.seed ?? null,
     extraJson: useContext ? (typeof settings.extraJson === 'string' ? settings.extraJson : '') : source.extraJson || '',
+    systemPrompt: source.systemPrompt || '',
     reasoning: useContext ? normalizeReasoning(settings.reasoning) : normalizeReasoning(source.reasoning),
     contextLength: source.contextTokens ?? null,
     maxLines: source.maxLines,
@@ -240,7 +248,7 @@ async function probeBackend(backend, { fetchImpl, signal, timeoutMs = 8000, clie
     const configured = typeof source.model === 'string' && source.model.trim() ? source.model.trim() : null;
     let model = configured;
     if (!model) {
-      const picked = LMStudioClient.pickModel(models, null);
+      const picked = OpenAICompatibleClient.pickModel(models, null);
       model = picked?.id ?? null;
     }
     if (!model) {
@@ -282,6 +290,7 @@ function fingerprintFor(backend) {
     backend.frequencyPenalty,
     backend.seed,
     backend.extraJson,
+    backend.systemPrompt,
     backend.reasoning,
     backend.contextTokens,
     backend.maxLines,

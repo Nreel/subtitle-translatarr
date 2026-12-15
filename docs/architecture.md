@@ -24,7 +24,7 @@ flowchart LR
   Worker --> Pool
   Worker --> Loader[TrackLoader / ffmpeg]
   Worker --> Pipeline[Translation pipeline]
-  Pipeline --> Client[OpenAIClient / LMStudioClient]
+  Pipeline --> Client[OpenAIClient]
   Client --> Models[OpenAI-compatible backends]
   Queue --> State[(state.json)]
   App -. settings .-> Settings[(settings.json)]
@@ -75,8 +75,8 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 | `src/core/auth.js` | scrypt password hashing/verification, HMAC session tokens, cookie parsing/serialization. |
 | `src/core/queue.js` | Job model, enqueue/dedupe/replace, waiting/start/requeue/cancel/remove/finish, progress and live preview view. |
 | `src/core/backends.js` | OpenAI-compatible backend schema (`normalizeBackends`, per-backend context settings), probing, health cache/cooldown, priority failover, `buildClient`. |
-| `src/core/lmstudio.js` | OpenAI-compatible chat client core: request/retry/streaming-off chat, number-keyed JSON translation protocol, guards, context modes, batching limits, context generation, sampling/thinking/extra JSON. |
-| `src/core/openai.js` | Base URL normalization and `OpenAIClient` specialization (direct base path, Bearer key, sequential requests). |
+| `src/core/openai-compatible.js` | OpenAI-compatible chat client core: request/retry/streaming-off chat, editable system-prompt templates, number-keyed JSON translation protocol, guards, context modes, batching limits, context generation, sampling/thinking/extra JSON. |
+| `src/core/openai.js` | Base URL normalization and `OpenAIClient` specialization over `OpenAICompatibleClient` (direct base path, Bearer key, sequential requests). |
 | `src/core/model-presets.js` | Model-specific sampling presets (Gemma 4) and task defaults; public serialized preset list for the browser. |
 | `src/core/worker.js` | Single-job execution loop, backend failover/requeue, context/translation job execution, live progress relay, Bazarr scan trigger. |
 | `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |

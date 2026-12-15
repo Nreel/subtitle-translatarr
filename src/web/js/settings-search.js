@@ -124,6 +124,13 @@ const BACKEND_MODEL_FIELDS = [
     description: 'Extra request-body fields merged into chat completions requests for provider-specific options.',
     keywords: ['json', 'extra', 'min_p', 'repetition_penalty', 'custom', 'parameters'],
   },
+  {
+    field: 'systemPrompt',
+    label: 'System prompt',
+    description: 'Editable translation system-prompt template with {{source}}, {{target}} and {{context}} placeholders.',
+    keywords: ['prompt', 'system', 'instruction', 'template', 'context', 'placeholder', 'translate', 'customize', 'message'],
+    tab: 'translation',
+  },
 ];
 
 function normalizeText(value) {
@@ -441,6 +448,7 @@ function buildBackendEntries(entries) {
       const group = `${displayName} · ${tabLabel}`;
       const panelSelector = `${cardSelector} [data-model-panel="${tabId}"]`;
       for (const fieldDef of BACKEND_MODEL_FIELDS) {
+        if (fieldDef.tab && fieldDef.tab !== tabId) continue;
         entries.push(makeEntry({
           id: `backend.${uid}.${tabId}.${fieldDef.field}`,
           section: 'backends',

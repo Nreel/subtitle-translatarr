@@ -1,13 +1,11 @@
 'use strict';
 
 /**
- * LM Studio client: talks to the local OpenAI-compatible server LM Studio
- * exposes when its developer server is on.
+ * OpenAI-compatible chat client core: talks to any server exposing the
+ * OpenAI-style `/models` and `/chat/completions` endpoints.
  *
- * Two endpoints matter:
- *   GET /v1/models      - loaded models (OpenAI shape); this is what we translate with
- *   GET /api/v1/models  - LM Studio's own catalogue: display names, quantisation,
- *                         context length and which models are loaded right now
+ * Optionally, a server catalogue endpoint (`/api/v1/models`) can enrich the
+ * model list with display names, quantisation, context length and load state.
  *
  * Local chat models do not reliably honour a "return N lines" contract:
  * measured against translate-gemma-4-sub-e4b they renumber replies
@@ -48,10 +46,9 @@ const REASONING_CHOICES = ['off', 'low', 'default'];
 const REASONING_EFFORT = { off: 'none', low: 'low', default: undefined };
 
 /**
- * Translate the UI choice into the value this server accepts. LM Studio's own
- * catalogue advertises `off`/`on` (Gemma4 defaults to `on`), while OpenAI-style
- * proxies use `none`/`low`; sending a value the server does not list is silently
- * ignored, which leaves the model thinking.
+ * Translate the UI choice into the value this server accepts. Some catalogues
+ * advertise `off`/`on`, while OpenAI-style proxies use `none`/`low`; sending a
+ * value the server does not list is silently ignored, which leaves the model thinking.
  */
 function reasoningValue(choice, options) {
   const allowed = options ?? [];
@@ -131,10 +128,10 @@ function parseExtraParams(value) {
   return { params: Object.fromEntries(entries), error: null };
 }
 
-class LMStudioError extends Error {
+class OpenAICompatibleError extends Error {
   constructor(message, { status = null, retryable = false, url = null, contextOverflow = false } = {}) {
     super(message);
-    this.name = 'LMStudioError';
+    this.name = 'OpenAICompatibleError';
     this.status = status;
     this.retryable = retryable;
     this.url = url;
@@ -142,7 +139,7 @@ class LMStudioError extends Error {
   }
 }
 
-/** llama.cpp/LM Studio refuse a request whose prompt plus reply budget passes the context window. */
+/** OpenAI-compatible servers refuse a request whose prompt plus reply budget passes the context window. */
 const CONTEXT_OVERFLOW_PATTERN = /context size has been exceeded|context window|exceed\w*\s*(the\s+)?context/i;
 
 /** Normalise a user-entered server address: accept bare host:port or /v1 paths. */
@@ -261,23 +258,41 @@ const MIN_REPLY_TOKENS = 64;
 const ECHO_RETRY_BUMP = 0.3;
 
 /**
- * The JSON request/reply contract, in one compact paragraph. Measured on
- * translate-gemma-4-sub-e4b: the same rules spread over several sentences
- * ("You are a professional subtitle translator…", examples on their own line)
- * made the model write a thinking essay and run out of tokens before answering;
- * this wording answers in JSON directly.
+ * Default translation system-prompt template. Placeholders:
+ *   {{source}}  - source language name, or "the source language"
+ *   {{target}}  - target language name, or "the target language"
+ *   {{context}} - formatted translation brief/glossary/style block (empty when none)
+ *
+ * The wording is compact on purpose: measured on translate-gemma-4-sub-e4b, the
+ * same rules spread over several sentences made the model write a thinking
+ * essay and run out of tokens before answering; this wording answers in JSON
+ * directly.
  */
-function jsonPrompt(sourceName, targetName, context) {
+const DEFAULT_SYSTEM_PROMPT = `Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, tone and style;`
+  + ' do not censor; keep line breaks inside a line as they are.'
+  + ' The user message is JSON: "history" is already-translated context to match (do not re-translate it),'
+  + ' "lines" are the lines to translate now, each with number "n" and "text".'
+  + ' Translate each line on its own; never move words between lines.'
+  + ' Answer with ONLY a JSON object mapping every number to its translation, e.g. {"1":"...","2":"..."} - nothing else.'
+  + '\n{{context}}';
+
+const CONTEXT_BRIEF_LABEL = 'Translation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):';
+
+/** Expand a system-prompt template (or the built-in default) for one request. */
+function renderSystemPrompt(template, { sourceName, targetName, context } = {}) {
+  const base = typeof template === 'string' && template.trim() ? template.trim() : DEFAULT_SYSTEM_PROMPT;
   const from = sourceName ?? 'the source language';
-  const prompt = `Translate each subtitle line from ${from} to ${targetName}. Preserve meaning, tone and style;`
-    + ' do not censor; keep line breaks inside a line as they are.'
-    + ' The user message is JSON: "history" is already-translated context to match (do not re-translate it),'
-    + ' "lines" are the lines to translate now, each with number "n" and "text".'
-    + ' Translate each line on its own; never move words between lines.'
-    + ' Answer with ONLY a JSON object mapping every number to its translation, e.g. {"1":"...","2":"..."} - nothing else.';
-  return context
-    ? `${prompt}\nTranslation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):\n${context}`
-    : prompt;
+  const to = targetName ?? 'the target language';
+  const brief = context ? `${CONTEXT_BRIEF_LABEL}\n${context}` : '';
+  return base
+    .replace(/\{\{\s*source\s*\}\}/gi, () => from)
+    .replace(/\{\{\s*target\s*\}\}/gi, () => to)
+    .replace(/\{\{\s*context\s*\}\}/gi, () => brief)
+    .trim();
+}
+
+function jsonPrompt(sourceName, targetName, context, template = '') {
+  return renderSystemPrompt(template, { sourceName, targetName, context });
 }
 
 /** The plain-text fallback: numbered lines in, numbered lines out. */
@@ -636,7 +651,7 @@ function draftIsEmpty(draft) {
     && draft.characters.length === 0 && draft.glossary.length === 0 && draft.noTranslate.length === 0;
 }
 
-class LMStudioClient {
+class OpenAICompatibleClient {
   /**
    * @param {{baseUrl:string, model:string, fetch?:typeof fetch, timeout?:number,
    *   contextMode?:'system'|'window'|'none', temperature?:number,
@@ -645,6 +660,7 @@ class LMStudioClient {
    *   extraJson?:string|object,
    *   reasoning?:'off'|'low'|'default', reasoningOptions?:string[], historyLines?:number,
    *   contextLength?:number|null, parallel?:number|null, label?:string,
+   *   systemPrompt?:string,
    *   apiKey?:string|null, apiPrefix?:string, catalogue?:boolean, sequential?:boolean}} options
    */
   constructor({
@@ -668,7 +684,8 @@ class LMStudioClient {
     contextLength = null,
     parallel = null,
     maxLines = 12,
-    label = 'LM Studio',
+    systemPrompt = '',
+    label = 'OpenAI-compatible',
     apiKey = '',
     apiPrefix = '/v1',
     catalogue = true,
@@ -706,18 +723,20 @@ class LMStudioClient {
     this.historyLines = Number.isFinite(historyCount) ? Math.max(0, Math.floor(historyCount)) : 12;
     this.contextLength = contextLength;
     this.parallel = Number.isInteger(parallel) && parallel > 1 ? parallel : 1;
+    this.systemPrompt = typeof systemPrompt === 'string'
+      ? systemPrompt.replace(/\r\n?/g, '\n').trim()
+      : '';
     // A translation model drifts past its numbering on long batches; keep batches short.
     this.maxLines = Math.max(1, Math.min(50, Math.round(maxLines ?? 12)));
     this.label = label;
-    // One batch at a time. LM Studio hands every parallel slot the same model
-    // weights; three batches in flight thrash generation on a CPU (measured on
-    // this machine: each stalled past two minutes while one batch finished in
-    // ten seconds), and continuity history needs batches in order anyway.
+    // One batch at a time. Single-model local servers share the same model
+    // weights across slots; parallel batches thrash generation, and continuity
+    // history needs batches in order anyway.
     this.sequential = typeof sequential === 'boolean' ? sequential : true;
   }
 
   async request(path, { method = 'GET', body, signal, timeout = this.timeout } = {}) {
-    if (!this.baseUrl) throw new LMStudioError(`No ${this.label} server URL set`, { url: null });
+    if (!this.baseUrl) throw new OpenAICompatibleError(`No ${this.label} server URL set`, { url: null });
     if (signal?.aborted) throw new Error('cancelled');
 
     const url = `${this.baseUrl}${path}`;
@@ -745,7 +764,7 @@ class LMStudioClient {
           : detail?.message || detail?.error?.message || (typeof detail?.error === 'string' ? detail.error : null);
         const overflow = CONTEXT_OVERFLOW_PATTERN.test(String(message ?? ''));
         const structuredIncomplete = STRUCTURED_OUTPUT_PATTERN.test(String(message ?? ''));
-        throw new LMStudioError(
+        throw new OpenAICompatibleError(
           `${this.label} returned ${response.status}${message ? `: ${String(message).slice(0, 200)}` : ''}`,
           {
             status: response.status,
@@ -760,26 +779,26 @@ class LMStudioClient {
       const { parsed, value } = await readJson(response);
       if (signal?.aborted) throw new Error('cancelled');
       if (!parsed) {
-        throw new LMStudioError(`${this.label} returned an unreadable response`, {
+        throw new OpenAICompatibleError(`${this.label} returned an unreadable response`, {
           status: response.status,
           url: this.baseUrl,
         });
       }
       return value;
     } catch (error) {
-      if (error instanceof LMStudioError) throw error;
+      if (error instanceof OpenAICompatibleError) throw error;
       if (signal?.aborted) throw new Error('cancelled');
       if (controller.signal.aborted) {
-        throw new LMStudioError(`${this.label} request timed out`, { retryable: true, url: this.baseUrl });
+        throw new OpenAICompatibleError(`${this.label} request timed out`, { retryable: true, url: this.baseUrl });
       }
-      throw new LMStudioError(`Cannot reach ${this.label} at ${this.baseUrl} (${error.message})`, { retryable: true, url: this.baseUrl });
+      throw new OpenAICompatibleError(`Cannot reach ${this.label} at ${this.baseUrl} (${error.message})`, { retryable: true, url: this.baseUrl });
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
     }
   }
 
-  /** Models this server can chat with, enriched with LM Studio's own metadata. */
+  /** Models this server can chat with, optionally enriched with catalogue metadata. */
   async listModels({ signal, timeout = 20_000 } = {}) {
     const data = await this.request(`${this.apiPrefix}/models`, { signal, timeout });
     const entries = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
@@ -857,8 +876,8 @@ class LMStudioClient {
    * numbering on long batches, so both limits stay tight.
    */
   batchLimits({ context = '', history = [] } = {}) {
-    const prompt = LMStudioClient.promptTokens([
-      { content: jsonPrompt('', '', context) },
+    const prompt = OpenAICompatibleClient.promptTokens([
+      { content: jsonPrompt('', '', context, this.systemPrompt) },
       { content: jsonUserContent([], history) },
     ]);
     // A line is charged at its worst: 320 bytes in the prompt, about the same
@@ -871,14 +890,14 @@ class LMStudioClient {
 
   async chat(messages, { maxTokens, responseFormat, temperature, signal } = {}) {
     if (this.extraJsonError) {
-      throw new LMStudioError(this.extraJsonError, { url: this.baseUrl });
+      throw new OpenAICompatibleError(this.extraJsonError, { url: this.baseUrl });
     }
     // Never ask for more than the window has left after the prompt: llama.cpp
     // refuses the whole request ("Context size has been exceeded") instead of
     // truncating it, and a refused batch costs the full prefill again.
-    const room = this.slotTokens() - LMStudioClient.promptTokens(messages) - REPLY_RESERVE;
+    const room = this.slotTokens() - OpenAICompatibleClient.promptTokens(messages) - REPLY_RESERVE;
     if (room < 1) {
-      throw new LMStudioError(`${this.label} context window is too small for this request`, {
+      throw new OpenAICompatibleError(`${this.label} context window is too small for this request`, {
         url: this.baseUrl,
         contextOverflow: true,
       });
@@ -923,7 +942,7 @@ class LMStudioClient {
         const json = await this.request(`${this.apiPrefix}/chat/completions`, { method: 'POST', body, signal });
         const choice = json?.choices?.[0];
         if (!choice?.message) {
-          throw new LMStudioError(`${this.label} returned an unexpected response`, { url: this.baseUrl });
+          throw new OpenAICompatibleError(`${this.label} returned an unexpected response`, { url: this.baseUrl });
         }
         const message = choice.message;
         // Servers in thinking mode can leave "content" empty and answer only in
@@ -986,7 +1005,7 @@ class LMStudioClient {
           }
         }
         if (samplingRejected) continue;
-        if (error?.name === 'LMStudioError' && error.retryable
+        if (error?.name === 'OpenAICompatibleError' && error.retryable
           && !STRUCTURED_OUTPUT_PATTERN.test(String(error.message ?? ''))
           && failures + 1 < 3 && !signal?.aborted) {
           failures += 1;
@@ -1005,8 +1024,8 @@ class LMStudioClient {
    * the grammar.
    */
   async generateContext({ texts, targetLang, targetName, sourceLang, sourceName, metadata = null, signal } = {}) {
-    if (!this.baseUrl) throw new LMStudioError(`No ${this.label} server URL set`);
-    if (!this.model) throw new LMStudioError(`No ${this.label} model selected`);
+    if (!this.baseUrl) throw new OpenAICompatibleError(`No ${this.label} server URL set`);
+    if (!this.model) throw new OpenAICompatibleError(`No ${this.label} model selected`);
     const lines = Array.isArray(texts)
       ? texts.map((text) => String(text ?? '').trim()).filter(Boolean)
       : [];
@@ -1059,18 +1078,18 @@ class LMStudioClient {
       }
     }
     if (!reply) {
-      if (lastError instanceof LMStudioError) throw lastError;
+      if (lastError instanceof OpenAICompatibleError) throw lastError;
       const detail = lastError && lastError.message ? `: ${lastError.message}` : '';
-      throw new LMStudioError(
+      throw new OpenAICompatibleError(
         `${this.label} could not generate a context profile${detail || ' (accepted neither JSON schema, json_object nor plain JSON)'}`,
         { url: this.baseUrl },
       );
     }
     const object = pickDraftObject(reply.content);
-    if (!object) throw new LMStudioError(`${this.label} returned an unusable context draft`, { url: this.baseUrl });
+    if (!object) throw new OpenAICompatibleError(`${this.label} returned an unusable context draft`, { url: this.baseUrl });
     const draft = normalizeDraftObject(object);
     if (draftIsEmpty(draft)) {
-      throw new LMStudioError(`${this.label} returned an empty context draft`, { url: this.baseUrl });
+      throw new OpenAICompatibleError(`${this.label} returned an empty context draft`, { url: this.baseUrl });
     }
     return draft;
   }
@@ -1100,7 +1119,7 @@ class LMStudioClient {
 
     const useContext = this.contextMode !== 'none' ? context : null;
     return [
-      { role: 'system', content: jsonPrompt(sourceName, languageName, useContext) },
+      { role: 'system', content: jsonPrompt(sourceName, languageName, useContext, this.systemPrompt) },
       { role: 'user', content: jsonUserContent(lines, history) },
     ];
   }
@@ -1132,7 +1151,7 @@ class LMStudioClient {
         if (!shapeRejected && !invalidStructuredReply) throw error;
       }
     }
-    throw new LMStudioError(`${this.label} accepted neither a JSON nor a plain-text reply shape`);
+    throw new OpenAICompatibleError(`${this.label} accepted neither a JSON nor a plain-text reply shape`);
   }
 
   /**
@@ -1149,8 +1168,8 @@ class LMStudioClient {
    *   history?: Array<{source:string,target:string}>, sourceName?:string|null, targetName?:string, signal?:AbortSignal}} options
    */
   async translate({ texts, targetLang, sourceLang, context, history, sourceName, targetName, signal }) {
-    if (!this.baseUrl) throw new LMStudioError(`No ${this.label} server URL set`);
-    if (!this.model) throw new LMStudioError(`No ${this.label} model selected`);
+    if (!this.baseUrl) throw new OpenAICompatibleError(`No ${this.label} server URL set`);
+    if (!this.model) throw new OpenAICompatibleError(`No ${this.label} model selected`);
     const languageName = targetName ?? targetLang;
     const name = sourceName ?? null;
 
@@ -1176,7 +1195,7 @@ class LMStudioClient {
       // not fit the context window is split before anything is sent: llama.cpp
       // refuses the whole request rather than shortening it, and a refused
       // batch costs the full prefill again.
-      const prompt = LMStudioClient.promptTokens(this.buildMessages({
+      const prompt = OpenAICompatibleClient.promptTokens(this.buildMessages({
         lines, history: batchHistory, languageName, sourceName: name, context, format: this.replyFormat,
       }));
       const room = this.slotTokens() - prompt - REPLY_RESERVE;
@@ -1255,7 +1274,7 @@ class LMStudioClient {
       if (missing.length === 0) return;
       if (indices.length === 1) {
         const preview = String(texts[indices[0]] ?? '').slice(0, 60);
-        throw new LMStudioError(`${this.label} could not translate one line: "${preview}" (it kept echoing the source or answering without the JSON object)`);
+        throw new OpenAICompatibleError(`${this.label} could not translate one line: "${preview}" (it kept echoing the source or answering without the JSON object)`);
       }
       if (missing.length === indices.length) {
         const mid = Math.ceil(indices.length / 2);
@@ -1272,8 +1291,8 @@ class LMStudioClient {
 }
 
 /**
- * Find a reachable LM Studio server: the saved URL first when set, then the
- * standard localhost ports. Returns the first that answers /v1/models.
+ * Find a reachable OpenAI-compatible server: the saved URL first when set, then
+ * the standard localhost ports. Returns the first that answers /v1/models.
  */
 async function detectServer({ baseUrl = null, candidates = CANDIDATES, signal, timeout = 2_500 } = {}) {
   const savedNormalized = normalizeBaseUrl(baseUrl);
@@ -1287,7 +1306,7 @@ async function detectServer({ baseUrl = null, candidates = CANDIDATES, signal, t
       attempts.push({ url, ok: false, error: 'not a valid server address' });
       continue;
     }
-    const client = new LMStudioClient({ baseUrl: normalized, timeout });
+    const client = new OpenAICompatibleClient({ baseUrl: normalized, timeout });
     try {
       const { models } = await client.listModels({ signal, timeout });
       attempts.push({ url: normalized, ok: true, models });
@@ -1302,13 +1321,15 @@ async function detectServer({ baseUrl = null, candidates = CANDIDATES, signal, t
     baseUrl: null,
     models: [],
     attempts,
-    error: `No LM Studio server answered on ${ordered.join(', ')} - start the server from LM Studio's Developer tab (lms server start)`,
+    error: `No OpenAI-compatible server answered on ${ordered.join(', ')} - check the server URL and that its API is running`,
   };
 }
 
 module.exports = {
-  LMStudioClient,
-  LMStudioError,
+  OpenAICompatibleClient,
+  OpenAICompatibleError,
+  DEFAULT_SYSTEM_PROMPT,
+  renderSystemPrompt,
   detectServer,
   parsePartial,
   parseReply,

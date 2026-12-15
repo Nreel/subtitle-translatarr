@@ -9,6 +9,16 @@ Versions follow semver.
   `Translation jobs`, and `Context jobs`. The `Errors` category shows error/failed events
   (including webhook errors) and failed jobs, with `Error type` narrowing to error event
   types or `Failed jobs`; job categories expose status filtering.
+- **Editable per-backend translation system prompt** — each backend's **Translation** tab
+  now displays the full system prompt template with an editable textarea, **Reset to
+  default**, placeholder guide and **How to edit the system prompt** explanation.
+  Placeholders `{{source}}`, `{{target}}` and `{{context}}` expand per request; empty or
+  unchanged values use the built-in default exposed as `promptDefaults.systemPrompt`.
+  Settings search indexes the field. Docs cover the template and guards.
+- **OpenAI-compatible naming cleanup** — removed legacy client branding from the client
+  module, classes, tests, UI placeholders/help text and docs; the client core is now
+  `src/core/openai-compatible.js` (`OpenAICompatibleClient`/`OpenAICompatibleError`) with
+  `OpenAIClient` extending it, and test helpers use `mock-openai-compatible.js`.
 
 ## 2.4.0
 
@@ -361,7 +371,7 @@ Sonarr/Radarr/Bazarr webhooks.
   result from each provider is auto-selected and any combination of results can be
   selected. Generation fetches every selected result, merges them into one combined
   metadata record, samples subtitle lines from the selected tracks, and produces the
-  context profile with LM Studio or an OpenAI-compatible endpoint. Per-provider errors
+  context profile with an OpenAI-compatible endpoint. Per-provider errors
   are reported as non-blocking warnings; generation fails only when every selected
   source failed.
   - **AniList** — anime/manga database; synopsis, genres, tags, characters with
@@ -427,7 +437,7 @@ Sonarr/Radarr/Bazarr webhooks.
   are preserved), and **Apply model preset** applies it explicitly. **Translation preset**
   becomes model-aware (Gemma 4 preset for Gemma 4, generic 0.2/0.95 otherwise). The
   OpenAI-compatible panel gained the missing `openaiTopK` field/setting (0–1000 integer,
-  sent as a provider extension and auto-stripped if rejected), and the LM Studio
+  sent as a provider extension and auto-stripped if rejected), and the OpenAI-compatible
   temperature menu gained `1`. In live Season 03 testing, temperature 0.2 caused a
   Gemma 4 token-loop degeneration during long context JSON; the official configuration
   completed in seconds.
@@ -449,9 +459,9 @@ Sonarr/Radarr/Bazarr webhooks.
   `test/language-profile.test.js`). Other steps renumbered: Engine 2, Tracks 3, Context 4,
   Output 5, Format 6.
 - **Max concurrent requests to model (default 1).** New Step 2 setting (`modelConcurrency`,
-  1–8, default 1) controls how many translation batches an LM Studio or OpenAI-compatible
+  1–8, default 1) controls how many translation batches an OpenAI-compatible
   model receives at once. System/ignore-context modes previously sent up to 3 concurrent
-  batches, making single-model servers (PolyStrata, llama.cpp, LM Studio) queue requests
+  batches, making single-model servers (PolyStrata, llama.cpp) queue requests
   and warn; continuity-window mode stays serial to preserve history order. OpenAI-compatible
   clients also serialize by default; invalid-JSON 502 replies from gateways enforcing
   `response_format` now degrade the reply shape immediately (JSON schema → JSON object →
@@ -488,7 +498,7 @@ Sonarr/Radarr/Bazarr webhooks.
   `metadataProvider` is migrated on load and the singular key is removed from the
   settings keys/sanitizer), alongside `metadataTitle`, `metadataYear`, `metadataSeason`,
   `metadataEpisode`, `metadataKind` (`auto`/`series`/`movie`/`anime`), `metadataEngine`
-  (`lmstudio`/`openai`), `metadataCredentialStatus` and the encrypted/plain
+  (`openai`), `metadataCredentialStatus` and the encrypted/plain
   `metadataCredentials` map. Credentials are stored per provider, encrypted through the
   OS credential store when available (plain fallback otherwise); only the per-provider
   "saved" status is exposed to the renderer, never raw values.
@@ -512,8 +522,7 @@ Sonarr/Radarr/Bazarr webhooks.
   subtitle lines and is told to prioritize characters (gender, role/position,
   relationships and forms of address, speech style/register) and keep only terms that
   actually appear or are relevant in the subtitles.
-- **Engine tabs moved off the top bar.** The topbar no longer carries DeepL / LM Studio /
-  OpenAI-compatible tabs; engine selection lives in Step 1 as a collapsed
+- **Engine tabs moved off the top bar.** The topbar no longer carries DeepL / OpenAI-compatible tabs; engine selection lives in Step 1 as a collapsed
   **Translation engine** picker (summary shows the active engine), keeping the same
   per-engine setup panels.
 - **DeepL context simplified.** Per DeepL's documentation, the `context` parameter is
@@ -537,7 +546,7 @@ Sonarr/Radarr/Bazarr webhooks.
 ## 1.0.9
 
 - Model settings now default to the model's own configuration: **Sampling** defaults to
-  **Model's default** for LM Studio and OpenAI-compatible (the request omits
+  **Model's default** for OpenAI-compatible (the request omits
   `temperature`), and **Context budget** defaults to **Model's default (auto)**, using
   the model-reported context window when available. **Thinking** remains **Off** by
   default for both LLM engines.
@@ -553,20 +562,20 @@ Sonarr/Radarr/Bazarr webhooks.
   and the live estimate shows rendered characters and approximate tokens.
 - Glossary import/export: import `source = target` text, `.tsv`, `.csv` (quoted CSV,
   header detection, semicolon fallback) or `.txt`; export `glossary.tsv`. **Generate
-  draft** asks LM Studio or OpenAI-compatible models to draft a profile from a sample of
+  draft** asks OpenAI-compatible models to draft a profile from a sample of
   the selected tracks (DeepL reports that it needs an LLM engine). **Preview effective
   context** shows exactly what the active engine will receive.
 - Engine-aware delivery: DeepL gets document-style context only (synopsis, genre/tone,
   setting, notes, previous/following source sentences), glossary terms through the
   DeepL glossary API with a compact `Glossary: src = target` fallback, and `formality`;
-  LM Studio and OpenAI-compatible models get the full structured brief plus numbered
+  OpenAI-compatible models get the full structured brief plus numbered
   lookahead, scene-based batch grouping, a continuity window, and a post-translation
   glossary check that retries a batch once with a correction note and reports remaining
   violations as warnings.
 - Existing single-textbox context is migrated on load into the folder profile's notes
   field (without overwriting an existing profile); the legacy setting is preserved.
 - Dev preview mock covers the new settings maps and context draft/preview endpoints.
-- Step 1 gained a collapsed **Advanced sampling** section per LLM engine. LM Studio adds
+- Step 1 gained a collapsed **Advanced sampling** section per LLM engine. OpenAI-compatible adds
   `top_p` (0–1), `top_k` (0–1000), `repeat_penalty` (0–2), `presence_penalty` (−2–2),
   `frequency_penalty` (−2–2), `seed` (0–2147483647) and Extra JSON; OpenAI-compatible
   adds `top_p`, presence/frequency penalties, `seed` and Extra JSON (provider extensions
@@ -591,7 +600,7 @@ Sonarr/Radarr/Bazarr webhooks.
   when the server reports them and filtering embedding models. The API key is optional
   for self-hosted endpoints, stored encrypted in its own slot when provided, and sent as
   `Authorization: Bearer …`; the model dropdown can also be refreshed on demand.
-- The OpenAI-compatible engine reuses the LM Studio pipeline: the same
+- The OpenAI-compatible engine uses the shared translation pipeline: the same
   JSON-schema → JSON → text batch contract, echo/shift/punctuation guards, retries and
   bisection, and the same context modes (**System prompt on every batch**,
   **System prompt + continuity window**, **Ignore context**). Sampling (0–1, default
@@ -599,7 +608,7 @@ Sonarr/Radarr/Bazarr webhooks.
   (default 16384, 1024–1000000) are configurable per engine. Compatibility fallbacks
   retry a 400 naming `max_tokens` with `max_completion_tokens` and drop `temperature`
   when a 400 names it; reasoning, prompt-cache, and chat-template fields degrade the
-  same way as LM Studio.
+  same way as other OpenAI-compatible servers.
 - System and ignore-context modes may run batches in parallel on OpenAI-compatible
   servers; continuity-window mode translates one batch at a time so history stays in
   order. Token totals are shown in the state bar instead of DeepL character billing.
@@ -610,7 +619,7 @@ Sonarr/Radarr/Bazarr webhooks.
 
 ## 1.0.7
 
-- LM Studio runs no longer ask the server for more tokens than the model's context
+- OpenAI-compatible runs no longer ask the server for more tokens than the model's context
   window has left. The reply budget was scaled from the batch size (~2 tokens per
   character), so a batch could demand ~10k tokens against an 8192-token window and
   llama.cpp refused the whole request (`Context size has been exceeded`); every
@@ -620,14 +629,14 @@ Sonarr/Radarr/Bazarr webhooks.
   halved instead of sent again verbatim.
 - Batches are capped by line count as well as bytes (`batchLimits`), so a track of
   short cues cannot turn into one huge numbered batch.
-- LM Studio translates one batch at a time. Its parallel slots share the model and
+- OpenAI-compatible translation runs one batch at a time. Single-model server slots share the model and
   thrash on a CPU: three batches in flight each stalled past two minutes while a
   single batch finished in ten seconds.
-- `cache_prompt` is sent to llama.cpp/LM Studio so batches reuse the shared system
+- `cache_prompt` is sent to llama.cpp/OpenAI-compatible servers so batches reuse the shared system
   prompt in the KV cache (measured 200–280 tok/s per batch instead of ~37); a server
   that rejects the field is asked once without it.
-- The thinking setting now sends the value the server actually advertises. LM Studio
-  lists `off`/`on` for Gemma-class models (`default: on`), so the previously sent
+- The thinking setting now sends the value the server actually advertises. Some server catalogues
+  list `off`/`on` for Gemma-class models (`default: on`), so the previously sent
   `none` was ignored silently and the model kept writing reasoning prose; `off` now
   maps to `off`, a requested effort maps to `on`, and OpenAI-style servers keep
   `none`/`low`.
@@ -645,14 +654,14 @@ Sonarr/Radarr/Bazarr webhooks.
 
 ## 1.0.6
 
-- Step 1 is now two tabs: **DeepL** and **LM Studio**. The LM Studio tab needs no key:
+- Step 1 is now two tabs: **DeepL** and **OpenAI-compatible**. The OpenAI-compatible tab needs no key:
   the app probes `http://localhost:1234`, `127.0.0.1:1234`, `localhost:1235` and
   `127.0.0.1:1235` for a server answering `/v1/models`, and picks the loaded chat model
   automatically. Both the address and the model can be pinned instead (a typed URL, or a
   model chosen from the server's list); **Detect & refresh** and **Reload models** re-read
   them. Badges report `connected to …`, `nothing answered`, `no chat model loaded`.
-- LM Studio batches are sized to the loaded model's context window (read from `/v1/models`
-  and LM Studio's own `/api/v1/models` catalogue) instead of DeepL's 96 KB request cap, so
+- OpenAI-compatible batches are sized to the loaded model's context window (read from `/v1/models`
+  and an optional `/api/v1/models` catalogue) instead of DeepL's 96 KB request cap, so
   a bigger window means fewer, larger requests. Token totals replace quota in the state bar.
 - Step 3 gained three context modes for this engine: **System prompt on every batch**
   (default, like DeepL's `context` parameter), **System prompt + continuity window** (the
@@ -673,7 +682,7 @@ Sonarr/Radarr/Bazarr webhooks.
   out of tokens before answering; the compact contract replies in JSON directly.
 - Target languages for this engine are plain names sent in the prompt, with the scanned
   language tags mapped onto them.
-- Tests: mock LM Studio server (`/v1/models`, `/api/v1/models`, `/v1/chat/completions`)
+- Tests: mock OpenAI-compatible server (`/v1/models`, `/api/v1/models`, `/v1/chat/completions`)
   covering autodetection, context modes, reply-shape fallbacks, echo/shift/punctuation
   guards, bisection, and thinking-parameter rejection.
 

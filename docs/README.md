@@ -64,11 +64,12 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
   sampled subtitle lines generate editable per-season context, characters, terminology and
   style rules.
-- **Backend priority queue** — ordered OpenAI-compatible backends (LM Studio, llama.cpp,
-  PolyStrata, vLLM, hosted APIs). Offline backends leave jobs queued/waiting; the queue
-  re-checks them on the configured interval.
+- **Backend priority queue** — ordered OpenAI-compatible backends (local servers or hosted
+  APIs). Offline backends leave jobs queued/waiting; the queue re-checks them on the
+  configured interval.
 - **Per-backend translation and context/glossary model settings** — independent sampling,
-  thinking, context budget, advanced sampling, Extra JSON, and model/task presets.
+  thinking, context budget, advanced sampling, Extra JSON, editable translation system
+  prompt, and model/task presets.
 - **Durable, serialized queue** — one LLM job/request at a time, jobs survive restarts,
   live line monitoring shows current source and latest translated results, and deletions/
   target subtitles prune obsolete work automatically.
@@ -83,7 +84,7 @@ src/
               context, metadata, arr/webhooks, ffmpeg/subtitle probing
   server/     HTTP server, auth/session handling, static files, API and webhook routes
   web/        static browser UI (ES modules, CSS, no build step)
-test/         node:test unit/integration tests and mock Arr/LM Studio helpers
+test/         node:test unit/integration tests and mock Arr/OpenAI-compatible helpers
 deploy/       deploy.sh template compose file
 .github/      build (main/PR) and release (v* tag -> GHCR + GitHub release) workflows
 docs/         these documentation pages

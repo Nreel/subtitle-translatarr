@@ -32,7 +32,7 @@ async function startMockOpenAI({
     };
 
     if (request.method === 'GET' && url.pathname.endsWith('/api/v1/models')) {
-      json(404, { error: { message: 'mock: LM Studio catalogue must not be called' } });
+      json(404, { error: { message: 'mock: optional server catalogue must not be called' } });
       return;
     }
 
@@ -324,7 +324,7 @@ test('OpenAI client sends configured sampling fields and extra JSON', async () =
   assert.equal(body.top_k, 40, 'provider extension via extra JSON');
   assert.equal(body.min_p, 0.05);
   assert.equal(body.repetition_penalty, 1.05);
-  assert.ok(!('repeat_penalty' in body), 'no LM Studio spelling is added by the client');
+  assert.ok(!('repeat_penalty' in body), 'no legacy spelling is added by the client');
   await mock.close();
   await mock2.close();
 });
@@ -338,7 +338,7 @@ test('OpenAI client rejects invalid extra request JSON before sending', async ()
   });
   await assert.rejects(
     () => client.translate({ texts: ['Hello'], targetLang: 'RU' }),
-    (error) => error.name === 'LMStudioError' && /Extra request JSON/.test(error.message),
+    (error) => error.name === 'OpenAICompatibleError' && /Extra request JSON/.test(error.message),
   );
   assert.equal(mock.requests.length, 0);
   await mock.close();

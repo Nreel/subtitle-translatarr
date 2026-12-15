@@ -193,7 +193,33 @@ characters, glossary, do-not-translate, style, notes, and (when requested) sourc
 before/after the batch as context-only guidance; output is truncated line-aware to the
 profile window `maxChars` (default 4000).
 
-## 4. Context modes
+## 4. System prompt
+
+Each backend has an editable translation system-prompt template (`backend.systemPrompt`,
+shown in **Settings → Backends → Translation → System prompt**). The built-in default is
+sent when the field is blank:
+
+```text
+Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, tone and style; do not censor; keep line breaks inside a line as they are. The user message is JSON: "history" is already-translated context to match (do not re-translate it), "lines" are the lines to translate now, each with number "n" and "text". Translate each line on its own; never move words between lines. Answer with ONLY a JSON object mapping every number to its translation, e.g. {"1":"...","2":"..."} - nothing else.
+{{context}}
+```
+
+Placeholders are expanded per request:
+
+- `{{source}}` — source language name, or `the source language` when unknown.
+- `{{target}}` — target language name, or `the target language` when unknown.
+- `{{context}}` — formatted translation brief/characters/glossary/no-translate/style/notes
+  block from the file's season profile, preceded by
+  `Translation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):`.
+  In `none` context mode (or without a profile) it becomes empty and is trimmed.
+
+The UI displays the full template, has **Reset to default**, and includes a **How to edit
+the system prompt** help section explaining placeholders and warning that the JSON-reply
+contract must be preserved because batch replies are validated as numbered JSON. If a
+server rejects JSON response formats, the plain-text numbered-line fallback still uses its
+built-in contract.
+
+## 5. Context modes
 
 | Mode | Behavior |
 | --- | --- |
@@ -204,9 +230,9 @@ profile window `maxChars` (default 4000).
 Neighbor source lines (profile `previousLines`/`followingLines`) are sent as context-only
 guidance per batch regardless of `window` history; they are not translated.
 
-## 5. Batching
+## 6. Batching
 
-`buildBatches()` + `LMStudioClient.batchLimits()` decide batches:
+`buildBatches()` + `OpenAICompatibleClient.batchLimits()` decide batches:
 
 - `batchLimits({ context, history })` estimates prompt tokens (system prompt + context +
   history) and subtracts from the backend context budget (`contextTokens`, or client
@@ -220,11 +246,11 @@ guidance per batch regardless of `window` history; they are not translated.
 - Batches run sequentially (`client.sequential` forced true by the worker; concurrency
   fixed 1 for LLM jobs).
 
-## 6. Backend client behavior
+## 7. Backend client behavior
 
 `buildClient()` selects translation (top-level backend fields) or context
 (`backend.contextSettings || global context`) sampling scope and constructs an
-`OpenAIClient` (which extends `LMStudioClient`).
+`OpenAIClient` (which extends `OpenAICompatibleClient`).
 
 Request construction:
 

@@ -20,8 +20,8 @@ DATA_DIR=./data PORT=5760 npm start
 Set `DATA_DIR` to an isolated directory for local runs. Login defaults to `admin`/`admin`
 unless env vars are set. Some tests use `ffmpeg`/`ffprobe` fixtures and are skipped when
 ffmpeg is unavailable; `test/helpers/fixtures.js` builds video fixtures and
-`test/helpers/mock-lmstudio.js` provides an OpenAI-compatible mock server with scripted
-failure/drop/echo/shift behaviors.
+`test/helpers/mock-openai-compatible.js` provides an OpenAI-compatible mock server with
+scripted failure/drop/echo/shift behaviors.
 
 ## Repository layout
 
@@ -64,8 +64,9 @@ deploy.sh       SSH Docker deploy script
   have only one active translate job. Unavailable backend keeps jobs waiting and schedules
   a retry after `queue.backendCheckSeconds`.
 - **Backends**: all model traffic goes through `BackendPool` → `buildClient()` →
-  `OpenAIClient`/`LMStudioClient`. DeepL was removed; do not reintroduce a parallel engine
-  path. Per-backend context settings override global `context` sampling.
+  `OpenAIClient` (which extends `OpenAICompatibleClient`). DeepL was removed; do not
+  reintroduce a parallel engine path. Per-backend context settings override global
+  `context` sampling; `systemPrompt` is a per-backend translation template.
 - **Model presets**: define once in `src/core/model-presets.js`; browser receives
   serialized `modelPresets` through settings snapshot. Task preset defaults live in
   `TASK_SAMPLING_PRESETS` and UI.
@@ -88,8 +89,8 @@ deploy.sh       SSH Docker deploy script
 - Add or update tests for every behavior change, including edge cases named in the
   request. Unit tests for pure helpers; `app.test.js` for end-to-end app/queue/webhook/
   restart flows; `server.test.js` for HTTP/auth routes; `pipeline.test.js` and
-  `lmstudio.test.js` for translation/model behavior; `arr.test.js`/`arr-sync.test.js` for
-  Arr payload/API mapping.
+  `openai-compatible.test.js` for translation/model behavior; `arr.test.js`/`arr-sync.test.js`
+  for Arr payload/API mapping.
 - Prefer focused test runs while iterating, then run the full suite before finishing a
   change. Use mock server helpers instead of real network/backends; integration fixtures
   use local ffmpeg and temp directories.
@@ -103,7 +104,7 @@ deploy.sh       SSH Docker deploy script
 
 1. Add to `DEFAULTS`/normalizer in `config.js` (and `BACKEND_FIELDS` + `normalizeBackend`
    + `fingerprintFor` in `backends.js` if per backend).
-2. Pass through `buildClient()` to `OpenAIClient`/`LMStudioClient` if it affects requests.
+2. Pass through `buildClient()` to `OpenAIClient`/`OpenAICompatibleClient` if it affects requests.
 3. Add UI control to the correct tab in `settings-backends.js`, include in
    `backendDraftPayload` and `collectBackendCard`.
 4. Update docs (`configuration.md`) and tests (normalization, fingerprint, request body,

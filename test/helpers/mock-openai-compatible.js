@@ -3,16 +3,16 @@
 const http = require('node:http');
 
 /**
- * Stand-in for LM Studio's local server for tests. Implements the two endpoints
- * Subtitle Translator reads (`GET /v1/models`, `GET /api/v1/models`) and chat completions,
- * records every chat request (batch lines, `response_format`, `reasoning_effort`)
+ * Stand-in for an OpenAI-compatible server for tests. Implements the endpoints
+ * Subtitle Translator reads (`GET /v1/models`, optional `GET /api/v1/models`) and chat
+ * completions, records every chat request (batch lines, `response_format`, `reasoning_effort`)
  * so tests can assert prompt shape, and can script the failure modes real local
  * models show: dropped keys, merged batches whose rows shifted, echoed source
  * text, renumbered replies, empty replies, retries and error statuses.
  *
  * @param {{
  *   models?: Array<{id:string, type?:string, loaded?:boolean, contextLength?:number, parallel?:number, displayName?:string}>,
- *   catalogue?: boolean,          // false makes /api/v1/models 404, like llmster
+ *   catalogue?: boolean,          // false makes /api/v1/models 404, like servers without a catalogue
  *   behavior?: 'faithful'|'source'|'drops'|'shift'|'renumber'|'label'|'plain'|'empty',
  *   rejectSchema?: boolean,       // 400 on response_format json_schema, like older servers
  *   rejectFormats?: boolean,      // 400 on any response_format, like a plain OpenAI proxy
@@ -24,7 +24,7 @@ const http = require('node:http');
  *   draft?: object,              // reply object for generateContext requests
  * }} options
  */
-async function startMockLmStudio({
+async function startMockOpenAICompatible({
   models = [
     { id: 'translate-gemma-4-sub-e4b', loaded: true, contextLength: 8192, parallel: 4, displayName: 'Translate Gemma4 Sub E4B' },
     { id: 'qwen/qwen3.5-9b', loaded: false, contextLength: 262_144, displayName: 'Qwen3.5 9B' },
@@ -254,4 +254,4 @@ function numberedFrom(message) {
   return lines;
 }
 
-module.exports = { startMockLmStudio, numberedFrom };
+module.exports = { startMockOpenAICompatible, numberedFrom };

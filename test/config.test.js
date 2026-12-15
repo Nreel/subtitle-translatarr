@@ -95,6 +95,7 @@ test('backends preserve stored apiKey when omitted and clear when explicit', () 
       baseUrl: 'http://192.168.1.20:1234',
       apiKey: 'secret-key',
       model: 'qwen',
+      systemPrompt: 'Custom {{source}} -> {{target}}\n{{context}}',
       enabled: true,
     }],
   });
@@ -102,6 +103,9 @@ test('backends preserve stored apiKey when omitted and clear when explicit', () 
   assert.equal(snapshot.backends[0].baseUrl, 'http://192.168.1.20:1234/v1');
   assert.equal(snapshot.backends[0].hasApiKey, true);
   assert.equal('apiKey' in snapshot.backends[0], false);
+  assert.equal(snapshot.backends[0].systemPrompt, 'Custom {{source}} -> {{target}}\n{{context}}');
+  assert.match(snapshot.promptDefaults.systemPrompt, /\{\{source\}\}/);
+  assert.match(snapshot.promptDefaults.systemPrompt, /\{\{context\}\}/);
 
   // Editing without apiKey keeps the stored one.
   store.save({

@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const { App } = require('../src/core/app');
 const { createHttpServer } = require('../src/server/index');
-const { startMockLmStudio } = require('./helpers/mock-lmstudio');
+const { startMockOpenAICompatible } = require('./helpers/mock-openai-compatible');
 
 const fakeTools = { ffmpeg: '/usr/bin/ffmpeg', ffprobe: '/usr/bin/ffprobe', version: 'test', error: null };
 const silentLogger = { info() {}, warn() {}, error() {} };
@@ -152,7 +152,7 @@ test('login, session, overview, logout and account password change', async () =>
 
 test('settings API redacts backend keys, saves providers/mappings and tests backends', async () => {
   const ctx = await startTestServer();
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   try {
     const session = await login(ctx.base);
     const call = authed(ctx.base, session.cookie);

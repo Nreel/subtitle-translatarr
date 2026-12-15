@@ -10,7 +10,7 @@ const path = require('node:path');
 const { App } = require('../src/core/app');
 const { StateStore } = require('../src/core/state');
 const { resolveTools } = require('../src/core/ffmpeg');
-const { startMockLmStudio } = require('./helpers/mock-lmstudio');
+const { startMockOpenAICompatible } = require('./helpers/mock-openai-compatible');
 const { makeVideoFixtures, writeSidecar, SRT_EN } = require('./helpers/fixtures');
 
 const tools = resolveTools();
@@ -109,7 +109,7 @@ async function waitForJob(app, predicate, timeoutMs = 20_000) {
 test('webhook Download queues context + translation, runs in order and writes the .ass sidecar next to the video', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-e2e-');
   const { video } = await makeVideoFixtures(dir);
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -164,7 +164,7 @@ test('offline backends leave jobs queued without failing and start them when a b
   const { video } = await makeVideoFixtures(dir);
   const offlineUrl = await closedBackendUrl();
   const app = makeApp(dir);
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   try {
     await app.updateSettings(baseSettings({
       queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
@@ -212,7 +212,7 @@ test('offline queue accumulates jobs and Bazarr target-sub updates prune only th
   const { video: video2 } = await makeVideoFixtures(dir2);
   const offlineUrl = await closedBackendUrl();
   const app = makeApp(dir1);
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   try {
     await app.updateSettings(baseSettings({
       queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
@@ -295,7 +295,7 @@ test('Bazarr target subtitle also prunes an auto context job when no files still
 test('active translation reports live current line and latest translated results', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-live-');
   const { video } = await makeVideoFixtures(dir);
-  const mock = await startMockLmStudio({ catalogue: false, chatDelayMs: 120 });
+  const mock = await startMockOpenAICompatible({ catalogue: false, chatDelayMs: 120 });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -342,7 +342,7 @@ test('active translation reports live current line and latest translated results
 test('Bazarr target subtitle cancels an in-progress translation and prevents output', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-live-cancel-');
   const { video } = await makeVideoFixtures(dir);
-  const mock = await startMockLmStudio({ catalogue: false, chatDelayMs: 1500 });
+  const mock = await startMockOpenAICompatible({ catalogue: false, chatDelayMs: 1500 });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -477,7 +477,7 @@ test('priority list fails over from an unavailable backend to the next healthy o
   const dir = tempDir('translatarr-app-priority-');
   const { video } = await makeVideoFixtures(dir);
   const offlineUrl = await closedBackendUrl();
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -522,7 +522,7 @@ test('manual cancel removes queued jobs and aborts a running job', { skip: integ
     assert.equal(cancelled.reason, 'Cancelled by user');
 
     // Running job: slow backend, cancel after it starts translating.
-    const mock = await startMockLmStudio({ catalogue: false, chatDelayMs: 400, models: [{ id: 'translate-gemma-4-sub-e4b', loaded: true, contextLength: 8192 }] });
+    const mock = await startMockOpenAICompatible({ catalogue: false, chatDelayMs: 400, models: [{ id: 'translate-gemma-4-sub-e4b', loaded: true, contextLength: 8192 }] });
     try {
       await app.updateSettings(baseSettings({
         queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
@@ -668,7 +668,7 @@ test('language profile prefers dialogue tracks, falls back to first track, and m
 test('Radarr Download creates a movie and translates; Rename moves the queued job to the new path', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-radarr-');
   const { video } = await makeVideoFixtures(dir);
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -759,7 +759,7 @@ test('queued jobs survive a restart and srt output format is honored', { skip: i
     const queuedId = app1.state.queue[0].id;
     await app1.stop();
 
-    mock = await startMockLmStudio({ catalogue: false });
+    mock = await startMockOpenAICompatible({ catalogue: false });
     app2 = new App({
       dataDir: path.join(dir, 'data'),
       env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
@@ -981,7 +981,7 @@ test('context generation targets the requested season and translation jobs use i
   const { video } = await makeVideoFixtures(dir);
   const video2 = path.join(dir, 'video-s02e01.mkv');
   fs.copyFileSync(video, video2);
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -1094,7 +1094,7 @@ test('translation jobs use the context profile of the file season', { skip: inte
   const { video } = await makeVideoFixtures(dir);
   const video2 = path.join(dir, 'video-s02e01.mkv');
   fs.copyFileSync(video, video2);
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
@@ -1596,7 +1596,7 @@ test('previewTrack passes the configured preview line limit and caches per limit
 test('translation triggers Bazarr scan-disk and Bazarr API failures never fail translation jobs', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-bazarr-');
   const { video } = await makeVideoFixtures(dir);
-  const mockLm = await startMockLmStudio({ catalogue: false });
+  const mockLm = await startMockOpenAICompatible({ catalogue: false });
   let failPatch = true;
   const bzRequests = [];
   const bzServer = http.createServer(async (request, response) => {
@@ -1729,7 +1729,7 @@ test('restart during an active translation fetch requeues and finishes the job c
   const { video } = await makeVideoFixtures(dir);
   let resolveChat;
   const chatStarted = new Promise((resolve) => { resolveChat = resolve; });
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     catalogue: false,
     chatDelayMs: 300,
     onChatRequest: () => resolveChat(),
@@ -1857,7 +1857,7 @@ test('restart quarantines a suspicious sidecar and redoes the translation', { sk
   const { video } = await makeVideoFixtures(dir);
   const offlineUrl = await closedBackendUrl();
   const dataDir = path.join(dir, 'data');
-  const mock = await startMockLmStudio({ catalogue: false });
+  const mock = await startMockOpenAICompatible({ catalogue: false });
   let app1 = makeApp(dir);
   let app2 = null;
   try {
@@ -1990,7 +1990,7 @@ test('restart during active context generation requeues and completes without pa
   const { video } = await makeVideoFixtures(dir);
   let resolveChat;
   const chatStarted = new Promise((resolve) => { resolveChat = resolve; });
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     catalogue: false,
     chatDelayMs: 300,
     onChatRequest: () => resolveChat(),

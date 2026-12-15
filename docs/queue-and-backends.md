@@ -75,8 +75,8 @@ Scheduling rules:
 `BackendPool` (`src/core/backends.js`) resolves the first healthy enabled backend in
 priority order:
 
-- Probes `GET <baseUrl>/models` (or LM Studio catalogue) with an 8s timeout; selects the
-  configured model or first chat model.
+- Probes `GET <baseUrl>/models` with an 8s timeout; selects the configured model or first
+  chat model.
 - Health cache TTL default **10 s**; failed backend cooldown default **15 s**; any backend
   config change changes its fingerprint and invalidates cached state.
 - Runtime failures (`markFailure`) start cooldown and requeue the current job; the worker

@@ -54,9 +54,9 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - **No runtime dependencies / no bundler**: core and server use Node built-ins; never add
   npm dependencies or a frontend build step without explicit request.
 - **Single engine model**: all model requests go through `BackendPool` →
-  `buildClient()` → `OpenAIClient`/`LMStudioClient` (`src/core/backends.js`,
-  `lmstudio.js`, `openai.js`). DeepL support was deliberately removed; do not reintroduce a
-  parallel engine/client path.
+  `buildClient()` → `OpenAIClient` over `OpenAICompatibleClient` (`src/core/backends.js`,
+  `openai-compatible.js`, `openai.js`). DeepL support was deliberately removed; do not
+  reintroduce a parallel engine/client path.
 - **Serialized LLM work**: queue concurrency is fixed at 1, `Worker.pump` runs one job,
   and LLM clients are sequential by default. Context jobs block translation jobs for the
   same title; one active translate job per file path; one active context job per title and
@@ -73,7 +73,9 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   `publicBackend`, UI `settings-backends.js`): any new backend/model field must be added
   in all of these plus `backendDraftPayload`/`collectBackendCard` and tests. Per-backend
   context sampling lives in `backend.contextSettings` and overrides global `context` for
-  context jobs. Existing API keys are preserved when omitted; public snapshots only expose
+  context jobs. Translation prompt customisation is `backend.systemPrompt` (placeholders
+  `{{source}}`, `{{target}}`, `{{context}}`; default exposed as `promptDefaults.systemPrompt`).
+  Existing API keys are preserved when omitted; public snapshots only expose
   `hasApiKey`/redacted fields.
 - **Settings migrations**: normalize/clamp/migrate in `src/core/config.js`
   (`SettingsStore`), not in UI. Example: legacy `queue.retrySeconds` migrates to
@@ -118,9 +120,10 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - Scale checks to the change: focused test files while iterating; run the full `npm test`
   before finishing shared core/server or multi-module changes. Test behavior changes and
   every explicit edge case from the request; use existing mock helpers
-  (`test/helpers/mock-lmstudio.js`, fixtures) rather than real networks/backends.
+  (`test/helpers/mock-openai-compatible.js`, fixtures) rather than real networks/backends.
 - Backend/webhook/pipeline/queue changes need tests in the corresponding
-  `test/*.test.js` (`backends`, `lmstudio`, `pipeline`, `arr`, `app`, `server`, `config`).
+  `test/*.test.js` (`backends`, `openai-compatible`, `pipeline`, `arr`, `app`, `server`,
+  `config`).
   Integration tests depending on ffmpeg skip automatically when tools are missing.
 - Frontend changes: syntax-check ESM files and verify the actual rendered surface in a
   browser (settings tabs/badges, queue live preview, banners/status bar).
@@ -147,7 +150,7 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - HTTP/auth/API/webhooks: `src/server/index.js`; webhook payload normalization in
   `src/core/arr.js`, application in `src/core/webhooks.js`, Arr API sync in
   `src/core/arr-sync.js` + `App.syncArr`.
-- Model clients/batching: `src/core/backends.js`, `lmstudio.js`, `openai.js`,
+- Model clients/batching: `src/core/backends.js`, `openai-compatible.js`, `openai.js`,
   `model-presets.js`, `pipeline.js`, `worker.js`.
 - Queue/state/settings: `src/core/queue.js`, `state.js`, `config.js`, `app.js`.
 - Library/tracks/context/metadata: `src/core/library.js`, `tracks.js`, `scan.js`,

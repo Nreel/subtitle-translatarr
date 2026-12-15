@@ -74,6 +74,7 @@ test('normalizeBackend fills defaults for null/undefined', () => {
     frequencyPenalty: null,
     seed: null,
     extraJson: '',
+    systemPrompt: '',
     reasoning: 'off',
     contextTokens: null,
     maxLines: 12,
@@ -100,6 +101,7 @@ test('normalizeBackend trims, clamps and ignores unknown keys', () => {
     frequencyPenalty: 9,
     seed: 999999999999,
     extraJson: `  ${'x'.repeat(5000)}  `,
+    systemPrompt: '  Translate {{source}} -> {{target}}\r\n{{context}}  ',
     reasoning: 'low',
     contextTokens: 10,
     maxLines: 0,
@@ -120,6 +122,7 @@ test('normalizeBackend trims, clamps and ignores unknown keys', () => {
   assert.equal(backend.frequencyPenalty, 2);
   assert.equal(backend.seed, 2147483647);
   assert.equal(backend.extraJson.length, 4000);
+  assert.equal(backend.systemPrompt, 'Translate {{source}} -> {{target}}\n{{context}}');
   assert.equal(backend.reasoning, 'low');
   assert.equal(backend.contextTokens, 1024);
   assert.equal(backend.maxLines, 1);
@@ -265,6 +268,11 @@ test('normalizeBackends handles non-arrays, dedupes ids and reuses existing keys
   assert.equal(result[0].apiKey, 'keep-me');
 });
 
+test('backend systemPrompt caps length at 12000 characters', () => {
+  const backend = normalizeBackend({ systemPrompt: `\r\n${'x'.repeat(15000)}` });
+  assert.equal(backend.systemPrompt.length, 12000);
+});
+
 test('publicBackend hides apiKey and exposes hasApiKey', () => {
   const backend = normalizeBackend({ id: 'b', name: 'B', apiKey: 'secret', baseUrl: 'http://b.test' });
   const pub = publicBackend(backend);
@@ -294,6 +302,7 @@ test('buildClient uses translation settings or context overrides', () => {
     frequencyPenalty: 0.25,
     seed: 42,
     extraJson: '{"top_logprobs":2}',
+    systemPrompt: 'Custom {{target}} prompt\n{{context}}',
     reasoning: 'low',
     contextTokens: 8192,
     maxLines: 9,
@@ -314,6 +323,7 @@ test('buildClient uses translation settings or context overrides', () => {
   assert.equal(client.frequencyPenalty, 0.25);
   assert.equal(client.seed, 42);
   assert.deepEqual(client.extraParams, { top_logprobs: 2 });
+  assert.equal(client.systemPrompt, 'Custom {{target}} prompt\n{{context}}');
   assert.equal(client.reasoning, 'low');
   assert.equal(client.contextLength, 8192);
   assert.equal(client.maxLines, 9);

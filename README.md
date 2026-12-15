@@ -19,8 +19,8 @@ video file.
   queued all at once.
 - **Subtitle detection** — ffprobe reads embedded subtitle streams and sibling sidecar
   files. A target-language subtitle that already exists is left alone.
-- **OpenAI-compatible backends** — configure an ordered priority list of endpoints (local
-  LM Studio, llama.cpp, or hosted APIs). When a backend is offline, queued jobs wait
+- **OpenAI-compatible backends** — configure an ordered priority list of OpenAI-compatible
+  endpoints (local servers or hosted APIs). When a backend is offline, queued jobs wait
   instead of failing.
 - **Durable queue** — jobs are persisted in the data directory with progress reporting,
   automatic retry, and manual cancellation. Queue state survives restarts.
@@ -143,6 +143,9 @@ sudo chown -R 1000:1000 /path/to/media
   settings: sampling temperature, thinking effort, **Advanced sampling** (Top P, Top K,
   presence/frequency penalties, seed, Extra JSON), plus **Translation preset**,
   **Context/glossary preset**, **Apply model preset** and **Reset to model defaults**.
+- The **Translation** tab also displays and edits that backend's **System prompt**
+  template (`{{source}}`, `{{target}}`, `{{context}}` placeholders, Reset to default, and
+  a "How to edit" explanation). Blank/unchanged uses the built-in prompt.
 - Small **?** badges next to Context mode, History lines, Max lines per request and Extra
   JSON explain each setting on hover or keyboard focus.
 - When all backends are unreachable, jobs remain queued and are retried later rather than

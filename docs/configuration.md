@@ -70,13 +70,21 @@ Backends form an ordered priority list. Fields:
 | `presencePenalty`, `frequencyPenalty` | `null` or −2 to 2. |
 | `seed` | `null` or 0–2147483647 integer. |
 | `extraJson` | String up to 4,000 chars; JSON object merged into each `chat/completions` body. Reserved keys `messages`, `model`, `stream`, `response_format`, `max_tokens`, `max_completion_tokens` are rejected. |
+| `systemPrompt` | Translation system-prompt template up to 12,000 chars. Empty uses the built-in default. Supports `{{source}}` (source language), `{{target}}` (target language) and `{{context}}` (formatted title/season brief, characters, glossary, style and notes; replaced with empty text when context mode is `none` or no profile exists). The built-in default is returned as `promptDefaults.systemPrompt` in the settings snapshot and shown prefilled in the Translation tab. |
 | `reasoning` | `off` (default), `low`, or `default` (provider default). |
 | `contextSettings` | Independent context/glossary sampling scope with the same sampling fields (`temperature`, `topP`, `topK`, `presencePenalty`, `frequencyPenalty`, `seed`, `extraJson`, `reasoning`); editable in the **Context / glossary** tab. |
 
 The Backends UI shows shared runtime fields (Name, Base URL, API key, Model, Context mode,
 History lines, Max lines per request, Context budget) and two model-settings tabs:
 
-- **Translation** — edits the backend's top-level sampling fields.
+- **Translation** — edits the backend's top-level sampling fields and the **System prompt**
+  template. The template is shown in an editable textarea with **Reset to default** and a
+  **How to edit the system prompt** expandable guide. Placeholders: `{{source}}`, `{{target}}`,
+  `{{context}}`. Keep the JSON-reply contract (`"history"`/`"lines"` user JSON and
+  `{"1":"..."}` reply) because replies are validated as numbered JSON; leave out
+  `{{context}}` to omit the brief, and use Reset/blank to restore the built-in prompt.
+  The plain-text fallback for servers that reject JSON response formats keeps its
+  built-in numbered-line system contract.
 - **Context / glossary** — edits `contextSettings` for context/glossary generation jobs.
 
 Each tab provides:
@@ -103,7 +111,8 @@ Global `context` settings remain as a fallback when a backend has no `contextSet
 object; per-backend values take precedence for context jobs.
 
 Small **?** badges next to Context mode, History lines, Max lines per request and Extra
-JSON explain these settings on hover/keyboard focus.
+JSON explain these settings on hover/keyboard focus. The System prompt editor includes a
+plain-language placeholder guide and a **How to edit the system prompt** expandable note.
 
 ### Queue
 

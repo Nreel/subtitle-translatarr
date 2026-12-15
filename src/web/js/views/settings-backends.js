@@ -46,6 +46,8 @@ const CONTEXT_MODE_HELP = [
 const HISTORY_LINES_INFO = 'Number of recent source/translated line pairs kept for continuity when Context mode is window. Ignored in system and none modes.';
 const MAX_LINES_INFO = 'Maximum subtitle lines sent in one translation request. Smaller batches reduce dropped or renumbered lines and memory use; requests also split to fit the context budget.';
 const EXTRA_JSON_INFO = 'Extra fields merged into every chat-completions request body for provider-specific options such as min_p or repetition_penalty. Must be a JSON object; reserved fields (model, messages, stream, response_format, max_tokens, max_completion_tokens) are rejected.';
+const SYSTEM_PROMPT_INFO = 'Edit the system message sent with translation requests. Supported placeholders: {{source}} = source language name, {{target}} = target language name, {{context}} = generated title brief, characters, glossary, style rules and notes for the file\'s season. Keep the JSON reply contract ("history"/"lines" user message and {"1":"..."} reply shape) because the app validates numbered JSON answers. Leave the {{context}} placeholder out to omit context. Reset restores the built-in prompt; an empty/unchanged value also uses the built-in default. The plain-text fallback for servers that reject JSON response formats keeps its built-in numbered-line contract.';
+const SYSTEM_PROMPT_HELP = 'Template for the translation system prompt. Placeholders: {{source}} (source language), {{target}} (target language), {{context}} (season translation brief, characters, glossary, style and notes). Keep the JSON-reply instruction; use Reset to restore the built-in prompt.';
 
 const CONTEXT_TOKEN_OPTIONS = [
   { value: '', label: "Model's default (auto)" },
@@ -57,6 +59,18 @@ const CONTEXT_TOKEN_OPTIONS = [
   { value: '128000', label: '128k tokens' },
   { value: '200000', label: '200k tokens' },
 ];
+
+function defaultSystemPrompt() {
+  const draft = state.settingsDraft;
+  const server = state.settingsServer;
+  return (draft && draft.promptDefaults && draft.promptDefaults.systemPrompt)
+    || (server && server.promptDefaults && server.promptDefaults.systemPrompt)
+    || '';
+}
+
+function normalizePromptForCompare(value) {
+  return String(value ?? '').replace(/\r\n?/g, '\n').trim();
+}
 
 function defaultContextSettings() {
   const ctx = state.settingsDraft && state.settingsDraft.context && typeof state.settingsDraft.context === 'object'
@@ -104,6 +118,7 @@ function newBackendUi() {
       frequencyPenalty: null,
       seed: null,
       extraJson: '',
+      systemPrompt: '',
       reasoning: 'off',
       contextTokens: null,
       maxLines: 12,
@@ -146,6 +161,7 @@ function backendDraftPayload(ui) {
     frequencyPenalty: b.frequencyPenalty == null ? null : b.frequencyPenalty,
     seed: b.seed == null ? null : b.seed,
     extraJson: b.extraJson ?? '',
+    systemPrompt: b.systemPrompt ?? '',
     reasoning: b.reasoning || 'off',
     contextTokens: b.contextTokens == null ? null : b.contextTokens,
     maxLines: b.maxLines == null ? 12 : b.maxLines,
@@ -329,6 +345,29 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
       h('span', { class: 'hint' },
         'Top K is sent as a provider extension and dropped automatically if a server rejects it; standard OpenAI supports temperature, top_p, presence_penalty, frequency_penalty and seed. min_p and repetition_penalty stay in Extra JSON (e.g. {"min_p":0.05,"repetition_penalty":1.05}).'))));
 
+  if (tab === 'translation') {
+    const systemPromptInput = h('textarea', {
+      id: fieldId('systemPrompt'), class: 'input system-prompt-input', 'data-field': 'systemPrompt',
+      rows: 9, maxlength: 12000, spellcheck: 'false',
+    });
+    systemPromptInput.value = b.systemPrompt || defaultSystemPrompt();
+    const resetPromptBtn = h('button', {
+      type: 'button', class: 'btn btn-sm', id: fieldId('systemPromptReset'), 'data-action': 'reset-system-prompt',
+    }, 'Reset to default');
+    resetPromptBtn.addEventListener('click', () => {
+      systemPromptInput.value = defaultSystemPrompt();
+    });
+    panel.appendChild(h('div', { class: 'system-prompt-block' },
+      h('div', { class: 'system-prompt-head' },
+        h('label', { for: systemPromptInput.id }, 'System prompt'),
+        resetPromptBtn),
+      h('p', { class: 'hint system-prompt-help' }, SYSTEM_PROMPT_HELP),
+      systemPromptInput,
+      h('details', { class: 'system-prompt-info' },
+        h('summary', null, 'How to edit the system prompt'),
+        h('p', { class: 'hint' }, SYSTEM_PROMPT_INFO))));
+  }
+
   return { panel, applyValues, setNote, taskPresetBtn, modelPresetBtn, resetBtn };
 }
 
@@ -428,7 +467,7 @@ function renderBackendCards() {
   const list = state.backendUi;
   if (list.length === 0) {
     cardsHost.appendChild(h('div', { class: 'card empty-state' },
-      h('p', null, 'No backends configured. Add an OpenAI-compatible endpoint such as LM Studio, Ollama, or a hosted API.')));
+      h('p', null, 'No backends configured. Add an OpenAI-compatible endpoint (base URL, model, optional API key).')));
     return;
   }
 
@@ -441,7 +480,7 @@ function renderBackendCards() {
     const enabledBox = checkboxWrap(inputId('enabled'), 'Enabled', b.enabled !== false, { 'data-field': 'enabled' });
     const nameInput = h('input', {
       type: 'text', id: inputId('name'), class: 'input', 'data-field': 'name',
-      value: b.name || '', placeholder: 'LM Studio',
+      value: b.name || '', placeholder: 'OpenAI-compatible backend',
     });
     const baseUrlInput = h('input', {
       type: 'text', id: inputId('baseUrl'), class: 'input', 'data-field': 'baseUrl',
@@ -655,6 +694,13 @@ function collectBackendCard(card, ui) {
   b.contextTokens = parseOptionalInt(get('contextTokens').value);
   const maxLines = parseOptionalInt(get('maxLines').value);
   b.maxLines = maxLines === null ? 12 : maxLines;
+  const systemPromptNode = get('systemPrompt');
+  if (systemPromptNode) {
+    const rawPrompt = systemPromptNode.value;
+    b.systemPrompt = normalizePromptForCompare(rawPrompt) === normalizePromptForCompare(defaultSystemPrompt())
+      ? ''
+      : rawPrompt;
+  }
 
   const translationPanel = card.querySelector('[data-model-panel="translation"]');
   if (translationPanel) {

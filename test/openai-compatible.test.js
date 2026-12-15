@@ -6,17 +6,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { LMStudioClient, LMStudioError, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/lmstudio');
+const { OpenAICompatibleClient, OpenAICompatibleError, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/openai-compatible');
 const { ScanService } = require('../src/core/scan');
 const { runTranslation } = require('../src/core/pipeline');
 const { resolveTools } = require('../src/core/ffmpeg');
 const { makeVideoFixtures, writeSidecar } = require('./helpers/fixtures');
-const { startMockLmStudio } = require('./helpers/mock-lmstudio');
+const { startMockOpenAICompatible } = require('./helpers/mock-openai-compatible');
 
 const tools = resolveTools();
 
 function client(url, options = {}) {
-  return new LMStudioClient({ baseUrl: url, model: 'translate-gemma-4-sub-e4b', ...options });
+  return new OpenAICompatibleClient({ baseUrl: url, model: 'translate-gemma-4-sub-e4b', ...options });
 }
 
 /* ---------- server discovery ---------- */
@@ -25,14 +25,14 @@ test('normalizeBaseUrl accepts bare hosts, /v1 suffixes and trailing slashes', (
   assert.equal(normalizeBaseUrl('localhost:1235'), 'http://localhost:1235');
   assert.equal(normalizeBaseUrl('http://localhost:1234/v1'), 'http://localhost:1234');
   assert.equal(normalizeBaseUrl('http://192.168.1.20:1234/v1/'), 'http://192.168.1.20:1234');
-  assert.equal(normalizeBaseUrl('http://localhost'), 'http://localhost:1234', 'no port means the LM Studio default');
+  assert.equal(normalizeBaseUrl('http://localhost'), 'http://localhost:1234', 'no port means the default 1234 port');
   assert.equal(normalizeBaseUrl('http://localhost:80'), 'http://localhost', 'an explicit default port is kept, not replaced');
   assert.equal(normalizeBaseUrl('   '), null);
   assert.equal(normalizeBaseUrl('not a url at all'), null);
 });
 
 test('detectServer tries the saved address first, then localhost ports', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const found = await detectServer({ candidates: ['http://127.0.0.1:9', mock.url] });
   assert.equal(found.ok, true);
   assert.equal(found.baseUrl, mock.url);
@@ -44,13 +44,13 @@ test('detectServer tries the saved address first, then localhost ports', async (
 
   const missed = await detectServer({ candidates: ['http://127.0.0.1:9'] });
   assert.equal(missed.ok, false);
-  assert.match(missed.error, /No LM Studio server answered/);
-  assert.match(missed.error, /Developer tab/);
+  assert.match(missed.error, /No OpenAI-compatible server answered/);
+  assert.match(missed.error, /check the server URL/);
   await mock.close();
 });
 
 test('embedding models are dropped and catalogue metadata is kept', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const { models } = await client(mock.url).listModels();
   assert.deepEqual(models.map((model) => model.id), ['translate-gemma-4-sub-e4b', 'qwen/qwen3.5-9b']);
   assert.equal(models[0].loaded, true);
@@ -60,7 +60,7 @@ test('embedding models are dropped and catalogue metadata is kept', async () => 
   assert.equal(models[1].loaded, false);
 
   // Servers without the richer catalogue (llmster) still get a usable list.
-  const bare = await startMockLmStudio({ catalogue: false });
+  const bare = await startMockOpenAICompatible({ catalogue: false });
   const bareModels = await client(bare.url).listModels();
   assert.equal(bareModels.models.length, 2);
   assert.equal(bareModels.models[0].loaded, false);
@@ -81,10 +81,10 @@ test('model choice prefers the pinned id, then the loaded model', () => {
     { id: 'b', loaded: true },
     { id: 'c', loaded: false },
   ];
-  assert.equal(LMStudioClient.pickModel(models, 'c').id, 'c');
-  assert.equal(LMStudioClient.pickModel(models, null).id, 'b');
-  assert.equal(LMStudioClient.pickModel(models, 'missing').id, 'b', 'a stale pin falls back to the loaded model');
-  assert.equal(LMStudioClient.pickModel([], null), null);
+  assert.equal(OpenAICompatibleClient.pickModel(models, 'c').id, 'c');
+  assert.equal(OpenAICompatibleClient.pickModel(models, null).id, 'b');
+  assert.equal(OpenAICompatibleClient.pickModel(models, 'missing').id, 'b', 'a stale pin falls back to the loaded model');
+  assert.equal(OpenAICompatibleClient.pickModel([], null), null);
 });
 
 /* ---------- batch alignment ---------- */
@@ -95,7 +95,7 @@ function batchOf(request) {
 }
 
 test('a batch is sent as numbered JSON and comes back keyed by those numbers', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const result = await client(mock.url).translate({ texts: ['First line', 'Second line'], targetLang: 'RU' });
   assert.deepEqual(result.texts, ['ru: First line', 'ru: Second line']);
   assert.ok(result.tokens > 0);
@@ -108,7 +108,7 @@ test('a batch is sent as numbered JSON and comes back keyed by those numbers', a
 });
 
 test('a server that rejects the grammar degrades to JSON, and the shape is remembered', async () => {
-  const mock = await startMockLmStudio({ rejectSchema: true });
+  const mock = await startMockOpenAICompatible({ rejectSchema: true });
   const c = client(mock.url);
   const result = await c.translate({ texts: ['Alpha', 'Beta'], targetLang: 'RU' });
   assert.deepEqual(result.texts, ['ru: Alpha', 'ru: Beta']);
@@ -118,7 +118,7 @@ test('a server that rejects the grammar degrades to JSON, and the shape is remem
 });
 
 test('a 502 invalid-JSON gateway error degrades the reply shape without retrying the same grammar', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 502, body: { error: { message: "model did not return valid JSON: Expecting ':' delimiter" } } }],
   });
   const c = client(mock.url);
@@ -130,7 +130,7 @@ test('a 502 invalid-JSON gateway error degrades the reply shape without retrying
 });
 
 test('a server that rejects every structured shape falls back to numbered text', async () => {
-  const mock = await startMockLmStudio({ rejectFormats: true, behavior: 'renumber' });
+  const mock = await startMockOpenAICompatible({ rejectFormats: true, behavior: 'renumber' });
   const c = client(mock.url);
   const result = await c.translate({ texts: ['one', 'two', 'three'], targetLang: 'RU' });
   assert.deepEqual(result.texts, ['ru: one', 'ru: two', 'ru: three'], 'renumbered lines are taken in position order');
@@ -140,7 +140,7 @@ test('a server that rejects every structured shape falls back to numbered text',
 });
 
 test('a reply missing keys is halved until every line lands', async () => {
-  const mock = await startMockLmStudio({ behavior: 'drops' });
+  const mock = await startMockOpenAICompatible({ behavior: 'drops' });
   const texts = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`);
   const result = await client(mock.url).translate({ texts, targetLang: 'RU' });
   assert.deepEqual(result.texts, texts.map((line) => `ru: ${line}`), 'every line lands back on its own cue');
@@ -152,7 +152,7 @@ test('a reply missing keys is halved until every line lands', async () => {
 test('a merged batch whose rows shifted is refused, not written onto the wrong cues', async () => {
   // Every key came back, so the reply looks complete; the tell is one row
   // repeating an earlier translation for a different source line.
-  const mock = await startMockLmStudio({ behavior: 'shift' });
+  const mock = await startMockOpenAICompatible({ behavior: 'shift' });
   const texts = Array.from({ length: 8 }, (_, index) => `line ${index + 1} of the student council show`);
   const result = await client(mock.url).translate({ texts, targetLang: 'RU' });
   assert.deepEqual(result.texts, texts.map((line) => `ru: ${line}`), 'a shifted batch must never reach the cues');
@@ -161,7 +161,7 @@ test('a merged batch whose rows shifted is refused, not written onto the wrong c
 });
 
 test('an echoed batch is retried warmer and degrades to single lines', async () => {
-  const mock = await startMockLmStudio({ behavior: 'source' });
+  const mock = await startMockOpenAICompatible({ behavior: 'source' });
   const texts = ['The letters gently rise up', 'and dance before my eyes'];
   const result = await client(mock.url).translate({ texts, targetLang: 'RU' });
   assert.equal(result.texts.length, 2);
@@ -170,10 +170,10 @@ test('an echoed batch is retried warmer and degrades to single lines', async () 
 });
 
 test('a reply with no usable content is reported, not silently dropped', async () => {
-  const mock = await startMockLmStudio({ behavior: 'empty' });
+  const mock = await startMockOpenAICompatible({ behavior: 'empty' });
   await assert.rejects(
     () => client(mock.url).translate({ texts: ['one', 'two'], targetLang: 'RU' }),
-    (error) => error instanceof LMStudioError && /could not translate one line/.test(error.message),
+    (error) => error instanceof OpenAICompatibleError && /could not translate one line/.test(error.message),
   );
   await mock.close();
 });
@@ -219,7 +219,7 @@ test('the guards catch an echoed batch, a shifted batch and an emptied line', ()
 });
 
 test('thinking is off by default and follows the UI choice', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   await client(mock.url).translate({ texts: ['a', 'b'], targetLang: 'RU' });
   assert.equal(mock.requests[0].reasoning, 'none', 'off maps to reasoning_effort=none');
   assert.equal(mock.requests[0].thinking, false, 'off also tells the chat template to skip thinking');
@@ -235,7 +235,7 @@ test('thinking is off by default and follows the UI choice', async () => {
 });
 
 test('a server that rejects the thinking flag retries without it', async () => {
-  const mock = await startMockLmStudio({ rejectThinking: true });
+  const mock = await startMockOpenAICompatible({ rejectThinking: true });
   const c = client(mock.url);
   const result = await c.translate({ texts: ['a', 'b'], targetLang: 'RU' });
   assert.deepEqual(result.texts, ['ru: a', 'ru: b']);
@@ -254,7 +254,7 @@ test('a thinking model that answers in prose still yields its JSON', async () =>
 /* ---------- sampling and extra request JSON ---------- */
 
 test('sampling options are sent only when finite and non-null', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   await client(mock.url).translate({ texts: ['Hello'], targetLang: 'RU' });
   const defaults = mock.requests[0].body;
   for (const key of ['top_p', 'top_k', 'min_p', 'repeat_penalty', 'presence_penalty', 'frequency_penalty', 'seed']) {
@@ -289,7 +289,7 @@ test('sampling options are sent only when finite and non-null', async () => {
 });
 
 test('extra request JSON merges after built-ins and wins for allowed keys', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, {
     topP: 0.5,
     topK: 20,
@@ -318,7 +318,7 @@ test('extra request JSON merges after built-ins and wins for allowed keys', asyn
 });
 
 test('invalid extra request JSON and reserved keys throw before contacting the server', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const invalid = [
     '{not json',
     '[]',
@@ -335,7 +335,7 @@ test('invalid extra request JSON and reserved keys throw before contacting the s
     const c = client(mock.url, { extraJson });
     await assert.rejects(
       () => c.translate({ texts: ['Hello'], targetLang: 'RU' }),
-      (error) => error instanceof LMStudioError && /Extra request JSON/.test(error.message),
+      (error) => error instanceof OpenAICompatibleError && /Extra request JSON/.test(error.message),
       `extraJson=${String(extraJson)}`,
     );
   }
@@ -354,7 +354,7 @@ test('a server that rejects a sampling field strips it and remembers that', asyn
     { key: 'seed', options: { seed: 123 } },
   ];
   for (const { key, options } of cases) {
-    const mock = await startMockLmStudio({
+    const mock = await startMockOpenAICompatible({
       script: [{ status: 400, body: { error: { message: `Unknown field '${key}' is not supported` } } }],
     });
     const c = client(mock.url, options);
@@ -371,7 +371,7 @@ test('a server that rejects a sampling field strips it and remembers that', asyn
 });
 
 test('a rejected sampling key from extra request JSON is removed and remembered', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 400, body: { error: { message: "Invalid 'repetition_penalty' value" } } }],
   });
   const c = client(mock.url, { extraJson: '{"repetition_penalty":1.05,"top_k":40}' });
@@ -388,7 +388,7 @@ test('a rejected sampling key from extra request JSON is removed and remembered'
   assert.ok(!('repetition_penalty' in mock.requests[1].body));
   assert.equal(mock.requests[1].body.top_k, 40);
 
-  const extraMock = await startMockLmStudio({
+  const extraMock = await startMockOpenAICompatible({
     script: [{ status: 400, body: { error: { message: "Unsupported parameter: 'top_k'" } } }],
   });
   const extraClient = client(extraMock.url, { extraJson: { top_k: 25, top_a: 0.1 } });
@@ -411,7 +411,7 @@ test('rejected sampling fields do not consume the retry budget', async () => {
     { status: 400, body: { error: { message: "Invalid 'frequency_penalty' value" } } },
     { status: 400, body: { error: { message: "Invalid 'seed' value" } } },
   ];
-  const mock = await startMockLmStudio({ script });
+  const mock = await startMockOpenAICompatible({ script });
   const c = client(mock.url, {
     topP: 0.9,
     topK: 40,
@@ -433,7 +433,7 @@ test('rejected sampling fields do not consume the retry budget', async () => {
 });
 
 test('a server that rejects every optional parameter in turn still completes the request', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     rejectThinking: true,
     rejectCache: true,
     script: [{ status: 400, body: { error: { message: "Invalid 'reasoning_effort' value: 'none'" } } }],
@@ -452,7 +452,7 @@ test('a server that rejects every optional parameter in turn still completes the
 });
 
 test('a server that rejects the thinking parameter retries without it', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 400, body: { error: { message: "Invalid 'reasoning_effort' value: 'none'" } } }],
   });
   const c = client(mock.url);
@@ -464,15 +464,15 @@ test('a server that rejects the thinking parameter retries without it', async ()
 });
 
 test('a rate-limited server is retried, a rejected request is not', async () => {
-  const retry = await startMockLmStudio({ script: [{ status: 429 }, { status: 500 }] });
+  const retry = await startMockOpenAICompatible({ script: [{ status: 429 }, { status: 500 }] });
   const result = await client(retry.url).translate({ texts: ['again'], targetLang: 'RU' });
   assert.deepEqual(result.texts, ['ru: again']);
   assert.equal(retry.requests.length, 1, 'only the successful attempt reaches the chat handler');
 
-  const rejected = await startMockLmStudio({ script: [{ status: 400, body: { error: { message: 'bad request' } } }] });
+  const rejected = await startMockOpenAICompatible({ script: [{ status: 400, body: { error: { message: 'bad request' } } }] });
   await assert.rejects(
     () => client(rejected.url).translate({ texts: ['x'], targetLang: 'RU' }),
-    (error) => error instanceof LMStudioError && error.status === 400 && !error.retryable,
+    (error) => error instanceof OpenAICompatibleError && error.status === 400 && !error.retryable,
   );
   await retry.close();
   await rejected.close();
@@ -481,7 +481,7 @@ test('a rate-limited server is retried, a rejected request is not', async () => 
 /* ---------- context modes ---------- */
 
 test('system mode puts the context and the instruction in every batch', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, { contextMode: 'system' });
   const options = { targetLang: 'RU', sourceLang: 'EN', targetName: 'Russian', sourceName: 'English', context: 'Yume is the president' };
   await c.translate({ texts: ['a', 'b'], ...options });
@@ -498,14 +498,38 @@ test('system mode puts the context and the instruction in every batch', async ()
 });
 
 test('none mode sends no context at all', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   await client(mock.url, { contextMode: 'none' }).translate({ texts: ['a', 'b'], targetLang: 'RU', context: 'Yume is the president' });
   assert.ok(!mock.requests[0].system.includes('Yume'));
   await mock.close();
 });
 
+test('custom system prompt template fills placeholders and keeps context optional', async () => {
+  const mock = await startMockOpenAICompatible();
+  const c = client(mock.url, {
+    systemPrompt: 'Translate {{source}} -> {{target}}.\r\nCONTEXT:\r\n{{context}}\r\nJSON only.',
+  });
+  await c.translate({
+    texts: ['a'], targetLang: 'RU', targetName: 'Russian', sourceName: 'English',
+    context: 'Yume is the president',
+  });
+  assert.equal(
+    mock.requests[0].system,
+    'Translate English -> Russian.\nCONTEXT:\nTranslation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):\nYume is the president\nJSON only.',
+  );
+  await client(mock.url, {
+    contextMode: 'none',
+    systemPrompt: 'Only {{source}} to {{target}}. {{context}}',
+  }).translate({
+    texts: ['b'], targetLang: 'RU', targetName: 'Russian', sourceName: 'English',
+    context: 'hidden',
+  });
+  assert.equal(mock.requests[1].system, 'Only English to Russian.');
+  await mock.close();
+});
+
 test('window mode replays previous pairs and serialises batches', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, { contextMode: 'window', historyLines: 2 });
   assert.equal(c.sequential, true);
   await c.translate({ texts: ['one', 'two'], targetLang: 'RU' });
@@ -546,7 +570,7 @@ function slowResponse(signal, payload) {
 
 test('an already-aborted signal cancels before contacting the server', async () => {
   let calls = 0;
-  const c = new LMStudioClient({
+  const c = new OpenAICompatibleClient({
     baseUrl: 'http://localhost:1234',
     model: 'm',
     fetch: async () => {
@@ -562,7 +586,7 @@ test('an already-aborted signal cancels before contacting the server', async () 
 });
 
 test('request timeout also covers reading the response body', async () => {
-  const c = new LMStudioClient({
+  const c = new OpenAICompatibleClient({
     baseUrl: 'http://localhost:1234',
     model: 'm',
     timeout: 25,
@@ -570,13 +594,13 @@ test('request timeout also covers reading the response body', async () => {
   });
   await assert.rejects(
     c.request('/v1/models'),
-    (error) => error instanceof LMStudioError && /timed out/i.test(error.message) && error.retryable,
+    (error) => error instanceof OpenAICompatibleError && /timed out/i.test(error.message) && error.retryable,
   );
 });
 
 test('aborting while the response body is downloading rejects as cancelled', async () => {
   const controller = new AbortController();
-  const c = new LMStudioClient({
+  const c = new OpenAICompatibleClient({
     baseUrl: 'http://localhost:1234',
     model: 'm',
     fetch: async (url, init) => {
@@ -589,21 +613,21 @@ test('aborting while the response body is downloading rejects as cancelled', asy
 });
 
 test('an unreadable success response is reported', async () => {
-  const c = new LMStudioClient({
+  const c = new OpenAICompatibleClient({
     baseUrl: 'http://localhost:1234',
     model: 'm',
     fetch: async () => jsonResponse('<html>gateway</html>'),
   });
   await assert.rejects(
     c.request('/v1/models'),
-    (error) => error instanceof LMStudioError && /unreadable/i.test(error.message),
+    (error) => error instanceof OpenAICompatibleError && /unreadable/i.test(error.message),
   );
 });
 
 test('listModels propagates cancellation from the catalogue probe', async () => {
   const controller = new AbortController();
   let calls = 0;
-  const c = new LMStudioClient({
+  const c = new OpenAICompatibleClient({
     baseUrl: 'http://localhost:1234',
     model: 'm',
     fetch: async () => {
@@ -617,7 +641,7 @@ test('listModels propagates cancellation from the catalogue probe', async () => 
 });
 
 test('a zero continuity window sends no history', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, { contextMode: 'window', historyLines: 0 });
   await c.translate({
     texts: ['one', 'two'],
@@ -629,12 +653,12 @@ test('a zero continuity window sends no history', async () => {
 });
 
 test('a prompt that does not fit the context window is refused before sending', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, { contextLength: 1200 });
   const huge = 'word '.repeat(1500);
   await assert.rejects(
     c.translate({ texts: [huge], targetLang: 'RU' }),
-    (error) => error instanceof LMStudioError && error.contextOverflow,
+    (error) => error instanceof OpenAICompatibleError && error.contextOverflow,
   );
   assert.equal(mock.requests.length, 0);
   await mock.close();
@@ -660,7 +684,7 @@ test('batch size follows the model context window and shrinks with context and h
 });
 
 test('a request never asks for more tokens than the context window has left', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, { contextLength: 1200 });
   const texts = Array.from({ length: 24 }, (_, index) => `line ${index} ${(index + 1) * 20} characters of subtitle text padded out`.slice(0, 90));
   const result = await c.translate({ texts, targetLang: 'RU' });
@@ -673,7 +697,7 @@ test('a request never asks for more tokens than the context window has left', as
 });
 
 test('a batch too large for the window is split before anything is sent', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url, { contextLength: 1024 });
   const texts = Array.from({ length: 16 }, (_, index) => `${index} `.repeat(40) + 'long subtitle line');
   const result = await c.translate({ texts, targetLang: 'RU' });
@@ -686,7 +710,7 @@ test('a batch too large for the window is split before anything is sent', async 
 });
 
 test('a server that refuses a batch for context halves it instead of retrying', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 500, body: { error: { message: 'Context size has been exceeded.' } } }],
   });
   const c = client(mock.url, { contextLength: 4096 });
@@ -699,24 +723,24 @@ test('a server that refuses a batch for context halves it instead of retrying', 
 });
 
 test('the thinking parameter follows the values the server advertises', async () => {
-  assert.equal(reasoningValue('off', ['off', 'on']), 'off', 'LM Studio lists off/on');
+  assert.equal(reasoningValue('off', ['off', 'on']), 'off', 'catalogues that advertise off/on');
   assert.equal(reasoningValue('low', ['off', 'on']), 'on', 'a requested effort maps onto the only thinking value it has');
   assert.equal(reasoningValue('off', []), 'none', 'a server that lists nothing keeps the OpenAI-style value');
   assert.equal(reasoningValue('default', ['off', 'on']), undefined, 'server default sends nothing');
 
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   await client(mock.url, { reasoning: 'off', reasoningOptions: ['off', 'on'] }).translate({ texts: ['a'], targetLang: 'RU' });
   assert.equal(mock.requests[0].reasoning, 'off', 'a value the server does not list would be ignored silently');
   await mock.close();
 });
 
 test('cache_prompt is sent, and dropped when the server rejects it', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   await client(mock.url).translate({ texts: ['a', 'b'], targetLang: 'RU' });
   assert.equal(mock.requests[0].cachePrompt, true, 'llama.cpp reuses the shared prompt prefix');
   await mock.close();
 
-  const rejecting = await startMockLmStudio({ rejectCache: true });
+  const rejecting = await startMockOpenAICompatible({ rejectCache: true });
   const c = client(rejecting.url);
   await c.translate({ texts: ['a', 'b'], targetLang: 'RU' });
   assert.equal(c.cachePromptUnsupported, true);
@@ -736,7 +760,7 @@ async function setupRun({ behavior = 'faithful', chatDelayMs = 0 } = {}) {
 
   const scan = new ScanService({ tools, cacheDir: path.join(dir, '.cache') });
   const { files } = await scan.scan({ folder: dir });
-  const mock = await startMockLmStudio({ behavior, chatDelayMs });
+  const mock = await startMockOpenAICompatible({ behavior, chatDelayMs });
   return { dir, files, tracks: files[0].tracks, scan, mock, events: [] };
 }
 
@@ -744,9 +768,9 @@ function jobs(tracks) {
   return tracks.map((track) => ({ track, sourceLang: track.language?.code ?? null }));
 }
 
-test('LM Studio translation writes sidecars and counts tokens', async () => {
+test('OpenAI-compatible translation writes sidecars and counts tokens', async () => {
   const ctx = await setupRun();
-  const client = new LMStudioClient({ baseUrl: ctx.mock.url, model: 'translate-gemma-4-sub-e4b', contextLength: 8192 });
+  const client = new OpenAICompatibleClient({ baseUrl: ctx.mock.url, model: 'translate-gemma-4-sub-e4b', contextLength: 8192 });
   const result = await runTranslation({
     jobs: jobs(ctx.tracks),
     targetLang: 'RU',
@@ -758,7 +782,7 @@ test('LM Studio translation writes sidecars and counts tokens', async () => {
     tools,
     batchBytes: client.batchLimits({ context: 'student council anime' }).bytes,
     batchLines: client.batchLimits({ context: 'student council anime' }).lines,
-    engineLabel: 'LM Studio',
+    engineLabel: 'OpenAI-compatible',
     emit: (event) => ctx.events.push(event),
   });
 
@@ -768,13 +792,13 @@ test('LM Studio translation writes sidecars and counts tokens', async () => {
 
   const written = fs.readFileSync(result.results[0].target, 'utf8');
   assert.match(written, /ru: Hello, world/, 'ASS markup is dropped and the line is translated');
-  assert.ok(ctx.events.some((event) => event.type === 'state' && event.state === 'contacting LM Studio'));
+  assert.ok(ctx.events.some((event) => event.type === 'state' && event.state === 'contacting OpenAI-compatible'));
   await ctx.mock.close();
 });
 
 test('small context windows split a track into several requests', async () => {
   const ctx = await setupRun();
-  const client = new LMStudioClient({ baseUrl: ctx.mock.url, model: 'translate-gemma-4-sub-e4b', contextLength: 600 });
+  const client = new OpenAICompatibleClient({ baseUrl: ctx.mock.url, model: 'translate-gemma-4-sub-e4b', contextLength: 600 });
   await runTranslation({
     jobs: jobs(ctx.tracks.slice(0, 1)),
     targetLang: 'RU',
@@ -799,7 +823,7 @@ test('continuity mode sends batches in order with the previous lines attached', 
   const rescan = await ctx.scan.scan({ folder: ctx.dir });
   const track = rescan.files[0].tracks.find((item) => item.kind === 'sidecar' && item.fileName === 'video.th.srt');
 
-  const client = new LMStudioClient({
+  const client = new OpenAICompatibleClient({
     baseUrl: ctx.mock.url,
     model: 'translate-gemma-4-sub-e4b',
     contextMode: 'window',
@@ -833,10 +857,10 @@ test('continuity mode sends batches in order with the previous lines attached', 
   await ctx.mock.close();
 });
 
-test('a cancelled LM Studio run stops cleanly', async () => {
+test('a cancelled OpenAI-compatible run stops cleanly', async () => {
   const ctx = await setupRun({ chatDelayMs: 200 });
   const controller = new AbortController();
-  const client = new LMStudioClient({ baseUrl: ctx.mock.url, model: 'translate-gemma-4-sub-e4b', contextLength: 400 });
+  const client = new OpenAICompatibleClient({ baseUrl: ctx.mock.url, model: 'translate-gemma-4-sub-e4b', contextLength: 400 });
   const run = runTranslation({
     jobs: jobs(ctx.tracks),
     targetLang: 'RU',
@@ -860,7 +884,7 @@ test('a cancelled LM Studio run stops cleanly', async () => {
 /* ---------- context draft generation ---------- */
 
 test('generateContext drafts a structured profile from sampled lines', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url);
   const draft = await c.generateContext({
     texts: ['Yume joins the student council.', 'SOS Brigade meets after school.'],
@@ -926,7 +950,7 @@ test('generateContext drafts a structured profile from sampled lines', async () 
 });
 
 test('generateContext includes title metadata in the prompt and user JSON', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url);
   const metadata = {
     providerId: 'anilist',
@@ -979,7 +1003,7 @@ test('generateContext includes title metadata in the prompt and user JSON', asyn
 });
 
 test('generateContext accepts empty subtitle lines when metadata is supplied', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = client(mock.url);
   const metadata = {
     title: 'Re:ZERO',
@@ -1006,7 +1030,7 @@ test('generateContext accepts empty subtitle lines when metadata is supplied', a
 });
 
 test('generateContext falls back to json_object when the grammar is rejected', async () => {
-  const mock = await startMockLmStudio({ rejectSchema: true });
+  const mock = await startMockOpenAICompatible({ rejectSchema: true });
   const c = client(mock.url);
   const draft = await c.generateContext({ texts: ['a line'], targetLang: 'RU' });
   assert.equal(draft.synopsis, 'Students run a radio club.');
@@ -1018,7 +1042,7 @@ test('generateContext falls back to json_object when the grammar is rejected', a
 });
 
 test('generateContext maps legacy character field names onto the new fields', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     draft: {
       synopsis: 'Students run a radio club.',
       genre: '',
@@ -1053,7 +1077,7 @@ test('generateContext maps legacy character field names onto the new fields', as
 });
 
 test('generateContext falls back quickly after a 502 structured-output error without retrying', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 502, body: { error: { message: 'structured output incomplete: finish_reason=length' } } }],
   });
   const c = client(mock.url);
@@ -1065,7 +1089,7 @@ test('generateContext falls back quickly after a 502 structured-output error wit
 });
 
 test('generateContext falls back when the server rejects malformed structured JSON', async () => {
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 502, body: { error: { message: 'model did not return valid JSON: duplicate JSON key: source' } } }],
   });
   const c = client(mock.url);
@@ -1078,7 +1102,7 @@ test('generateContext falls back when the server rejects malformed structured JS
 
 test('generateContext falls back to plain JSON when structured reply shapes fail', async () => {
   const structured = { status: 502, body: { error: { message: 'structured output incomplete: finish_reason=length' } } };
-  const mock = await startMockLmStudio({ script: [structured, { ...structured }] });
+  const mock = await startMockOpenAICompatible({ script: [structured, { ...structured }] });
   const c = client(mock.url);
   const draft = await c.generateContext({ texts: ['a line'], targetLang: 'RU' });
   assert.equal(draft.synopsis, 'Students run a radio club.');
@@ -1090,30 +1114,30 @@ test('generateContext falls back to plain JSON when structured reply shapes fail
 
 test('generateContext reports a readable error when all reply shapes fail', async () => {
   const structured = { status: 502, body: { error: { message: 'structured output incomplete: finish_reason=length' } } };
-  const mock = await startMockLmStudio({ script: [structured, { ...structured }, { ...structured }] });
+  const mock = await startMockOpenAICompatible({ script: [structured, { ...structured }, { ...structured }] });
   const c = client(mock.url);
   await assert.rejects(
     c.generateContext({ texts: ['a line'], targetLang: 'RU' }),
-    (error) => error instanceof LMStudioError
+    (error) => error instanceof OpenAICompatibleError
       && /returned 502/i.test(error.message)
       && /structured output/i.test(error.message),
   );
   await mock.close();
 });
 
-test('generateContext throws LMStudioError when the reply is unusable', async () => {
-  const mock = await startMockLmStudio({ behavior: 'empty' });
+test('generateContext throws OpenAICompatibleError when the reply is unusable', async () => {
+  const mock = await startMockOpenAICompatible({ behavior: 'empty' });
   const c = client(mock.url);
   await assert.rejects(
     c.generateContext({ texts: ['a line'], targetLang: 'RU' }),
-    (error) => error instanceof LMStudioError && /unusable|empty/i.test(error.message),
+    (error) => error instanceof OpenAICompatibleError && /unusable|empty/i.test(error.message),
   );
   await mock.close();
 });
 
 test('generateContext works through the OpenAI-compatible client', async () => {
   const { OpenAIClient } = require('../src/core/openai');
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   const c = new OpenAIClient({ baseUrl: mock.url, model: 'gpt-test', apiKey: 'sk-test' });
   const metadata = { title: 'Re:ZERO', overview: 'Another world.', genres: ['fantasy'] };
   const draft = await c.generateContext({
@@ -1131,7 +1155,7 @@ test('generateContext works through the OpenAI-compatible client', async () => {
 
 test('OpenAI-compatible generateContext falls back on 502 structured output without retrying', async () => {
   const { OpenAIClient } = require('../src/core/openai');
-  const mock = await startMockLmStudio({
+  const mock = await startMockOpenAICompatible({
     script: [{ status: 502, body: { error: { message: 'structured output incomplete: finish_reason=length' } } }],
   });
   const c = new OpenAIClient({ baseUrl: mock.url, model: 'gpt-test', apiKey: 'sk-test' });
@@ -1144,7 +1168,7 @@ test('OpenAI-compatible generateContext falls back on 502 structured output with
 });
 
 test('system context prompt calls the brief terminology rules to follow strictly', async () => {
-  const mock = await startMockLmStudio();
+  const mock = await startMockOpenAICompatible();
   await client(mock.url, { contextMode: 'system' }).translate({ texts: ['a'], targetLang: 'RU', context: 'brief' });
   assert.match(mock.requests[0].system, /follow strictly/i);
   assert.match(mock.requests[0].system, /brief/);

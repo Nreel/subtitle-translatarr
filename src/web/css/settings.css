@@ -454,6 +454,59 @@ body:has(select:focus) .info-badge::after {
   flex: 1 1 100%;
 }
 
+.system-prompt-block {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.system-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.system-prompt-head label {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.system-prompt-help {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.system-prompt-input {
+  min-height: 210px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.system-prompt-info {
+  color: var(--muted);
+  font-size: 0.79rem;
+}
+
+.system-prompt-info > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.system-prompt-info p {
+  margin: 6px 0 0;
+  line-height: 1.45;
+}
+
 /* Metadata */
 
 .test-result {
