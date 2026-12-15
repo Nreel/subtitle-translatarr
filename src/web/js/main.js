@@ -505,6 +505,7 @@ function buildEventStatusTask(event) {
     indeterminate: false,
     countdown,
   };
+  const href = event.target && event.target.href ? event.target.href : null;
   if (isNotification) {
     const variant = event.variant || (ok ? 'success' : 'error');
     const stateText = !ok ? 'Error' : (variant === 'success' ? 'Success' : 'Notice');
@@ -520,6 +521,7 @@ function buildEventStatusTask(event) {
       subtaskText: '',
       ...timing,
       cancelJobId: null,
+      href,
       title: event.summary || '',
     };
   }
@@ -536,6 +538,7 @@ function buildEventStatusTask(event) {
       subtaskText: `${event.summary || (isIntegration ? 'Integration event' : 'Webhook received')}${!ok && event.error ? ` — ${event.error}` : ''}`,
       ...timing,
       cancelJobId: null,
+      href,
       title: event.summary || '',
     };
   }
@@ -552,6 +555,7 @@ function buildEventStatusTask(event) {
     subtaskText: event.jobId ? `Event: ${type || 'changed'} · job ${event.jobId}` : `Event: ${type || 'changed'}`,
     ...timing,
     cancelJobId: null,
+    href,
     title: event.summary || '',
   };
 }
@@ -598,6 +602,7 @@ function buildStatusTasks(overview) {
       percent,
       indeterminate: percent === null,
       cancelJobId: job.id,
+      href: job.target && job.target.href ? job.target.href : null,
       title: [progress.message, job.trackLabel].filter(Boolean).join('\n'),
     });
   }
@@ -824,6 +829,22 @@ function createStatusRow(task) {
       progressWrap),
     metaEl,
     cancelBtn);
+  row.dataset.href = task.href || '';
+  row.addEventListener('click', (event) => {
+    const href = row.dataset.href;
+    if (!href) return;
+    if (event.target && typeof event.target.closest === 'function'
+      && event.target.closest('button, a, input, select, textarea, label')) return;
+    window.location.hash = href.startsWith('#') ? href : `#${href}`;
+  });
+  row.addEventListener('keydown', (event) => {
+    if (event.target !== row) return;
+    const href = row.dataset.href;
+    if (!href) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    window.location.hash = href.startsWith('#') ? href : `#${href}`;
+  });
   return {
     row, dot, state, taskTextEl, modelEl, subtaskEl, progressWrap, progressBar, metaEl, cancelBtn,
   };
@@ -831,6 +852,9 @@ function createStatusRow(task) {
 
 function updateStatusBarRow(refs, task) {
   refs.row.classList.toggle('is-warning', Boolean(task.warning));
+  refs.row.dataset.href = task.href || '';
+  refs.row.classList.toggle('statusbar-link', Boolean(task.href));
+  refs.row.tabIndex = task.href ? 0 : -1;
   refs.dot.className = `status-dot ${task.dotClass}`;
   refs.state.textContent = task.stateText;
   refs.state.classList.toggle('running', Boolean(task.stateRunning));

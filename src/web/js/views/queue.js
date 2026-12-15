@@ -39,6 +39,40 @@ function isErrorJob(job) {
   return Boolean(job && job.state === 'failed');
 }
 
+function jobTargetHref(job) {
+  return job && job.target && typeof job.target.href === 'string' && job.target.href
+    ? job.target.href
+    : null;
+}
+
+function isInteractiveEvent(event) {
+  const target = event && event.target;
+  return Boolean(target && typeof target.closest === 'function'
+    && target.closest('a, button, input, select, textarea, label, summary'));
+}
+
+function makeNavigable(element, href, className) {
+  if (!element || !href) return element;
+  element.classList.add(className || 'is-navigable');
+  element.setAttribute('role', 'link');
+  element.tabIndex = 0;
+  if (!element.title) element.title = 'Open in title card';
+  const go = () => {
+    window.location.hash = href.startsWith('#') ? href : `#${href}`;
+  };
+  element.addEventListener('click', (event) => {
+    if (isInteractiveEvent(event)) return;
+    go();
+  });
+  element.addEventListener('keydown', (event) => {
+    if (event.target !== element) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    go();
+  });
+  return element;
+}
+
 function historyTypeOptions(category, events, history) {
   if (category === 'all') return [];
   const counts = new Map();
@@ -330,6 +364,8 @@ function buildActiveJobCard(job) {
     onclick: () => refs.ctx.cancelJob(job.id, cancelBtn),
   }, 'Cancel') : null;
   const contextLink = buildUsedContextLink(job);
+  const targetHref = jobTargetHref(job);
+  const titleText = `${job.titleName || 'Untitled'}${job.episodeLabel ? ` — ${job.episodeLabel}` : ''}`;
 
   const progressHost = h('div', { class: 'job-card-progress' }, buildProgress(job));
   const card = h('article', { class: 'card job-card', dataset: { jobId: job.id } },
@@ -338,7 +374,9 @@ function buildActiveJobCard(job) {
         h('div', { class: 'job-title' },
           badge(typeLabel(job.type), typeBadgeClass(job.type)),
           job.manual ? badge('manual', 'badge-accent') : null,
-          h('span', null, `${job.titleName || 'Untitled'}${job.episodeLabel ? ` — ${job.episodeLabel}` : ''}`)),
+          targetHref
+            ? h('a', { class: 'job-title-link', href: targetHref }, titleText)
+            : h('span', null, titleText)),
         h('div', { class: 'badge-row' },
           badge(stateLabel(job.state), stateBadgeClass(job.state)),
           job.kind ? badge(kindLabel(job.kind), 'badge-muted') : null),
@@ -353,6 +391,7 @@ function buildActiveJobCard(job) {
     progressHost,
     job.error ? h('p', { class: 'job-error' }, job.error) : null,
     job.reason && job.state !== 'running' ? h('p', { class: 'small muted' }, job.reason) : null);
+  makeNavigable(card, targetHref, 'job-card-link');
   return { card, progressHost };
 }
 
@@ -391,6 +430,7 @@ function updateQueueView() {
     filePath: job.filePath, trackLabel: job.trackLabel,
     manual: job.manual, createdAt: job.createdAt, startedAt: job.startedAt, error: job.error, reason: job.reason,
     usedContext: job.usedContext || null,
+    targetHref: jobTargetHref(job),
   })) });
   if (activeSig !== refs.activeSig) {
     const activeEl = document.activeElement;
@@ -442,12 +482,14 @@ function updateQueueView() {
       const result = h('td', { class: 'nowrap' });
       result.appendChild(badge(ok ? 'OK' : 'Error', ok ? 'badge-success' : 'badge-danger'));
       if (event.error) result.appendChild(h('div', { class: 'small form-error' }, event.error));
-      return h('tr', null,
+      const href = event.target && event.target.href ? event.target.href : null;
+      const row = h('tr', null,
         h('td', { class: 'nowrap' }, formatDate(event.at)),
         h('td', { class: 'nowrap' }, badge(sourceLabel(event.source), event.kind === 'queue' ? 'badge-muted' : 'badge-info')),
         h('td', { class: 'nowrap' }, event.eventType || '—'),
         h('td', { class: 'details' }, event.summary || '—'),
         result);
+      return makeNavigable(row, href, 'history-row-link');
     });
     const eventsTable = h('table', { class: 'table history-table events-table' },
       h('thead', null, h('tr', null,
@@ -473,12 +515,16 @@ function updateQueueView() {
         details.appendChild(h('span', { class: 'muted' }, '—'));
       }
       const contextLink = buildUsedContextLink(job);
-      return h('tr', null,
+      const targetHref = jobTargetHref(job);
+      const titleText = job.titleName || 'Untitled';
+      const row = h('tr', null,
         h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),
         h('td', { class: 'nowrap' }, badge(typeLabel(job.type), typeBadgeClass(job.type))),
         h('td', null,
           h('div', { class: 'cell-stack' },
-            h('span', { class: 'track-title' }, job.titleName || 'Untitled'),
+            targetHref
+              ? h('a', { class: 'track-title job-title-link', href: targetHref }, titleText)
+              : h('span', { class: 'track-title' }, titleText),
             h('span', { class: 'sub' }, job.episodeLabel || ''),
             contextLink ? h('span', { class: 'sub' }, contextLink) : null,
             job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
@@ -486,6 +532,7 @@ function updateQueueView() {
         h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),
         details,
         h('td', { class: 'nowrap' }, job.manual ? badge('manual', 'badge-accent') : h('span', { class: 'muted' }, '—')));
+      return makeNavigable(row, targetHref, 'history-row-link');
     }));
     const table = h('table', { class: 'table history-table' },
       h('thead', null, h('tr', null,

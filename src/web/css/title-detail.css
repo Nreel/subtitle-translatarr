@@ -508,3 +508,19 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
+
+.focus-flash {
+  border-radius: var(--radius-sm);
+  animation: focus-flash 2.4s ease-out;
+}
+
+@keyframes focus-flash {
+  0% {
+    box-shadow: 0 0 0 2px var(--accent),
+      0 0 0 6px color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent,
+      0 0 0 6px transparent;
+  }
+}

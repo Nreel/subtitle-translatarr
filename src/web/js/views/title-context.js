@@ -225,7 +225,7 @@ export function buildContextPanel(detail, onEdit, options = {}) {
   panel.appendChild(charBlock);
 
   const glossary = Array.isArray(profile.glossary) ? profile.glossary : [];
-  const glossaryBlock = h('div', { class: 'context-block' }, h('h3', null, `Glossary (${glossary.length})`));
+  const glossaryBlock = h('div', { class: 'context-block', id: 'context-glossary' }, h('h3', null, `Glossary (${glossary.length})`));
   if (glossary.length === 0) {
     glossaryBlock.appendChild(h('p', { class: 'muted small' }, 'No glossary entries.'));
   } else {

@@ -60,6 +60,35 @@
   text-decoration: underline;
 }
 
+.job-card-link,
+.history-row-link {
+  cursor: pointer;
+}
+
+.job-card-link:hover {
+  border-color: var(--accent);
+}
+
+.job-card-link:focus-visible,
+.history-row-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.history-row-link:hover td {
+  background: var(--surface-2);
+}
+
+.job-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.job-title-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 .job-error {
   color: var(--danger);
   font-size: 0.85rem;

@@ -2,6 +2,18 @@
 
 Versions follow semver.
 
+## 2.5.1
+
+- **Clickable queue jobs, history, events and status-bar notices** — active/queued/running
+  translation and context jobs, completed/failed/cancelled/skipped history rows,
+  job-linked queue events, and status-bar rows with a job target now navigate directly to
+  the title card. Translation targets select the season and scroll/highlight the specific
+  episode file card; context/glossary targets select the season and scroll/highlight the
+  season glossary/context panel. Errors follow the same targets, deleted titles stay
+  non-clickable, and rows are keyboard accessible (Enter/Space). Overview jobs and events
+  expose the navigation metadata as `target` (`titleId`, `type`, `seasonKey`, `fileId`,
+  `filePath`, `href`).
+
 ## 2.5.0
 
 - **Complete event reporting** — Bazarr `scan-disk` outcomes (requested/skipped/failed) are

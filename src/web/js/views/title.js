@@ -24,6 +24,7 @@ let titleError = null;
 let ctxRef = null;
 let contextSeasonNumber = null;
 let contextSeasonChosen = false;
+let pendingFocus = null;
 
 export function renderTitleDetailView(ctx, titleId, route = null) {
   const viewEl = document.getElementById('view');
@@ -40,7 +41,19 @@ export function renderTitleDetailView(ctx, titleId, route = null) {
   titleError = null;
   contextSeasonNumber = null;
   contextSeasonChosen = false;
-  const requestedSeason = route && route.query ? route.query.season : undefined;
+  pendingFocus = null;
+  const query = route && route.query ? route.query : {};
+  const focus = typeof query.focus === 'string' ? query.focus : '';
+  if (focus === 'file') {
+    pendingFocus = {
+      type: 'file',
+      fileId: typeof query.file === 'string' ? query.file : null,
+      filePath: typeof query.filePath === 'string' ? query.filePath : null,
+    };
+  } else if (focus === 'context') {
+    pendingFocus = { type: 'context' };
+  }
+  const requestedSeason = query.season;
   if (requestedSeason !== undefined && requestedSeason !== null && requestedSeason !== '') {
     if (requestedSeason === 'default') {
       contextSeasonNumber = null;
@@ -135,6 +148,38 @@ function renderDetail() {
   renderContextPanel(detail);
   renderFiles(detail);
   updateDetailFileJobs();
+  applyPendingFocus(detail);
+}
+
+function applyPendingFocus(d) {
+  if (!pendingFocus || !refs) return;
+  const focus = pendingFocus;
+  let target = null;
+  if (focus.type === 'file') {
+    const files = Array.isArray(d?.files) ? d.files : [];
+    const file = (focus.fileId && files.find((entry) => entry.id === focus.fileId))
+      || (focus.filePath && files.find((entry) => entry.path === focus.filePath))
+      || null;
+    if (file) target = document.getElementById(`file-card-${file.id}`);
+    if (!target) target = refs.filesHost || null;
+  } else if (focus.type === 'context') {
+    target = document.getElementById('context-glossary')
+      || document.getElementById('context-season-panel')
+      || refs.contextHost
+      || null;
+  }
+  if (!target) return;
+  pendingFocus = null;
+  window.setTimeout(() => {
+    if (!target.isConnected) return;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.classList.remove('focus-flash');
+    void target.offsetWidth;
+    target.classList.add('focus-flash');
+    window.setTimeout(() => {
+      if (target.isConnected) target.classList.remove('focus-flash');
+    }, 2600);
+  }, 0);
 }
 
 function renderDetailHeader(d) {

@@ -153,6 +153,22 @@ test('webhook Download queues context + translation, runs in order and writes th
     assert.ok(view.context.profile.glossary.length > 0);
     assert.ok(mock.requests.some((request) => request.contextRequest === true));
     assert.ok(mock.requests.some((request) => !request.contextRequest));
+
+    const doneOverview = app.overview();
+    const translateView = doneOverview.history.find((job) => job.id === translateJob.id);
+    const contextView = doneOverview.history.find((job) => job.id === contextJob.id);
+    assert.equal(translateView.target.titleId, titleId);
+    assert.equal(translateView.target.seasonKey, '1');
+    assert.ok(translateView.target.fileId, 'translation target includes the file id');
+    assert.equal(translateView.fileId, translateView.target.fileId);
+    assert.match(translateView.target.href, /^#\/titles\/sonarr%3A101\?/);
+    assert.match(translateView.target.href, /focus=file/);
+    assert.match(translateView.target.href, new RegExp(`file=${translateView.target.fileId}`));
+    assert.equal(contextView.target.titleId, titleId);
+    assert.equal(contextView.target.seasonKey, '1');
+    assert.match(contextView.target.href, /focus=context/);
+    const doneEvent = doneOverview.events.find((event) => event.jobId === translateJob.id && event.eventType === 'done');
+    assert.equal(doneEvent.target.href, translateView.target.href, 'queue event carries the job navigation target');
   } finally {
     await app.stop();
     await mock.close();
@@ -181,6 +197,11 @@ test('offline backends leave jobs queued without failing and start them when a b
     assert.equal(waiting, true);
     const queuedJob = app.state.queue[0];
     assert.equal(queuedJob.state, 'queued');
+    const activeJobView = app.overview().activeJobs.find((job) => job.id === queuedJob.id);
+    assert.ok(activeJobView.target, 'active job exposes a title navigation target');
+    assert.match(activeJobView.target.href, /^#\/titles\/sonarr%3A101\?/);
+    assert.match(activeJobView.target.href, /focus=file/);
+    assert.ok(activeJobView.target.fileId);
     assert.equal(queuedJob.progress.phase, 'waiting');
     assert.equal(app.state.history.length, 0, 'no failed jobs recorded while offline');
     assert.equal(app.overview().worker.waitingForBackend, true);

@@ -76,6 +76,13 @@ Scheduling rules:
   `Errors`, `Translation jobs`, `Context jobs`) and by the selected category's event type
   or job status; `Errors` shows failed/error events and failed jobs, and options include
   counts.
+- Active job cards, completed/failed job rows, queue event rows tied to a job, and status
+  bar rows with a job target are clickable (or Enter/Space when focused). They open the
+  title card at the job target: translation jobs (including failed/active ones) scroll to
+  and highlight the specific episode file card; context/glossary jobs (including failed/
+  active ones) select the job's season and scroll to its glossary/context panel. Overview
+  jobs and events expose this as `target: { titleId, type, seasonKey, fileId, filePath,
+  href }`; deleted titles have no target.
 - `progress.live` is cleared when a job finishes; active progress is persisted with
   debounced writes (700ms).
 

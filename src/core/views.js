@@ -256,9 +256,39 @@ function jobSeasonNumber(title, job) {
   return file ? fileSeasonNumber(title, file) : null;
 }
 
-function enrichJobView(job, state, settings) {
-  if (!job || job.type !== 'translate' || !job.titleId) return job;
+function jobTargetFor(job, state) {
+  if (!job || !job.titleId) return null;
+  if (job.type !== 'translate' && job.type !== 'context') return null;
   const title = state.titles?.[job.titleId] ?? null;
+  if (!title) return null;
+  const seasonNumber = jobSeasonNumber(title, job);
+  const seasonKey = seasonKeyFor(seasonNumber);
+  const file = job.type === 'translate'
+    ? Object.values(title.files || {}).find((entry) => entry && entry.path === job.filePath)
+    : null;
+  const params = [`season=${encodeURIComponent(seasonKey)}`];
+  if (job.type === 'translate') {
+    params.push('focus=file');
+    if (file?.id) params.push(`file=${encodeURIComponent(file.id)}`);
+    else if (job.filePath) params.push(`filePath=${encodeURIComponent(job.filePath)}`);
+  } else {
+    params.push('focus=context');
+  }
+  return {
+    titleId: job.titleId,
+    type: job.type,
+    seasonKey,
+    fileId: file?.id ?? null,
+    filePath: job.filePath ?? null,
+    href: `#/titles/${encodeURIComponent(job.titleId)}?${params.join('&')}`,
+  };
+}
+
+function enrichJobView(job, state, settings) {
+  if (!job || !job.titleId) return job;
+  const title = state.titles?.[job.titleId] ?? null;
+  const target = jobTargetFor(job, state);
+  if (job.type !== 'translate') return { ...job, target };
   const seasonNumber = jobSeasonNumber(title, job);
   const seasonKey = seasonKeyFor(seasonNumber);
   const seasonLabel = job.seasonLabel || seasonLabelFor(seasonNumber, title?.kind || job.kind);
@@ -271,6 +301,8 @@ function enrichJobView(job, state, settings) {
     ...job,
     seasonNumber,
     seasonLabel,
+    fileId: target?.fileId ?? null,
+    target,
     usedContext: {
       titleId: job.titleId,
       titleName: title?.title || job.titleName || '',
@@ -288,6 +320,10 @@ function enrichJobView(job, state, settings) {
 function buildOverview({ state, settings, queue, pool, tools, worker, libraryScan = null }) {
   if (typeof worker.syncRecoveryState === 'function') worker.syncRecoveryState();
   const runningIds = [...worker.runningJobs.keys()];
+  const jobsById = new Map();
+  for (const job of [...(state.queue || []), ...(state.history || [])]) {
+    if (job && job.id) jobsById.set(job.id, job);
+  }
   return {
     libraryScan: {
       running: Boolean(libraryScan?.running),
@@ -314,17 +350,21 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
     titles: Object.values(state.titles)
       .map((title) => buildTitleSummary(title, queue, settings.getLanguageProfile().targetLang ?? null))
       .sort((a, b) => String(a.title).localeCompare(String(b.title))),
-    events: state.events.slice(0, 50).map((event) => ({
-      id: event.id,
-      at: event.at,
-      kind: event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue'),
-      source: event.source,
-      eventType: event.eventType,
-      summary: event.summary,
-      ok: event.ok !== false,
-      error: event.error ?? null,
-      jobId: event.jobId ?? null,
-    })),
+    events: state.events.slice(0, 50).map((event) => {
+      const job = event.jobId ? jobsById.get(event.jobId) : null;
+      return {
+        id: event.id,
+        at: event.at,
+        kind: event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue'),
+        source: event.source,
+        eventType: event.eventType,
+        summary: event.summary,
+        ok: event.ok !== false,
+        error: event.error ?? null,
+        jobId: event.jobId ?? null,
+        target: job ? jobTargetFor(job, state) : null,
+      };
+    }),
   };
 }
 
