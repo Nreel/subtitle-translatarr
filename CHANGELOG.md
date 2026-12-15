@@ -2,6 +2,14 @@
 
 Versions follow semver.
 
+## 2.2.6
+
+- **Simpler header backend state** — the top-right backend pill now just reads
+  `No backend currently online` (orange) whenever no enabled backend is healthy, instead
+  of showing checking/countdown wording there. The live recheck countdown remains in the
+  header tooltip and in the orange bottom status bar (`Scanning for backend in 9s` /
+  `No backend available — rechecking backend availability in 9s`).
+
 ## 2.2.5
 
 - **Idle backend availability monitoring with orange scanning state** — the existing
