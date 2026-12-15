@@ -47,7 +47,8 @@ test('session token roundtrip and tamper detection', () => {
   assert.equal(verified.exp, now + auth.DEFAULT_SESSION_TTL_MS);
 
   const [payload, sig] = token.split('.');
-  const tampered = `${payload}.${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
+  const tamperedSig = `${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`;
+  const tampered = `${payload}.${tamperedSig}`;
   assert.deepEqual(auth.verifySessionToken(secret, tampered, { now: () => now }), { ok: false });
   assert.deepEqual(auth.verifySessionToken(secret + 'x', token, { now: () => now }), { ok: false });
   assert.deepEqual(auth.verifySessionToken(secret, 'garbage', { now: () => now }), { ok: false });
