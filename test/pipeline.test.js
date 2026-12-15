@@ -133,8 +133,14 @@ test('ASS output carries styles and translated text', async () => {
   assert.match(ass, /\[V4\+ Styles\]/);
   assert.match(ass, /Style: Default,Arial,18/, 'original styles stay');
   assert.match(ass, /PlayResX: 1280/);
-  const [firstCue] = await cueTimes(ctx.scan, ctx.tracks[0], '.');
-  assert.ok(ass.includes('Dialogue: 0,0:00:01.50,0:00:03.25,Default,,0,0,0,,{\\c&HFF0000&}DE:Hello, world'), `timing and formatting preserved (${firstCue})`);
+  const loaded = await ctx.scan.loadTrack(ctx.tracks[0], {});
+  const sourceEvent = loaded.subtitle.events[0];
+  const translatedEvent = subtitle.parse(ass, 'ass').events
+    .find((event) => event.lines.includes('DE:Hello, world'));
+  assert.ok(translatedEvent, 'translated event exists');
+  assert.equal(translatedEvent.start, sourceEvent.start, 'cue start timing preserved');
+  assert.equal(translatedEvent.end, sourceEvent.end, 'cue end timing preserved');
+  assert.match(ass, /Default,,0,0,0,,{\\c&HFF0000&}DE:Hello, world/, 'original formatting/tags preserved');
   assert.match(ass, /<i>DE:The meeting starts now<\/i>/, 'whole-line HTML wrappers stay around translated text');
   assert.match(ass, /DE:Line one\\NDE:Line two/, 'ASS line breaks stay \\N');
   await ctx.mock.close();
