@@ -14,8 +14,9 @@ recorded in `state.events` (up to 100) with source, event type, summary of what 
 success/error. Queue transitions (`queued`, `started`, `done`, `failed`, `cancelled`,
 `skipped`, `requeued`, etc.) are recorded in the same event feed. Webhooks appear in
 **Settings → Connections → Recent events** and in the **Queue → History** event table
-alongside queue changes; the status bar shows transient rows for new webhook and queue
-events with source, time, and outcome.
+alongside queue changes (Queue → History can filter by category and specific event type or
+job status); the status bar shows transient rows for new webhook and queue events with
+source, time, and outcome.
 
 ## Webhook endpoints and tokens
 

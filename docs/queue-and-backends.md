@@ -63,7 +63,10 @@ Scheduling rules:
 - Webhook and queue-change events (`state.events`, up to 100) are listed in Queue → History
   with time, source, event type, what happened, and result; new events also appear as
   transient status-bar rows. Queue changes cover queued, started, requeued, updated,
-  cancelling, done, failed, cancelled, and skipped transitions.
+  cancelling, done, failed, cancelled, and skipped transitions. History filters narrow the
+  view by category (`All history`, `All events`, `Webhooks`, `Queue events`, `Errors`,
+  `Translation jobs`, `Context jobs`) and by the selected category's event type or job
+  status; `Errors` shows failed/error events and failed jobs, and options include counts.
 - `progress.live` is cleared when a job finishes; active progress is persisted with
   debounced writes (700ms).
 

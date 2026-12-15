@@ -9,6 +9,144 @@ import { state } from '../store.js';
 
 let refs = null;
 
+const HISTORY_CATEGORIES = [
+  ['all', 'All history'],
+  ['events', 'All events'],
+  ['webhook', 'Webhooks'],
+  ['queue', 'Queue events'],
+  ['errors', 'Errors'],
+  ['translate', 'Translation jobs'],
+  ['context', 'Context jobs'],
+];
+
+function eventKind(event) {
+  return event && event.kind === 'queue' ? 'queue' : 'webhook';
+}
+
+function eventTypeValue(event) {
+  return event.eventType || '__none__';
+}
+
+function isErrorEvent(event) {
+  return Boolean(event && (event.ok === false || event.error));
+}
+
+function isErrorJob(job) {
+  return Boolean(job && job.state === 'failed');
+}
+
+function historyTypeOptions(category, events, history) {
+  if (category === 'all') return [];
+  const counts = new Map();
+  const add = (value, label) => {
+    const entry = counts.get(value) || { value, label, count: 0 };
+    entry.count += 1;
+    counts.set(value, entry);
+  };
+  if (category === 'errors') {
+    for (const event of events) {
+      if (!isErrorEvent(event)) continue;
+      add(eventTypeValue(event), event.eventType || '(none)');
+    }
+    const options = [...counts.values()]
+      .sort((a, b) => a.label.localeCompare(b.label))
+      .map((entry) => [entry.value, `${entry.label} (${entry.count})`]);
+    const failedJobs = history.filter(isErrorJob).length;
+    if (failedJobs > 0) options.push(['__failed_jobs__', `Failed jobs (${failedJobs})`]);
+    return options;
+  }
+  if (category === 'translate' || category === 'context') {
+    for (const job of history) {
+      if (job.type !== category) continue;
+      const value = job.state || 'unknown';
+      add(value, stateLabel(value));
+    }
+  } else {
+    for (const event of events) {
+      const kind = eventKind(event);
+      if (category === 'webhook' && kind !== 'webhook') continue;
+      if (category === 'queue' && kind !== 'queue') continue;
+      const value = eventTypeValue(event);
+      add(value, event.eventType || '(none)');
+    }
+  }
+  return [...counts.values()]
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .map((entry) => [entry.value, `${entry.label} (${entry.count})`]);
+}
+
+function syncHistoryFilters(events, history) {
+  if (!refs) return;
+  if (!HISTORY_CATEGORIES.some(([value]) => value === refs.historyCategory)) {
+    refs.historyCategory = 'all';
+  }
+  const typeOptions = historyTypeOptions(refs.historyCategory, events, history);
+  if (!typeOptions.some(([value]) => value === refs.historyType)) {
+    refs.historyType = 'all';
+  }
+  const filtersSig = JSON.stringify({ category: refs.historyCategory, typeOptions });
+  if (filtersSig !== refs.historyFiltersSig) {
+    refs.historyFiltersSig = filtersSig;
+    clear(refs.historyTypeSelect);
+    const isJobCategory = refs.historyCategory === 'translate' || refs.historyCategory === 'context';
+    const allLabel = refs.historyCategory === 'errors'
+      ? 'All errors'
+      : (isJobCategory ? 'All statuses' : 'All event types');
+    refs.historyTypeSelect.appendChild(h('option', { value: 'all' }, allLabel));
+    for (const [value, label] of typeOptions) {
+      refs.historyTypeSelect.appendChild(h('option', { value }, label));
+    }
+    refs.historyCategorySelect.value = refs.historyCategory;
+  }
+  const isJobCategory = refs.historyCategory === 'translate' || refs.historyCategory === 'context';
+  refs.historyTypeLabel.textContent = isJobCategory
+    ? 'Status'
+    : (refs.historyCategory === 'errors' ? 'Error type' : 'Event type');
+  refs.historyTypeSelect.disabled = refs.historyCategory === 'all';
+  refs.historyTypeSelect.value = refs.historyType;
+  refs.historyFiltersHost.hidden = events.length === 0 && history.length === 0;
+}
+
+function filterHistory(events, history) {
+  const category = refs ? refs.historyCategory : 'all';
+  const type = refs ? refs.historyType : 'all';
+  let visibleEvents = [];
+  let visibleJobs = [];
+  if (category === 'errors') {
+    const errorEvents = events.filter(isErrorEvent);
+    const failedJobs = history.filter(isErrorJob);
+    if (type === '__failed_jobs__') {
+      visibleEvents = [];
+      visibleJobs = failedJobs;
+    } else {
+      visibleEvents = type === 'all'
+        ? errorEvents
+        : errorEvents.filter((event) => eventTypeValue(event) === type);
+      visibleJobs = type === 'all' ? failedJobs : [];
+    }
+    return { visibleEvents, visibleJobs, category, type };
+  }
+  if (category === 'all' || category === 'events' || category === 'webhook' || category === 'queue') {
+    visibleEvents = events.filter((event) => {
+      if (category === 'webhook' || category === 'queue') {
+        if (eventKind(event) !== category) return false;
+      }
+      if (type !== 'all' && eventTypeValue(event) !== type) return false;
+      return true;
+    });
+  }
+  if (category === 'all' || category === 'translate' || category === 'context') {
+    visibleJobs = history.filter((job) => {
+      if (category === 'translate' || category === 'context') {
+        if (job.type !== category) return false;
+        if (type !== 'all' && job.state !== type) return false;
+      }
+      return true;
+    });
+  }
+  return { visibleEvents, visibleJobs, category, type };
+}
+
 export function renderQueueView(ctx) {
   const viewEl = document.getElementById('view');
   if (!viewEl) return;
@@ -49,6 +187,37 @@ export function renderQueueView(ctx) {
   }, 'Refresh');
   const scanHost = h('div', { class: 'scan-task-host', id: 'scan-task' });
   const activeHost = h('div', { class: 'jobs-list', id: 'active-jobs' });
+  const historyFiltersHost = h('div', { class: 'history-filters', id: 'history-filters' });
+  const historyCategorySelect = h('select', {
+    id: 'history-filter-category', class: 'input history-filter-select',
+    'aria-label': 'Filter history category',
+    onchange: () => {
+      if (!refs) return;
+      refs.historyCategory = historyCategorySelect.value;
+      refs.historyType = 'all';
+      refs.historySig = null;
+      updateQueueView();
+    },
+  });
+  for (const [value, label] of HISTORY_CATEGORIES) {
+    historyCategorySelect.appendChild(h('option', { value }, label));
+  }
+  const historyTypeLabel = h('span', null, 'Event type');
+  const historyTypeSelect = h('select', {
+    id: 'history-filter-type', class: 'input history-filter-select',
+    'aria-label': 'Filter history by event type or status',
+    onchange: () => {
+      if (!refs) return;
+      refs.historyType = historyTypeSelect.value;
+      refs.historySig = null;
+      updateQueueView();
+    },
+  });
+  historyFiltersHost.append(
+    h('label', { class: 'history-filter-field' },
+      h('span', null, 'Show'), historyCategorySelect),
+    h('label', { class: 'history-filter-field' },
+      historyTypeLabel, historyTypeSelect));
   const historyHost = h('div', { class: 'history-host', id: 'job-history' });
 
   viewEl.appendChild(h('div', { class: 'page queue-page' },
@@ -58,13 +227,21 @@ export function renderQueueView(ctx) {
         h('p', { class: 'subtitle' }, 'Active translation, context, and file scan tasks, plus recent history.')),
       h('div', { class: 'actions' }, queueMissingBtn, refreshBtn)),
     h('section', { class: 'form-section' }, h('h2', null, 'Active jobs'), scanHost, activeHost),
-    h('section', { class: 'form-section' }, h('h2', null, 'History'), historyHost)));
+    h('section', { class: 'form-section' }, h('h2', null, 'History'),
+      historyFiltersHost, historyHost)));
 
   refs = {
     ctx,
     scanHost,
     scanSig: null,
     activeHost,
+    historyFiltersHost,
+    historyCategorySelect,
+    historyTypeLabel,
+    historyTypeSelect,
+    historyFiltersSig: null,
+    historyCategory: 'all',
+    historyType: 'all',
     historyHost,
     activeSig: null,
     historySig: null,
@@ -241,17 +418,21 @@ function updateQueueView() {
     }
   }
 
-  // History: rebuild only when its data changes.
+  // History: rebuild only when its data or filters change.
   const events = Array.isArray(overview.events) ? overview.events : [];
-  const historySig = JSON.stringify({ history, events });
+  syncHistoryFilters(events, history);
+  const { visibleEvents, visibleJobs, category, type } = filterHistory(events, history);
+  const historySig = JSON.stringify({
+    visibleEvents, visibleJobs, category, type, eventCount: events.length, jobCount: history.length,
+  });
   if (historySig === refs.historySig) return;
   refs.historySig = historySig;
   clear(refs.historyHost);
-  if (events.length > 0) {
+  if (visibleEvents.length > 0) {
     const sourceLabel = (source) => ({
       sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue',
     }[source] || source || '—');
-    const eventRows = events.map((event) => {
+    const eventRows = visibleEvents.map((event) => {
       const ok = event.ok !== false;
       const result = h('td', { class: 'nowrap' });
       result.appendChild(badge(ok ? 'OK' : 'Error', ok ? 'badge-success' : 'badge-danger'));
@@ -270,38 +451,41 @@ function updateQueueView() {
     refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Webhooks & queue events'));
     refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, eventsTable));
   }
-  if (history.length === 0) {
-    refs.historyHost.appendChild(h('div', { class: 'card empty-state' },
-      h('p', null, 'No completed jobs yet.')));
-    return;
+  if (visibleJobs.length > 0) {
+    if (visibleEvents.length > 0) {
+      refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Completed jobs'));
+    }
+    const tbody = h('tbody', null, visibleJobs.map((job) => {
+      const details = h('td', { class: 'details' });
+      if (job.error) details.appendChild(h('span', { class: 'detail-line form-error' }, job.error));
+      if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
+      if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
+      if (!job.error && !job.reason && !job.outputPath) details.appendChild(h('span', { class: 'muted' }, '—'));
+      const contextLink = buildUsedContextLink(job);
+      return h('tr', null,
+        h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),
+        h('td', { class: 'nowrap' }, badge(typeLabel(job.type), typeBadgeClass(job.type))),
+        h('td', null,
+          h('div', { class: 'cell-stack' },
+            h('span', { class: 'track-title' }, job.titleName || 'Untitled'),
+            h('span', { class: 'sub' }, job.episodeLabel || ''),
+            contextLink ? h('span', { class: 'sub' }, contextLink) : null,
+            job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
+            job.filePath ? h('span', { class: 'sub mono' }, job.filePath) : null)),
+        h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),
+        details,
+        h('td', { class: 'nowrap' }, job.manual ? badge('manual', 'badge-accent') : h('span', { class: 'muted' }, '—')));
+    }));
+    const table = h('table', { class: 'table history-table' },
+      h('thead', null, h('tr', null,
+        ['State', 'Type', 'Title / episode', 'Finished', 'Details', 'Manual'].map((label) => h('th', { scope: 'col' }, label)))),
+      tbody);
+    refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, table));
   }
-  if (events.length > 0) {
-    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Completed jobs'));
+  if (visibleEvents.length === 0 && visibleJobs.length === 0) {
+    let message = 'No history matches these filters.';
+    if (category === 'all') message = 'No history yet.';
+    else if (category === 'errors') message = 'No errors match this filter.';
+    refs.historyHost.appendChild(h('div', { class: 'card empty-state' }, h('p', null, message)));
   }
-  const tbody = h('tbody', null, history.map((job) => {
-    const details = h('td', { class: 'details' });
-    if (job.error) details.appendChild(h('span', { class: 'detail-line form-error' }, job.error));
-    if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
-    if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
-    if (!job.error && !job.reason && !job.outputPath) details.appendChild(h('span', { class: 'muted' }, '—'));
-    const contextLink = buildUsedContextLink(job);
-    return h('tr', null,
-      h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),
-      h('td', { class: 'nowrap' }, badge(typeLabel(job.type), typeBadgeClass(job.type))),
-      h('td', null,
-        h('div', { class: 'cell-stack' },
-          h('span', { class: 'track-title' }, job.titleName || 'Untitled'),
-          h('span', { class: 'sub' }, job.episodeLabel || ''),
-          contextLink ? h('span', { class: 'sub' }, contextLink) : null,
-          job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
-          job.filePath ? h('span', { class: 'sub mono' }, job.filePath) : null)),
-      h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),
-      details,
-      h('td', { class: 'nowrap' }, job.manual ? badge('manual', 'badge-accent') : h('span', { class: 'muted' }, '—')));
-  }));
-  const table = h('table', { class: 'table history-table' },
-    h('thead', null, h('tr', null,
-      ['State', 'Type', 'Title / episode', 'Finished', 'Details', 'Manual'].map((label) => h('th', { scope: 'col' }, label)))),
-    tbody);
-  refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, table));
 }

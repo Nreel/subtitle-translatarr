@@ -2,6 +2,14 @@
 
 Versions follow semver.
 
+## 2.4.1
+
+- **Queue History filters** — History now has category and event-type/status selectors with
+  per-option counts: `All history`, `All events`, `Webhooks`, `Queue events`, `Errors`,
+  `Translation jobs`, and `Context jobs`. The `Errors` category shows error/failed events
+  (including webhook errors) and failed jobs, with `Error type` narrowing to error event
+  types or `Failed jobs`; job categories expose status filtering.
+
 ## 2.4.0
 
 - **Settings search** — the Settings page now has a global search box that indexes every
