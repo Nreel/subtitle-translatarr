@@ -675,7 +675,7 @@ function updateQueueView() {
       const resultLabel = notification
         ? (isError ? 'Error' : (variant === 'success' ? 'Success' : 'Notice'))
         : (isError ? 'Error' : 'OK');
-      const result = h('td', { class: 'nowrap' });
+      const result = h('td', { class: 'history-result-cell' });
       result.appendChild(badge(resultLabel, isError ? 'badge-danger' : 'badge-success'));
       if (event.error) result.appendChild(h('div', { class: 'small form-error' }, event.error));
       const href = event.target && event.target.href ? event.target.href : null;

@@ -2,6 +2,12 @@
 
 Versions follow semver.
 
+## 2.6.1
+
+- **Queue History result column layout** — long error messages in the **Result** column
+  now wrap within the table cell instead of overflowing off the right side, squishing the
+  other columns and rows.
+
 ## 2.6.0
 
 - **Library monitor mode** — new `library.monitorMode` setting (`monitored` default, `all`,

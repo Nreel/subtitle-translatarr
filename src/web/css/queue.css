@@ -192,6 +192,20 @@
   overflow-wrap: anywhere;
 }
 
+.history-table td.history-result-cell {
+  min-width: 140px;
+  max-width: 340px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.history-table td.history-result-cell .form-error {
+  margin-top: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .history-message-row {
   display: flex;
   align-items: flex-start;
