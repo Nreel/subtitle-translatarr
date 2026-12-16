@@ -145,6 +145,40 @@ test('backends preserve stored apiKey when omitted and clear when explicit', () 
   assert.equal(snapshot.backends[0].hasApiKey, false);
 });
 
+test('context prompt defaults and per-backend contextSystemPrompt round-trip', () => {
+  const { store } = tmpStore();
+  let snapshot = store.snapshot();
+  assert.match(snapshot.promptDefaults.contextSystemPrompt, /\{\{source\}\}/);
+  assert.match(snapshot.promptDefaults.contextSystemPrompt, /\{\{target\}\}/);
+  assert.match(snapshot.promptDefaults.contextSystemPrompt, /\{\{metadata\}\}/);
+  assert.equal(snapshot.promptDefaults.systemPrompt !== snapshot.promptDefaults.contextSystemPrompt, true);
+
+  store.save({
+    backends: [{
+      id: 'b1',
+      name: 'Desktop GPU',
+      baseUrl: 'http://192.168.1.20:1234',
+      contextSystemPrompt: '  Custom {{source}} -> {{target}}\r\n{{metadata}}  ',
+    }],
+  });
+  snapshot = store.snapshot();
+  assert.equal(snapshot.backends[0].contextSystemPrompt, 'Custom {{source}} -> {{target}}\n{{metadata}}');
+
+  // Saving the snapshot back preserves the custom prompt, and an empty value resets it.
+  store.save({ backends: snapshot.backends });
+  assert.equal(store.snapshot().backends[0].contextSystemPrompt, 'Custom {{source}} -> {{target}}\n{{metadata}}');
+  store.save({
+    backends: [{
+      id: 'b1',
+      name: 'Desktop GPU',
+      baseUrl: 'http://192.168.1.20:1234',
+      contextSystemPrompt: '',
+    }],
+  });
+  assert.equal(store.snapshot().backends[0].contextSystemPrompt, '');
+  assert.equal(store.snapshot().promptDefaults.contextSystemPrompt !== '', true);
+});
+
 test('queue, output and context settings clamp and sanitize', () => {
   const { store } = tmpStore();
   store.save({

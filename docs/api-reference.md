@@ -29,7 +29,7 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, statusBar, activeJobs, history, titles, events (all retained, up to 100), libraryScan, metadataHealth, arrHealth, backendHealthCheck). Job and queue-event entries include `target` (`titleId`, `type`, `seasonKey`, `fileId`, `filePath`, `href`) for direct navigation to the episode file card or season glossary. Events with a stored `target` (e.g. scan/notification links) expose `{ href }` when no job target applies. |
-| GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `library`, `queue`, `context`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
+| GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `library`, `queue`, `context`, `promptDefaults`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
 | PUT | `/api/settings` | Partial settings patch | `{ ok: true, settings }`. Saves, invalidates pool/reconciles titles, kicks worker. |
 | POST | `/api/backends/test` | `{ backend: { baseUrl, apiKey?, model?, ... } }` | `{ ok, model, models: [{id,loaded,contextLength}], error, latencyMs }`. |
 | POST | `/api/arr/tokens/regenerate` | `{ source: "sonarr"\|"radarr"\|"bazarr" }` | `{ ok: true, settings }` with new webhook URL/token. |
@@ -38,8 +38,14 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 `GET /api/settings` snapshot notes:
 
-- `backends[].apiKey` is never returned; `hasApiKey` indicates presence. `contextSettings`
-  is included per backend.
+- `backends[].apiKey` is never returned; `hasApiKey` indicates presence. Each backend
+  includes `contextSettings`, `systemPrompt` (translation prompt template) and
+  `contextSystemPrompt` (context/glossary generation prompt template, max 12,000 chars;
+  empty/whitespace means built-in default).
+- `promptDefaults` exposes the built-in prompt templates: `{ systemPrompt,
+  contextSystemPrompt }`. Use these for **Reset to default** in the UI.
+- Settings search indexes both per-backend prompt fields (the context prompt under
+  Backends → Context / glossary).
 - `arr.sonarr/radarr/bazarr` expose `{ url, hasApiKey }`; `arr.webhooks[source]` exposes
   the full `/hooks/<source>/<token>` URL to the authenticated UI.
 - `metadata.availableProviders` describes known providers/credential fields and
@@ -94,6 +100,8 @@ manual and `userQueued` bulk jobs, and recalculating auto context for eligible f
       "temperature": 1,
       "topP": 0.95,
       "topK": 64,
+      "systemPrompt": "",
+      "contextSystemPrompt": "",
       "contextSettings": {
         "temperature": 0.2,
         "topP": 0.95,
@@ -105,8 +113,11 @@ manual and `userQueued` bulk jobs, and recalculating auto context for eligible f
 ```
 
 Omitting `apiKey` on an existing backend preserves the stored key; sending `apiKey: ""`
-clears it. Backend fields are normalized/clamped; unknown fields are ignored. Use
-`POST /api/backends/test` to probe connectivity/model list before saving.
+clears it. Omitting or sending an empty/whitespace-only `systemPrompt` or
+`contextSystemPrompt` uses the built-in default; non-empty templates are trimmed, have CRLF
+normalized to LF, and are capped at 12,000 characters. Backend fields are
+normalized/clamped; unknown fields are ignored. Use `POST /api/backends/test` to probe
+connectivity/model list before saving.
 
 ### Library, Arr & Bazarr
 

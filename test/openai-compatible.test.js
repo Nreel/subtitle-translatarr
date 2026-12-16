@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { OpenAICompatibleClient, OpenAICompatibleError, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/openai-compatible');
+const { OpenAICompatibleClient, OpenAICompatibleError, DEFAULT_CONTEXT_SYSTEM_PROMPT, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/openai-compatible');
 const { isBackendUnavailableError } = require('../src/core/util');
 const { ScanService } = require('../src/core/scan');
 const { runTranslation } = require('../src/core/pipeline');
@@ -993,13 +993,96 @@ test('generateContext includes title metadata in the prompt and user JSON', asyn
   const payload = JSON.parse(request.lastUser);
   assert.deepEqual(payload.metadata, metadata);
   assert.deepEqual(payload.lines, ['Yume joins the student council.']);
+  assert.match(request.system, /English to Russian/);
+  assert.match(request.system, /target-language \(Russian\)/);
   assert.match(request.system, /title metadata/i);
   assert.match(request.system, /metadata together with the subtitle lines/i);
+  assert.doesNotMatch(request.system, /No title metadata was supplied/);
+  assert.doesNotMatch(request.system, /\{\{/);
   assert.match(request.system, /actually appear or are clearly relevant/i);
   assert.match(request.system, /target-language/i);
   assert.match(request.system, /characters with gender, age, role, aliases and description/i);
   assert.match(request.system, /primary source for gender, role\/position, relationships and speech style/i);
   assert.match(request.system, /when multiple sources conflict, prefer the more specific and detailed description/i);
+  await mock.close();
+});
+
+test('generateContext default prompt renders languages and no-metadata instructions', async () => {
+  const mock = await startMockOpenAICompatible();
+  const c = client(mock.url);
+  assert.equal(c.contextSystemPrompt, '');
+  assert.match(DEFAULT_CONTEXT_SYSTEM_PROMPT, /\{\{source\}\}/);
+  assert.match(DEFAULT_CONTEXT_SYSTEM_PROMPT, /\{\{target\}\}/);
+  assert.match(DEFAULT_CONTEXT_SYSTEM_PROMPT, /\{\{metadata\}\}/);
+
+  await c.generateContext({
+    texts: ['Yume joins the student council.'],
+    targetLang: 'RU',
+    targetName: 'Russian',
+    sourceLang: 'EN',
+    sourceName: 'English',
+  });
+
+  const request = mock.requests[0];
+  assert.equal(request.contextRequest, true);
+  assert.match(request.system, /English to Russian/);
+  assert.match(request.system, /translation context profile/i);
+  assert.match(request.system, /No title metadata was supplied; base everything only on the supplied lines/);
+  assert.doesNotMatch(request.system, /title metadata \(title/i);
+  assert.doesNotMatch(request.system, /\{\{/);
+  await mock.close();
+});
+
+test('generateContext renders a custom contextSystemPrompt template', async () => {
+  const mock = await startMockOpenAICompatible();
+  const c = client(mock.url, {
+    contextSystemPrompt: '  CUSTOM {{ source }} -> {{TARGET}}\r\n{{ metadata }}  ',
+  });
+  assert.equal(c.contextSystemPrompt, 'CUSTOM {{ source }} -> {{TARGET}}\n{{ metadata }}');
+
+  await c.generateContext({
+    texts: ['Yume joins the student council.'],
+    targetLang: 'RU',
+    targetName: 'Russian',
+    sourceLang: 'EN',
+    sourceName: 'English',
+  });
+  let request = mock.requests[0];
+  assert.equal(request.contextRequest, true, 'mock recognizes the custom prompt by its user payload');
+  assert.match(request.system, /^CUSTOM English -> Russian\nNo title metadata was supplied;/);
+  assert.doesNotMatch(request.system, /\{\{/);
+  assert.equal(request.system.includes('translation context profile'), false);
+
+  await c.generateContext({
+    texts: ['Yume joins the student council.'],
+    targetLang: 'RU',
+    targetName: 'Russian',
+    sourceLang: 'EN',
+    sourceName: 'English',
+    metadata: { title: 'Re:ZERO', overview: 'Another world.' },
+  });
+  request = mock.requests[1];
+  assert.equal(request.contextRequest, true);
+  assert.match(request.system, /^CUSTOM English -> Russian\nTitle metadata \(title,/);
+  assert.match(request.system, /metadata together with the subtitle lines/i);
+  assert.match(request.system, /target-language \(Russian\) renderings/);
+  assert.doesNotMatch(request.system, /No title metadata was supplied/);
+  assert.doesNotMatch(request.system, /\{\{/);
+  assert.equal(JSON.parse(request.lastUser).metadata.title, 'Re:ZERO');
+  await mock.close();
+});
+
+test('generateContext falls back to the default prompt for whitespace contextSystemPrompt', async () => {
+  const mock = await startMockOpenAICompatible();
+  const c = client(mock.url, { contextSystemPrompt: ' \r\n\t ' });
+  assert.equal(c.contextSystemPrompt, '');
+
+  await c.generateContext({ texts: ['a line'], targetLang: 'RU' });
+  const request = mock.requests[0];
+  assert.equal(request.contextRequest, true);
+  assert.match(request.system, /translation context profile/i);
+  assert.match(request.system, /the source language/);
+  assert.match(request.system, /No title metadata was supplied/);
   await mock.close();
 });
 

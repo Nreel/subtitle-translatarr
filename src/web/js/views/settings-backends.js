@@ -48,6 +48,7 @@ const MAX_LINES_INFO = 'Maximum subtitle lines sent in one translation request. 
 const EXTRA_JSON_INFO = 'Extra fields merged into every chat-completions request body for provider-specific options such as min_p or repetition_penalty. Must be a JSON object; reserved fields (model, messages, stream, response_format, max_tokens, max_completion_tokens) are rejected.';
 const SYSTEM_PROMPT_INFO = 'Edit the system message sent with translation requests. Supported placeholders: {{source}} = source language name, {{target}} = target language name, {{context}} = generated title brief, characters, glossary, style rules and notes for the file\'s season. Keep the JSON reply contract ("history"/"lines" user message and {"1":"..."} reply shape) because the app validates numbered JSON answers. Leave the {{context}} placeholder out to omit context. Reset restores the built-in prompt; an empty/unchanged value also uses the built-in default. The plain-text fallback for servers that reject JSON response formats keeps its built-in numbered-line contract.';
 const SYSTEM_PROMPT_HELP = 'Template for the translation system prompt. Placeholders: {{source}} (source language), {{target}} (target language), {{context}} (season translation brief, characters, glossary, style and notes). Keep the JSON-reply instruction; use Reset to restore the built-in prompt.';
+const CONTEXT_SYSTEM_PROMPT_HELP = 'Template for the system message used when generating a season/movie context & glossary profile. Placeholders: {{source}} = source language name, {{target}} = target language name, {{metadata}} = instructions about whether title metadata was supplied and how to use it (the metadata itself is sent separately in the user JSON). Keep the JSON-only reply instructions and field names; leave this empty or unchanged to use the built-in default.';
 
 const CONTEXT_TOKEN_OPTIONS = [
   { value: '', label: "Model's default (auto)" },
@@ -70,6 +71,14 @@ function defaultSystemPrompt() {
 
 function normalizePromptForCompare(value) {
   return String(value ?? '').replace(/\r\n?/g, '\n').trim();
+}
+
+function defaultContextSystemPrompt() {
+  const draft = state.settingsDraft;
+  const server = state.settingsServer;
+  return (draft && draft.promptDefaults && draft.promptDefaults.contextSystemPrompt)
+    || (server && server.promptDefaults && server.promptDefaults.contextSystemPrompt)
+    || '';
 }
 
 function defaultContextSettings() {
@@ -119,6 +128,7 @@ function newBackendUi() {
       seed: null,
       extraJson: '',
       systemPrompt: '',
+      contextSystemPrompt: '',
       reasoning: 'off',
       contextTokens: null,
       maxLines: 12,
@@ -162,6 +172,7 @@ function backendDraftPayload(ui) {
     seed: b.seed == null ? null : b.seed,
     extraJson: b.extraJson ?? '',
     systemPrompt: b.systemPrompt ?? '',
+    contextSystemPrompt: b.contextSystemPrompt ?? '',
     reasoning: b.reasoning || 'off',
     contextTokens: b.contextTokens == null ? null : b.contextTokens,
     maxLines: b.maxLines == null ? 12 : b.maxLines,
@@ -366,6 +377,33 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
       h('details', { class: 'system-prompt-info' },
         h('summary', null, 'How to edit the system prompt'),
         h('p', { class: 'hint' }, SYSTEM_PROMPT_INFO))));
+  }
+
+  if (tab === 'context') {
+    const contextPromptInput = h('textarea', {
+      id: fieldId('contextSystemPrompt'), class: 'input system-prompt-input', 'data-field': 'contextSystemPrompt',
+      rows: 13, maxlength: 12000, spellcheck: 'false',
+    });
+    contextPromptInput.value = b.contextSystemPrompt || defaultContextSystemPrompt();
+    const resetContextPromptBtn = h('button', {
+      type: 'button', class: 'btn btn-sm', id: fieldId('contextSystemPromptReset'), 'data-action': 'reset-context-prompt',
+    }, 'Reset to default');
+    resetContextPromptBtn.addEventListener('click', () => {
+      contextPromptInput.value = defaultContextSystemPrompt();
+    });
+    panel.appendChild(h('div', { class: 'system-prompt-block' },
+      h('div', { class: 'system-prompt-head' },
+        h('label', { for: contextPromptInput.id }, 'Context / glossary generation prompt'),
+        resetContextPromptBtn),
+      h('p', { class: 'hint system-prompt-help' }, CONTEXT_SYSTEM_PROMPT_HELP),
+      contextPromptInput,
+      h('details', { class: 'system-prompt-info' },
+        h('summary', null, 'What corresponds to what in this prompt'),
+        h('ul', { class: 'hint' },
+          h('li', null, 'User message JSON sent alongside this prompt: source_language, target_language, lines (sampled subtitle lines) and optional metadata (title, overview, genres, tags, characters, season/episode info). The {{metadata}} placeholder expands to the instructions about whether that metadata was supplied and how to use it.'),
+          h('li', null, 'JSON reply keys expected by the app: synopsis (story summary), genre, tone, setting, characters (array of {source, target, gender, role, relations, speech, notes}; most important recurring characters, up to 12), glossary (array of {source, target} recurring names/terms, up to 40) and noTranslate (array of terms to keep unchanged).'),
+          h('li', null, 'relations and speech must each be ONE plain string, never an object or list; keep each under about 200 characters and keep every field concise. The app parses the reply as JSON, so answer with only the JSON object — no markdown or commentary. Keep the JSON reply contract and field names.'),
+          h('li', null, 'Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive: {{source}} (source language name), {{target}} (target language name), {{metadata}} (metadata instructions).')))));
   }
 
   return { panel, applyValues, setNote, taskPresetBtn, modelPresetBtn, resetBtn };
@@ -708,6 +746,13 @@ function collectBackendCard(card, ui) {
   if (systemPromptNode) {
     const rawPrompt = systemPromptNode.value;
     b.systemPrompt = normalizePromptForCompare(rawPrompt) === normalizePromptForCompare(defaultSystemPrompt())
+      ? ''
+      : rawPrompt;
+  }
+  const contextSystemPromptNode = get('contextSystemPrompt');
+  if (contextSystemPromptNode) {
+    const rawPrompt = contextSystemPromptNode.value;
+    b.contextSystemPrompt = normalizePromptForCompare(rawPrompt) === normalizePromptForCompare(defaultContextSystemPrompt())
       ? ''
       : rawPrompt;
   }

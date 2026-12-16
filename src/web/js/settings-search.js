@@ -132,6 +132,13 @@ const BACKEND_MODEL_FIELDS = [
     keywords: ['prompt', 'system', 'instruction', 'template', 'context', 'placeholder', 'translate', 'customize', 'message'],
     tab: 'translation',
   },
+  {
+    field: 'contextSystemPrompt',
+    label: 'Context / glossary generation prompt',
+    description: 'Editable template for the context & glossary generation system prompt with {{source}}, {{target}} and {{metadata}} placeholders.',
+    keywords: ['context', 'glossary', 'prompt', 'system', 'instruction', 'template', 'metadata', 'placeholder', 'customize', 'generate'],
+    tab: 'context',
+  },
 ];
 
 function normalizeText(value) {

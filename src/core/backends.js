@@ -28,6 +28,7 @@ const BACKEND_FIELDS = [
   'seed',
   'extraJson',
   'systemPrompt',
+  'contextSystemPrompt',
   'reasoning',
   'contextTokens',
   'maxLines',
@@ -71,7 +72,7 @@ function trimmedString(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function normalizeSystemPrompt(value) {
+function normalizePromptTemplate(value) {
   if (typeof value !== 'string') return '';
   return value.replace(/\r\n?/g, '\n').trim().slice(0, 12000);
 }
@@ -127,7 +128,8 @@ function normalizeBackend(value, index = 0, { existing } = {}) {
     frequencyPenalty: clampNullableNumber(source.frequencyPenalty, -2, 2),
     seed: clampNullableInt(source.seed, 0, 2147483647),
     extraJson: extra,
-    systemPrompt: normalizeSystemPrompt(source.systemPrompt),
+    systemPrompt: normalizePromptTemplate(source.systemPrompt),
+    contextSystemPrompt: normalizePromptTemplate(source.contextSystemPrompt),
     reasoning: normalizeReasoning(source.reasoning),
     contextTokens: clampNullableInt(source.contextTokens, 1024, 1_000_000),
     maxLines: clampInt(source.maxLines, 1, 50, 12),
@@ -197,6 +199,7 @@ function buildClient(backend, { forContext = false, contextSettings = {}, model 
     seed: useContext ? settings.seed ?? null : source.seed ?? null,
     extraJson: useContext ? (typeof settings.extraJson === 'string' ? settings.extraJson : '') : source.extraJson || '',
     systemPrompt: source.systemPrompt || '',
+    contextSystemPrompt: source.contextSystemPrompt || '',
     reasoning: useContext ? normalizeReasoning(settings.reasoning) : normalizeReasoning(source.reasoning),
     contextLength: source.contextTokens ?? null,
     maxLines: source.maxLines,
@@ -291,6 +294,7 @@ function fingerprintFor(backend) {
     backend.seed,
     backend.extraJson,
     backend.systemPrompt,
+    backend.contextSystemPrompt,
     backend.reasoning,
     backend.contextTokens,
     backend.maxLines,

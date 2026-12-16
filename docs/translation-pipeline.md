@@ -176,8 +176,9 @@ Each season's optional context profile can be:
   files. Context jobs fetch metadata (best-effort; failure still allows subtitle-only
   generation), sample lines from source tracks, call the resolved backend's
   `generateContext()` with the backend's **Context / glossary** sampling settings
-  (`contextSettings`, falling back to global `context`), and save the normalized profile
-  under `title.contexts[seasonKey]`.
+  (`contextSettings`, falling back to global `context`) and context generation prompt
+  (`contextSystemPrompt`, see [Context generation prompt](#5-context-generation-prompt)),
+  and save the normalized profile under `title.contexts[seasonKey]`.
 - Edited, generated or regenerated per season in the title detail UI (per-season tabs in
   the Context & glossary card; tabs show current target, stale target, missing, queued or
   generating status).
@@ -237,7 +238,48 @@ contract must be preserved because batch replies are validated as numbered JSON.
 server rejects JSON response formats, the plain-text numbered-line fallback still uses its
 built-in contract.
 
-## 5. Context modes
+## 5. Context generation prompt
+
+Each backend has an editable context/glossary generation system-prompt template
+(`backend.contextSystemPrompt`, shown in **Settings → Backends → Context / glossary →
+Context / glossary system prompt**). Empty or whitespace-only values use the built-in
+default exported as `DEFAULT_CONTEXT_SYSTEM_PROMPT`; the settings snapshot exposes it as
+`promptDefaults.contextSystemPrompt`. Values are normalized (CRLF → LF, trimmed) and capped
+at 12,000 characters. The template is sent as the system message of the `generateContext()`
+request, replacing the previous built-in context-drafting prompt while the context
+sampling scope (`contextSettings`) stays unchanged.
+
+Placeholders are expanded per request (case-insensitive, whitespace allowed inside braces):
+
+- `{{source}}` — source language name, or `the source language` when unknown.
+- `{{target}}` — target language name, or `the target language` when unknown.
+- `{{metadata}}` — dynamic metadata instructions paragraph. When title metadata is
+  supplied (title/overview/genres/tags/characters with gender, age, role, aliases and
+  description/creators/series-season-episode details, plus `seasonNumber`/`seasonLabel`),
+  it instructs the model to use that metadata together with the subtitle lines, draft
+  context for the specific season when a season number/label is present, include only
+  glossary entries and characters that appear or are clearly relevant in the lines, give
+  target-language (`{{target}}`) renderings, and leave fields empty when unsupported.
+  Without metadata, it instructs the model to base everything only on the supplied lines
+  and leave unsupported fields empty.
+
+Metadata is **not** interpolated into the template; it is sent in the separate user message
+JSON `{ source_language, target_language, lines, metadata? }` (the `metadata` key is omitted
+when no metadata is available). The default template preserves the drafting instructions
+and JSON reply contract: answer with only a JSON object with keys `synopsis`, `genre`,
+`tone`, `setting`, `characters` (array of `{source, target, gender, role, relations,
+speech, notes}`), `glossary` (array of `{source, target}`) and `noTranslate` (array of
+strings); `relations` and `speech` are each one plain string; fields stay concise and within
+schema bounds. Structured output is still requested app-side via JSON schema and falls back
+to `json_object` then plain JSON when rejected; custom prompts must keep the JSON-only
+instruction (no markdown/commentary) for detection and parsing to work.
+
+The UI shows the full template with **Reset to default**, visible placeholder/JSON-shape
+help, and an expandable **What corresponds to what in this prompt** guide; Reset or blank
+restores the built-in prompt. The field is indexed by settings search under Backends →
+Context / glossary.
+
+## 6. Context modes
 
 | Mode | Behavior |
 | --- | --- |
@@ -248,7 +290,7 @@ built-in contract.
 Neighbor source lines (profile `previousLines`/`followingLines`) are sent as context-only
 guidance per batch regardless of `window` history; they are not translated.
 
-## 6. Batching
+## 7. Batching
 
 `buildBatches()` + `OpenAICompatibleClient.batchLimits()` decide batches:
 
@@ -264,7 +306,7 @@ guidance per batch regardless of `window` history; they are not translated.
 - Batches run sequentially (`client.sequential` forced true by the worker; concurrency
   fixed 1 for LLM jobs).
 
-## 7. Backend client behavior
+## 8. Backend client behavior
 
 `buildClient()` selects translation (top-level backend fields) or context
 (`backend.contextSettings || global context`) sampling scope and constructs an
@@ -302,11 +344,13 @@ Translation protocol:
   `contextOverflow` without contacting the server. Request retries use backoff for
   retryable statuses (429/5xx) and abort cleanly on cancellation.
 
-Context generation (`generateContext`) uses a context-drafting system prompt + JSON user
-payload with metadata + sampled lines; max output budget 8192 tokens (clamped to context
-room), same structured fallback and thinking/sampling behavior.
+Context generation (`generateContext`) uses the backend's rendered context prompt
+(`contextSystemPrompt`, falling back to the built-in default when empty) as the system
+message plus a JSON user payload with `source_language`, `target_language`, `lines` and
+optional `metadata`; max output budget 8192 tokens (clamped to context room), same
+structured fallback and thinking/sampling behavior.
 
-## 7. Glossary validation and retry
+## 9. Glossary validation and retry
 
 For LLM engines, after each batch (`contextMode !== 'none'`), any glossary/character/
 no-translate term whose source appears in a line must also be represented in the
@@ -330,7 +374,7 @@ is accepted and a `track:warning` (`phase: terms`) is emitted/recorded using the
 violations only (terms fixed by the retry are not reported), and no warning is emitted when
 the retry resolves everything. Warnings are logged at job completion.
 
-## 8. Live progress events
+## 10. Live progress events
 
 The pipeline emits per-track progress events consumed by `Worker`:
 
@@ -345,7 +389,7 @@ The worker maps these to job progress and `progress.live` (current batch and las
 results, each text truncated to 400 chars). Note translation is batch-based: a batch's
 lines return together; live results appear per completed batch, not token streaming.
 
-## 9. Output and post-processing
+## 11. Output and post-processing
 
 After a track's batches complete:
 
@@ -357,7 +401,7 @@ After a track's batches complete:
    (best-effort/coalesced; failures do not undo translation).
 6. Job finishes `done` with `outputPath`; history/queue updated.
 
-## 10. Performance tuning
+## 12. Performance tuning
 
 - Keep **Context mode = system** unless cross-batch continuity is required; `window` adds
   history tokens and serializes/resets at scenes.

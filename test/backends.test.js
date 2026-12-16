@@ -75,6 +75,7 @@ test('normalizeBackend fills defaults for null/undefined', () => {
     seed: null,
     extraJson: '',
     systemPrompt: '',
+    contextSystemPrompt: '',
     reasoning: 'off',
     contextTokens: null,
     maxLines: 12,
@@ -102,6 +103,7 @@ test('normalizeBackend trims, clamps and ignores unknown keys', () => {
     seed: 999999999999,
     extraJson: `  ${'x'.repeat(5000)}  `,
     systemPrompt: '  Translate {{source}} -> {{target}}\r\n{{context}}  ',
+    contextSystemPrompt: '  Draft {{source}} -> {{target}}\r\n{{metadata}}  ',
     reasoning: 'low',
     contextTokens: 10,
     maxLines: 0,
@@ -123,6 +125,7 @@ test('normalizeBackend trims, clamps and ignores unknown keys', () => {
   assert.equal(backend.seed, 2147483647);
   assert.equal(backend.extraJson.length, 4000);
   assert.equal(backend.systemPrompt, 'Translate {{source}} -> {{target}}\n{{context}}');
+  assert.equal(backend.contextSystemPrompt, 'Draft {{source}} -> {{target}}\n{{metadata}}');
   assert.equal(backend.reasoning, 'low');
   assert.equal(backend.contextTokens, 1024);
   assert.equal(backend.maxLines, 1);
@@ -268,19 +271,31 @@ test('normalizeBackends handles non-arrays, dedupes ids and reuses existing keys
   assert.equal(result[0].apiKey, 'keep-me');
 });
 
-test('backend systemPrompt caps length at 12000 characters', () => {
-  const backend = normalizeBackend({ systemPrompt: `\r\n${'x'.repeat(15000)}` });
+test('backend prompt templates cap length at 12000 characters', () => {
+  const backend = normalizeBackend({
+    systemPrompt: `\r\n${'x'.repeat(15000)}`,
+    contextSystemPrompt: `\r\n${'y'.repeat(15000)}`,
+  });
   assert.equal(backend.systemPrompt.length, 12000);
+  assert.equal(backend.contextSystemPrompt.length, 12000);
+  assert.equal(backend.contextSystemPrompt.startsWith('yyy'), true);
 });
 
 test('publicBackend hides apiKey and exposes hasApiKey', () => {
-  const backend = normalizeBackend({ id: 'b', name: 'B', apiKey: 'secret', baseUrl: 'http://b.test' });
+  const backend = normalizeBackend({
+    id: 'b',
+    name: 'B',
+    apiKey: 'secret',
+    baseUrl: 'http://b.test',
+    contextSystemPrompt: 'Custom {{target}}',
+  });
   const pub = publicBackend(backend);
   assert.equal('apiKey' in pub, false);
   assert.equal(pub.hasApiKey, true);
   assert.equal(pub.id, 'b');
   assert.equal(pub.name, 'B');
   assert.equal(pub.baseUrl, 'http://b.test/v1');
+  assert.equal(pub.contextSystemPrompt, 'Custom {{target}}');
   assert.equal(publicBackend(normalizeBackend({ id: 'empty' })).hasApiKey, false);
   assert.deepEqual(publicBackends([backend]).map((item) => item.id), ['b']);
   assert.deepEqual(publicBackends(null), []);
@@ -303,6 +318,7 @@ test('buildClient uses translation settings or context overrides', () => {
     seed: 42,
     extraJson: '{"top_logprobs":2}',
     systemPrompt: 'Custom {{target}} prompt\n{{context}}',
+    contextSystemPrompt: 'Custom {{source}} -> {{target}} context\n{{metadata}}',
     reasoning: 'low',
     contextTokens: 8192,
     maxLines: 9,
@@ -324,6 +340,7 @@ test('buildClient uses translation settings or context overrides', () => {
   assert.equal(client.seed, 42);
   assert.deepEqual(client.extraParams, { top_logprobs: 2 });
   assert.equal(client.systemPrompt, 'Custom {{target}} prompt\n{{context}}');
+  assert.equal(client.contextSystemPrompt, 'Custom {{source}} -> {{target}} context\n{{metadata}}');
   assert.equal(client.reasoning, 'low');
   assert.equal(client.contextLength, 8192);
   assert.equal(client.maxLines, 9);
@@ -337,6 +354,7 @@ test('buildClient uses translation settings or context overrides', () => {
     timeout: 1234,
   });
   assert.equal(contextClient.model, 'override-model');
+  assert.equal(contextClient.contextSystemPrompt, 'Custom {{source}} -> {{target}} context\n{{metadata}}');
   assert.equal(contextClient.temperature, 0.1);
   assert.equal(contextClient.topP, 0.5);
   assert.equal(contextClient.topK, 20);
@@ -576,6 +594,14 @@ test('BackendPool re-probes when backend config fingerprint changes', async () =
   assert.equal(changed.model, 'mb');
   assert.equal(changed.client.model, 'mb');
   assert.deepEqual(calls, ['a:ma', 'a:mb']);
+
+  backends = normalizeBackends([{
+    id: 'a', name: 'A', baseUrl: 'http://a.test', model: 'mb', contextSystemPrompt: 'Custom {{source}}',
+  }]);
+  const promptChanged = await pool.resolve();
+  assert.equal(promptChanged.fromCache, false);
+  assert.equal(promptChanged.client.contextSystemPrompt, 'Custom {{source}}');
+  assert.deepEqual(calls, ['a:ma', 'a:mb', 'a:mb']);
 
   // A disabled backend is skipped even if previously healthy.
   backends = normalizeBackends([{ id: 'a', name: 'A', baseUrl: 'http://a.test', model: 'mb', enabled: false }]);

@@ -112,8 +112,22 @@ async function startMockOpenAICompatible({
       const system = body.messages[0]?.content ?? '';
 
       // A context-draft request carries plain string lines under "lines"; a
-      // translation request carries {n, text} objects.
-      const isContextRequest = /translation context profile/i.test(system);
+      // translation request carries {n, text} objects. A user-edited context
+      // prompt may omit the default phrase, so fall back to the payload shape.
+      let parsedUser = null;
+      try {
+        parsedUser = JSON.parse(lastUser);
+      } catch {
+        parsedUser = null;
+      }
+      const isContextRequest = /translation context profile/i.test(system)
+        || Boolean(
+          parsedUser
+          && Array.isArray(parsedUser.lines)
+          && parsedUser.lines.every((line) => typeof line === 'string')
+          && !Array.isArray(parsedUser.history)
+          && !('n' in parsedUser),
+        );
       if (isContextRequest) {
         requests.push({
           body,

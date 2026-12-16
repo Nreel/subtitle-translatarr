@@ -524,6 +524,16 @@ body:has(select:focus) .info-badge::after {
   line-height: 1.45;
 }
 
+.system-prompt-info ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.45;
+}
+
+.system-prompt-info li + li {
+  margin-top: 4px;
+}
+
 /* Metadata */
 
 .test-result {

@@ -157,6 +157,15 @@ sudo chown -R 1000:1000 /path/to/media
 - The **Translation** tab also displays and edits that backend's **System prompt**
   template (`{{source}}`, `{{target}}`, `{{context}}` placeholders, Reset to default, and
   a "How to edit" explanation). Blank/unchanged uses the built-in prompt.
+- The **Context / glossary** tab displays and edits the backend's context/glossary
+  generation system prompt (`contextSystemPrompt`; same 12,000-char limit and
+  blank-uses-default behavior). It supports `{{source}}`, `{{target}}` and `{{metadata}}`
+  placeholders (the metadata instructions paragraph, adapting to whether title metadata is
+  supplied) plus **Reset to default**, visible placeholder/JSON-contract help, and an
+  expandable **What corresponds to what in this prompt** guide. Keep the JSON-only reply
+  instruction when customising; metadata and subtitle lines are still sent in the separate
+  user message JSON, and context sampling settings are unaffected.
+- Both prompt fields are searchable from **Search settings…**.
 - Small **?** badges next to Context mode, History lines, Max lines per request and Extra
   JSON explain each setting on hover or keyboard focus.
 - **Backend online check interval (seconds)** — in **Settings → Backends**, how often to

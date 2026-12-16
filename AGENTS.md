@@ -75,6 +75,10 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   context sampling lives in `backend.contextSettings` and overrides global `context` for
   context jobs. Translation prompt customisation is `backend.systemPrompt` (placeholders
   `{{source}}`, `{{target}}`, `{{context}}`; default exposed as `promptDefaults.systemPrompt`).
+  Context/glossary prompt customisation is `backend.contextSystemPrompt` (placeholders
+  `{{source}}`, `{{target}}`, `{{metadata}}`; 12,000-char cap, empty uses the built-in
+  `DEFAULT_CONTEXT_SYSTEM_PROMPT` exposed as `promptDefaults.contextSystemPrompt`; does not
+  affect `contextSettings`).
   Existing API keys are preserved when omitted; public snapshots only expose
   `hasApiKey`/redacted fields.
 - **Settings migrations**: normalize/clamp/migrate in `src/core/config.js`

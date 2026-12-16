@@ -482,31 +482,46 @@ function detectPlaceholder(sources, translations) {
 
 const DRAFT_KEYS = ['synopsis', 'genre', 'tone', 'setting', 'characters', 'glossary', 'noTranslate'];
 
-function contextPrompt(sourceLabel, targetLabel, hasMetadata = false) {
-  const common = ' Summarise the story, genre, tone and setting concisely.'
-    + ' Prioritise character information: for the most important recurring characters (at most 12), give the source name,'
-    + ` target-language name (${targetLabel}), gender, role/position, relationships to other named characters`
-    + ' (family, ally, rival, master-servant, and how they address each other), speech style/register'
-    + ' (formal/informal, archaic, pronouns, honorifics, nicknames, catchphrases) and short notes.'
-    + ' List the recurring names and terms that need a consistent target rendering (glossary, at most 40), and list names or terms that must stay unchanged (noTranslate).'
-    + ' Answer with ONLY a JSON object with keys synopsis, genre, tone, setting, characters, glossary, noTranslate - no markdown or commentary.'
-    + ' characters entries are objects {source, target, gender, role, relations, speech, notes}; glossary entries are objects {source, target}; noTranslate is an array of strings.'
-    + ' relations and speech are each ONE plain string, never an object or list; keep each under about 200 characters.'
-    + ' Keep every field concise and within the schema bounds.';
-  if (hasMetadata) {
-    return `Read the supplied title metadata and sampled subtitle lines (${sourceLabel} to ${targetLabel}) and draft a translation context profile.`
-      + common
-      + ' Title metadata (title, overview, genres, tags, characters with gender, age, role, aliases and description, creators, series/season/episode details, seasonNumber and seasonLabel) is included with the subtitle lines.'
-      + ' When seasonNumber or seasonLabel is present, draft context for that specific season only.'
-      + ' Use the metadata together with the subtitle lines to identify the story, characters and terminology.'
-      + ' Use the metadata character records as the primary source for gender, role/position, relationships and speech style; when multiple sources conflict, prefer the more specific and detailed description.'
-      + ' Only put glossary entries and characters that actually appear or are clearly relevant in the supplied subtitle lines,'
-      + ` and always give their target-language (${targetLabel}) renderings.`
-      + ' Base everything on the supplied metadata and subtitle lines; leave fields empty when they do not support them.';
-  }
-  return `Read the sampled subtitle lines (${sourceLabel} to ${targetLabel}) and draft a translation context profile.`
-    + common
-    + ' Base everything only on the supplied lines; leave fields empty when the lines do not support them.';
+const CONTEXT_METADATA_INSTRUCTIONS = 'Title metadata (title, overview, genres, tags, characters with gender, age, role, aliases and description, creators, series/season/episode details, seasonNumber and seasonLabel) is included with the subtitle lines.'
+  + ' When seasonNumber or seasonLabel is present, draft context for that specific season only.'
+  + ' Use the metadata together with the subtitle lines to identify the story, characters and terminology.'
+  + ' Use the metadata character records as the primary source for gender, role/position, relationships and speech style; when multiple sources conflict, prefer the more specific and detailed description.'
+  + ' Only put glossary entries and characters that actually appear or are clearly relevant in the supplied subtitle lines,'
+  + ' and always give their target-language ({{target}}) renderings.'
+  + ' Base everything on the supplied metadata and subtitle lines; leave fields empty when they do not support them.';
+
+const CONTEXT_NO_METADATA_INSTRUCTIONS = 'No title metadata was supplied; base everything only on the supplied lines and leave fields empty when the lines do not support them.';
+
+/**
+ * Default context-profile system-prompt template. Placeholders:
+ *   {{source}}   - source language name, or "the source language"
+ *   {{target}}   - target language name, or "the target language"
+ *   {{metadata}} - title metadata instructions, or the lines-only instructions when no metadata was supplied
+ */
+const DEFAULT_CONTEXT_SYSTEM_PROMPT = 'Read the supplied material ({{source}} to {{target}}) and draft a translation context profile.'
+  + ' Summarise the story, genre, tone and setting concisely.'
+  + ' Prioritise character information: for the most important recurring characters (at most 12), give the source name,'
+  + ' target-language name ({{target}}), gender, role/position, relationships to other named characters'
+  + ' (family, ally, rival, master-servant, and how they address each other), speech style/register'
+  + ' (formal/informal, archaic, pronouns, honorifics, nicknames, catchphrases) and short notes.'
+  + ' List the recurring names and terms that need a consistent target rendering (glossary, at most 40), and list names or terms that must stay unchanged (noTranslate).'
+  + ' Answer with ONLY a JSON object with keys synopsis, genre, tone, setting, characters, glossary, noTranslate - no markdown or commentary.'
+  + ' characters entries are objects {source, target, gender, role, relations, speech, notes}; glossary entries are objects {source, target}; noTranslate is an array of strings.'
+  + ' relations and speech are each ONE plain string, never an object or list; keep each under about 200 characters.'
+  + ' Keep every field concise and within the schema bounds.'
+  + ' {{metadata}}';
+
+/** Expand a context-prompt template (or the built-in default) for one request. */
+function renderContextPrompt(template, { sourceLabel, targetLabel, hasMetadata = false } = {}) {
+  const base = typeof template === 'string' && template.trim() ? template.trim() : DEFAULT_CONTEXT_SYSTEM_PROMPT;
+  const from = sourceLabel ?? 'the source language';
+  const to = targetLabel ?? 'the target language';
+  const metadata = hasMetadata ? CONTEXT_METADATA_INSTRUCTIONS : CONTEXT_NO_METADATA_INSTRUCTIONS;
+  return base
+    .replace(/\{\{\s*metadata\s*\}\}/gi, () => metadata)
+    .replace(/\{\{\s*source\s*\}\}/gi, () => from)
+    .replace(/\{\{\s*target\s*\}\}/gi, () => to)
+    .trim();
 }
 
 function contextResponseFormat() {
@@ -660,7 +675,7 @@ class OpenAICompatibleClient {
    *   extraJson?:string|object,
    *   reasoning?:'off'|'low'|'default', reasoningOptions?:string[], historyLines?:number,
    *   contextLength?:number|null, parallel?:number|null, label?:string,
-   *   systemPrompt?:string,
+   *   systemPrompt?:string, contextSystemPrompt?:string,
    *   apiKey?:string|null, apiPrefix?:string, catalogue?:boolean, sequential?:boolean}} options
    */
   constructor({
@@ -685,6 +700,7 @@ class OpenAICompatibleClient {
     parallel = null,
     maxLines = 12,
     systemPrompt = '',
+    contextSystemPrompt = '',
     label = 'OpenAI-compatible',
     apiKey = '',
     apiPrefix = '/v1',
@@ -725,6 +741,9 @@ class OpenAICompatibleClient {
     this.parallel = Number.isInteger(parallel) && parallel > 1 ? parallel : 1;
     this.systemPrompt = typeof systemPrompt === 'string'
       ? systemPrompt.replace(/\r\n?/g, '\n').trim()
+      : '';
+    this.contextSystemPrompt = typeof contextSystemPrompt === 'string'
+      ? contextSystemPrompt.replace(/\r\n?/g, '\n').trim()
       : '';
     // A translation model drifts past its numbering on long batches; keep batches short.
     this.maxLines = Math.max(1, Math.min(50, Math.round(maxLines ?? 12)));
@@ -1039,7 +1058,14 @@ class OpenAICompatibleClient {
     };
     if (metadataInfo) payload.metadata = metadataInfo;
     const messages = [
-      { role: 'system', content: contextPrompt(sourceLabel, targetLabel, Boolean(metadataInfo)) },
+      {
+        role: 'system',
+        content: renderContextPrompt(this.contextSystemPrompt, {
+          sourceLabel,
+          targetLabel,
+          hasMetadata: Boolean(metadataInfo),
+        }),
+      },
       { role: 'user', content: JSON.stringify(payload) },
     ];
 
@@ -1333,6 +1359,8 @@ module.exports = {
   OpenAICompatibleError,
   DEFAULT_SYSTEM_PROMPT,
   renderSystemPrompt,
+  DEFAULT_CONTEXT_SYSTEM_PROMPT,
+  renderContextPrompt,
   detectServer,
   parsePartial,
   parseReply,

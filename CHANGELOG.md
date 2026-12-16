@@ -2,6 +2,21 @@
 
 Versions follow semver.
 
+## 2.7.0
+
+- **Editable context/glossary generation prompt** — new per-backend
+  `contextSystemPrompt` template lets users customize the system prompt used by context
+  and glossary generation jobs. Supports `{{source}}` (source language), `{{target}}`
+  (target language) and `{{metadata}}` (instructions about metadata availability and
+  use; the metadata itself stays in the user message JSON). Settings → Backends →
+  **Context / glossary** now shows the editable prompt with **Reset to default**, inline
+  placeholder help and a **What corresponds to what in this prompt** guide describing the
+  user-message JSON and expected reply keys (`synopsis`, `genre`, `tone`, `setting`,
+  `characters`, `glossary`, `noTranslate`). Empty/unchanged values use the built-in
+  default exposed as `promptDefaults.contextSystemPrompt`; the field is capped at 12,000
+  characters, included in settings snapshots/search, backend fingerprinting and API
+  documentation, and does not change context sampling settings (`contextSettings`).
+
 ## 2.6.1
 
 - **Queue History result column layout** — long error messages in the **Result** column

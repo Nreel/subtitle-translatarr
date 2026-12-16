@@ -10,7 +10,11 @@ const { normalizeMappings } = require('./arr');
 const { normalizeIntervalSeconds } = require('./availability');
 const { normalizeArrUrl } = require('./arr-sync');
 const { normalizeSourceLanguages, normalizeTrackPreference } = require('./language-profile');
-const { normalizeReasoning, DEFAULT_SYSTEM_PROMPT } = require('./openai-compatible');
+const {
+  normalizeReasoning,
+  DEFAULT_SYSTEM_PROMPT,
+  DEFAULT_CONTEXT_SYSTEM_PROMPT,
+} = require('./openai-compatible');
 const { LM_TARGETS } = require('./lang');
 const { listProviders } = require('./metadata');
 const { publicModelPresets } = require('./model-presets');
@@ -515,7 +519,10 @@ class SettingsStore {
       queue: this.getQueueSettings(),
       context: this.getContextSettings(),
       modelPresets: publicModelPresets(),
-      promptDefaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT },
+      promptDefaults: {
+        systemPrompt: DEFAULT_SYSTEM_PROMPT,
+        contextSystemPrompt: DEFAULT_CONTEXT_SYSTEM_PROMPT,
+      },
       backends: publicBackends(this.data.backends),
       metadata: {
         providers: [...this.data.metadata.providers],
