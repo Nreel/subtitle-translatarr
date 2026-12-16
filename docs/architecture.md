@@ -32,12 +32,17 @@ flowchart LR
 
 ## Composition and lifecycle
 
-`src/core/app.js` (`App`) is the composition root. It constructs:
+`src/core/app.js` (`App`) is the composition root. It also owns queue maintenance
+(`clearQueue`, `requeueQueue`), scan orchestration/events (`scanUnscannedFiles`,
+`refreshTitle` with active `titleScans`), settings-change reconciliation, and passes a
+`recordEvent` hook into `Library` for `file-updated` notifications. It constructs:
 
-- `SettingsStore` (`settings.json`): normalized settings, secrets, auth credentials,
-  backend list, Arr connections, metadata credentials.
-- `StateStore` (`state.json`): titles, files, tracks, context profiles, durable queue,
-  history (max 200), recent webhook events (max 100), id sequence.
+- `SettingsStore` (`settings.json`): normalized settings (including `library.monitorMode`
+  and `queue.autoContext`), secrets, auth credentials, backend list, Arr connections,
+  metadata credentials.
+- `StateStore` (`state.json`): titles, files (including persisted `monitored` flags),
+  tracks, context profiles, durable queue, history (max 200), event feed (max 100), id
+  sequence.
 - `BackendPool`: ordered OpenAI-compatible backends, model discovery/health cache/failover.
 - `Queue`: durable work queue for translation and context generation.
 - `Worker`: single-concurrency job runner; resolves a healthy backend and calls the worker
@@ -70,10 +75,10 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 
 | Module | Responsibility |
 | --- | --- |
-| `src/core/config.js` | `SettingsStore`, defaults/normalization/migrations, public settings snapshot, settings patches. |
+| `src/core/config.js` | `SettingsStore`, defaults/normalization/migrations, `library.monitorMode` normalization (`normalizeLibrarySettings`), public settings snapshot, settings patches. |
 | `src/core/state.js` | `StateStore`, default state, atomic persistence, restart requeue/cancel settling. |
 | `src/core/auth.js` | scrypt password hashing/verification, HMAC session tokens, cookie parsing/serialization. |
-| `src/core/queue.js` | Job model, enqueue/dedupe/replace, waiting/start/requeue/cancel/remove/finish, progress and live preview view. |
+| `src/core/queue.js` | Job model, enqueue/dedupe/replace, waiting/start/requeue/cancel/remove/finish, `clearAll`, progress and live preview view. |
 | `src/core/backends.js` | OpenAI-compatible backend schema (`normalizeBackends`, per-backend context settings), probing, health cache/cooldown, priority failover, `buildClient`. |
 | `src/core/openai-compatible.js` | OpenAI-compatible chat client core: request/retry/streaming-off chat, editable system-prompt templates, number-keyed JSON translation protocol, guards, context modes, batching limits, context generation, sampling/thinking/extra JSON. |
 | `src/core/openai.js` | Base URL normalization and `OpenAIClient` specialization over `OpenAICompatibleClient` (direct base path, Bearer key, sequential requests). |
@@ -81,7 +86,7 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 | `src/core/worker.js` | Single-job execution loop, backend failover/requeue, context/translation job execution, live progress relay, Bazarr scan trigger. |
 | `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |
 | `src/core/batch.js` | Generic `chunkUnits`, `mapLimit` concurrency helper, byte length (shared pipeline utilities). |
-| `src/core/library.js` | Title/file upsert, fast probing/scanning, sidecar detection, track selection, `evaluateTitle` queue adaptation, manual queue actions, context saving. |
+| `src/core/library.js` | Title/file upsert, monitored eligibility helpers (`isTitleMonitored`, `isFileMonitored`), fast probing/scanning, sidecar detection, track selection, `evaluateTitle` queue adaptation (automatic translation eligibility follows monitor mode; unmonitored automatic jobs pruned while `manual`/`userQueued` jobs are protected; same-path media update stale-sidecar backup), manual queue actions (`queueMissingTranslations` marking `userQueued`), context saving. |
 | `src/core/tracks.js` | ffprobe/subtitle track probing, sidecar discovery, ASS dialogue detection, subtitle extraction/preview. |
 | `src/core/ffmpeg.js` | ffmpeg/ffprobe discovery/execution, subtitle probe/extract/mux helpers, stream probes. |
 | `src/core/subtitle/*` | Neutral subtitle model: parsers/serializers for SRT/ASS/VTT, time formatting/parsing, character counting. |
@@ -126,10 +131,11 @@ translation previews).
 
 ### `settings.json`
 
-Contains normalized settings (see [Configuration](configuration.md)), including stored
-backend API keys, Arr API keys, metadata provider credentials, scrypt password hash/salt,
-and the random session signing secret. Secrets are never included in the public settings
-snapshot; only `hasApiKey` flags and separate webhook URLs/tokens are returned to the UI.
+Contains normalized settings (see [Configuration](configuration.md)), including
+`library: { monitorMode }` (`monitored` default, `all`, `none`), stored backend API keys,
+Arr API keys, metadata provider credentials, scrypt password hash/salt, and the random
+session signing secret. Secrets are never included in the public settings snapshot; only
+`hasApiKey` flags and separate webhook URLs/tokens are returned to the UI.
 
 `SettingsStore.write()` writes to a temp file, best-effort `chmod 0600`, and atomically
 renames over `settings.json`.
@@ -150,20 +156,27 @@ Top-level shape:
 ```
 
 - Titles are keyed by `sourceId` (`sonarr:<tvdbId|id>`, `radarr:<tmdbId|id>`) and contain
-  metadata, per-season `contexts: { [seasonKey]: { profile, updatedAt, generatedAt,
-  metadata } }` (`"1"`, `"2"`, `"0"` for specials, `"default"` for movies/unseasoned
-  files; legacy `context` migrates on load; profile `targetLang` records the language it
-  was written for), and `files` keyed by a path-derived id. Series files missing
-  `seasonNumber` infer it from `relativePath`/`path` on load and import. Each file has
-  `path`, `arrPath`, `relativePath`, `exists`, `scanned`, `tracks`, `hasTargetSub`,
-  selection fields, timestamps/error.
+  metadata, `monitored` (`boolean | null`), per-season `contexts: { [seasonKey]: { profile,
+  updatedAt, generatedAt, metadata } }` (`"1"`, `"2"`, `"0"` for specials, `"default"`
+  for movies/unseasoned files; legacy `context` migrates on load; profile `targetLang`
+  records the language it was written for), and `files` keyed by a path-derived id.
+  Series files missing `seasonNumber` infer it from `relativePath`/`path` on load and
+  import. Each file has `path`, `arrPath`, `relativePath`, `monitored`, `exists`,
+  `scanned`, `tracks`, `hasTargetSub`, selection fields, timestamps/error; boolean
+  `monitored` updates from metadata and is preserved when omitted.
 - Tracks contain kind (`embedded`/`sidecar`/`image`/`unsupported`), source, codec/format,
   language `{ code, tag, origin }`, title, dialogue hint, translatable flag/reason.
-- `queue` holds active jobs (`queued`/`running` with cancel flags and `progress`); history
-  holds completed/cancelled/skipped/failed jobs up to 200.
-- `events` records recent webhook, integration, and queue-change summaries (up to 100):
-  kind (`webhook`, `integration`, `queue`), source, event type, summary/outcome, ok/error,
-  and optional job id.
+- `queue` holds active jobs (`queued`/`running` with cancel flags, `progress`, and
+  `manual`/`userQueued` provenance flags); history holds completed/cancelled/skipped/failed
+  jobs up to 200. Automatic translation queueing follows `library.monitorMode` (there is
+  no `queue.autoTranslate`); `queue.autoContext` remains a separate setting respecting
+  monitor eligibility.
+- `events` records recent webhook, integration, queue-change, scan, and notification
+  summaries (up to 100): kind (`webhook`, `integration`, `queue`, `scan`, `notification`),
+  source, event type, summary/outcome, ok/error, optional job id, and optional `variant`
+  (string) and `target` (plain object, e.g. `{ href }`) fields. Overview serialization
+  includes `variant` when present and exposes `target` from the resolved job or stored
+  event target with a string href.
 - Writes are atomic temp + rename.
 
 ## Security model
@@ -192,7 +205,10 @@ Top-level shape:
 - Backend failures during a job (`markFailure`) put the backend into cooldown and requeue
   the job for another backend/next check.
 - Job-level translation failures (other than backend unavailability/cancellation) finish
-  the job as `failed` with an error message in queue/history.
+  the job as `failed` with an error message in queue/history. Content/response errors
+  from a reachable backend (for example an unusable or empty context draft, or guard
+  failures) are job failures; they do not mark the backend unavailable or requeue the job
+  as a backend outage.
 - History/status and logs report warnings (e.g. glossary terms not preserved, Bazarr
   scan-disk failures); Bazarr scan-disk failures never fail translation jobs.
 - Stale temp files are removed at startup; interrupted jobs are requeued on load.

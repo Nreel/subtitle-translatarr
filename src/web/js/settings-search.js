@@ -225,19 +225,11 @@ function buildLanguageEntries(entries) {
 function buildQueueEntries(entries) {
   entries.push(
     makeEntry({
-      id: 'queue.autoTranslate',
-      section: 'queue',
-      label: 'Automatically queue missing target-language subtitles',
-      description: 'Automatically queue translation for missing target-language subtitles on events and scans.',
-      keywords: ['auto translate', 'automatic', 'queue', 'translation', 'missing subtitles'],
-      selector: idSelector('q-auto-translate'),
-    }),
-    makeEntry({
       id: 'queue.autoContext',
       section: 'queue',
       label: 'Automatically generate context/glossary for titles that need translation',
-      description: 'Automatically queue context/glossary generation for titles/seasons that need translation and lack a profile.',
-      keywords: ['auto context', 'glossary', 'context', 'automatic', 'generate'],
+      description: 'Automatically queue context/glossary generation for titles/seasons that need translation and lack a profile; also respects monitored items.',
+      keywords: ['auto context', 'glossary', 'context', 'automatic', 'generate', 'monitored'],
       selector: idSelector('q-auto-context'),
     }),
     makeEntry({
@@ -247,14 +239,6 @@ function buildQueueEntries(entries) {
       description: 'Fixed at 1 — LLM requests are processed one at a time.',
       keywords: ['parallel', 'workers', 'simultaneous', 'requests', 'serialized'],
       selector: idSelector('q-concurrency'),
-    }),
-    makeEntry({
-      id: 'queue.backendCheckSeconds',
-      section: 'queue',
-      label: 'Backend online check interval (seconds)',
-      description: 'How often to re-test backends while queued jobs wait for one to come online (5–300 s; default 10 s).',
-      keywords: ['backend', 'online', 'check', 'interval', 'retry', 'retry delay', 'waiting', 'seconds'],
-      selector: idSelector('q-backend-check'),
     }),
   );
 }
@@ -378,6 +362,15 @@ function buildConnectionsEntries(entries) {
     );
   }
   entries.push(makeEntry({
+    id: 'connections.library.monitorMode',
+    section: 'connections',
+    group: 'Library monitoring',
+    label: 'Library monitor mode',
+    description: 'Choose whether automatic library work follows Sonarr/Radarr monitored flags, monitors all items, or is manual only.',
+    keywords: ['monitor', 'monitored', 'unmonitored', 'library', 'sonarr', 'radarr', 'queue', 'manual', 'automation', 'mode', 'arr', 'monitoring'],
+    selector: idSelector('arr-monitor-mode'),
+  }));
+  entries.push(makeEntry({
     id: 'connections.pathMappings',
     section: 'connections',
     label: 'Path mappings',
@@ -396,6 +389,54 @@ function buildStatusBarEntries(entries) {
     keywords: ['status bar', 'statusbar', 'notification', 'notifications', 'duration', 'seconds', 'countdown', 'event', 'webhook', 'toast', 'banner'],
     selector: idSelector('sb-notification-seconds'),
   }));
+  const showFields = [
+    {
+      key: 'jobs', label: 'Active job & recovery progress',
+      description: 'Show active translation job and recovery progress rows in the status bar.',
+      keywords: ['jobs', 'job', 'active', 'recovery', 'progress', 'translation', 'show', 'visibility', 'status bar', 'statusbar', 'notifications'],
+    },
+    {
+      key: 'scans', label: 'Disk scans',
+      description: 'Show disk scan progress and events in the status bar.',
+      keywords: ['scans', 'scan', 'disk scan', 'scanning', 'rescan', 'show', 'visibility', 'status bar', 'statusbar', 'notifications'],
+    },
+    {
+      key: 'status', label: 'Waiting / queued / idle status',
+      description: 'Show waiting, queued, and idle backend status rows in the status bar.',
+      keywords: ['status', 'waiting', 'queued', 'idle', 'backend', 'show', 'visibility', 'status bar', 'statusbar'],
+    },
+    {
+      key: 'webhooks', label: 'Webhook events',
+      description: 'Show Sonarr/Radarr/Bazarr webhook event notifications in the status bar.',
+      keywords: ['webhooks', 'webhook', 'sonarr', 'radarr', 'bazarr', 'events', 'show', 'visibility', 'status bar', 'statusbar', 'notifications'],
+    },
+    {
+      key: 'integrations', label: 'Integration events',
+      description: 'Show integration event notifications in the status bar.',
+      keywords: ['integrations', 'integration', 'events', 'show', 'visibility', 'status bar', 'statusbar', 'notifications'],
+    },
+    {
+      key: 'queue', label: 'Queue events',
+      description: 'Show queue event notifications in the status bar.',
+      keywords: ['queue', 'events', 'show', 'visibility', 'status bar', 'statusbar', 'notifications'],
+    },
+    {
+      key: 'notifications', label: 'App notifications',
+      description: 'Show general app notifications in the status bar.',
+      keywords: ['notifications', 'notification', 'app notifications', 'show', 'visibility', 'status bar', 'statusbar'],
+    },
+  ];
+  for (const field of showFields) {
+    entries.push(makeEntry({
+      id: `statusbar.show.${field.key}`,
+      section: 'statusbar',
+      group: 'Status bar notifications',
+      label: `Show ${field.label} in status bar`,
+      description: field.description,
+      keywords: field.keywords,
+      selector: idSelector(`sb-show-${field.key}`),
+    }));
+  }
 }
 
 function buildAccountEntries(entries) {
@@ -428,6 +469,14 @@ function buildAccountEntries(entries) {
 }
 
 function buildBackendEntries(entries) {
+  entries.push(makeEntry({
+    id: 'backends.backendCheckSeconds',
+    section: 'backends',
+    label: 'Backend online check interval (seconds)',
+    description: 'How often backends are re-tested while queued jobs wait for one to come online and for idle availability probes (5–300 s; default 300 s).',
+    keywords: ['backend', 'online', 'check', 'interval', 'retry', 'retry delay', 'waiting', 'availability', 'health', 'seconds', '300'],
+    selector: idSelector('backends-backend-check'),
+  }));
   const backends = Array.isArray(state.backendUi) ? state.backendUi : [];
   backends.forEach((ui, index) => {
     if (!ui || typeof ui !== 'object') return;

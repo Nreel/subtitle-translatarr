@@ -434,8 +434,12 @@ function buildModelSettingsTabs(ui, getModelValue) {
 
 export function renderBackendsSettings(host, sctx) {
   const refs = state.settingsRefs;
-  ensureDraftShape();
+  const draft = ensureDraftShape();
   refs.section = 'backends';
+  const backendCheckInput = h('input', {
+    type: 'number', id: 'backends-backend-check', class: 'input', min: 5, max: 300, step: 1,
+    value: draft.queue?.backendCheckSeconds ?? 300, required: true,
+  });
   const cardsHost = h('div', { class: 'backend-cards', id: 'backend-cards' });
   const addBtn = h('button', { type: 'button', class: 'btn', id: 'add-backend-btn' }, 'Add backend');
   addBtn.addEventListener('click', () => {
@@ -447,11 +451,17 @@ export function renderBackendsSettings(host, sctx) {
     const nameInput = card ? card.querySelector('[data-field="name"]') : null;
     if (nameInput) nameInput.focus();
   });
-  refs.backends = { cardsHost, addBtn };
+  refs.backends = { cardsHost, addBtn, backendCheckInput };
 
   host.appendChild(h('div', { class: 'settings-panel' },
     sectionHead('Backends',
       'OpenAI-compatible backends are tried in priority order. When all are unreachable, queued jobs wait without failing and start when one comes online.'),
+    h('div', { class: 'card settings-panel' },
+      h('h3', null, 'Backend availability'),
+      h('div', { class: 'form-grid' },
+        fieldWrap('Backend online check interval (seconds)', backendCheckInput, {
+          hint: 'How often backends are re-tested while queued jobs wait for one to come online and for idle availability probes (5–300 s; default 300 s). New jobs are tried immediately.',
+        }))),
     cardsHost,
     h('div', { class: 'form-actions' }, addBtn),
     h('div', { class: 'settings-save-row' },
@@ -718,6 +728,13 @@ function collectBackendCard(card, ui) {
 export function collectBackends() {
   const refs = state.settingsRefs;
   if (!refs || refs.section !== 'backends' || !refs.backends || !state.settingsDraft) return;
+  const draft = ensureDraftShape();
+  if (refs.backends.backendCheckInput) {
+    const parsed = parseOptionalInt(refs.backends.backendCheckInput.value);
+    draft.queue.backendCheckSeconds = parsed === null
+      ? 300
+      : Math.max(5, Math.min(300, parsed));
+  }
   const cards = refs.backends.cardsHost.querySelectorAll('.backend-card[data-uid]');
   for (const card of cards) {
     const uid = Number(card.getAttribute('data-uid'));
@@ -728,6 +745,10 @@ export function collectBackends() {
 
 async function saveBackendsSettings(sctx) {
   collectBackends();
+  const draft = ensureDraftShape();
   const payload = state.backendUi.map((ui) => backendDraftPayload(ui));
-  await sctx.saveSettingsPayload({ backends: payload }, 'Backends saved');
+  await sctx.saveSettingsPayload({
+    backends: payload,
+    queue: { backendCheckSeconds: draft.queue.backendCheckSeconds },
+  }, 'Backends saved');
 }

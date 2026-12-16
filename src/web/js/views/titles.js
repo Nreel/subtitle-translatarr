@@ -94,6 +94,33 @@ export function renderTitlesView(ctx) {
     }
   });
 
+  const rescanAllBtn = h('button', {
+    type: 'button', class: 'btn', id: 'rescan-all-btn',
+    title: 'Probe all media files again for subtitle tracks in the background (force rescan, including already scanned files)',
+  }, 'Rescan all files');
+  rescanAllBtn.addEventListener('click', async () => {
+    if (rescanAllBtn.disabled) return;
+    rescanAllBtn.disabled = true;
+    rescanAllBtn.textContent = 'Starting…';
+    try {
+      const result = await api('/api/library/scan', { method: 'POST', body: { force: true } });
+      const files = Number(result?.files || 0);
+      if (result && result.started && files > 0) {
+        toast(`Rescanning ${files} file${files === 1 ? '' : 's'} in background…`, 'success');
+      } else {
+        toast('No media files to rescan.', 'info');
+      }
+      await ctxRef?.refreshOverview?.();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (rescanAllBtn.isConnected) {
+        rescanAllBtn.disabled = false;
+        rescanAllBtn.textContent = 'Rescan all files';
+      }
+    }
+  });
+
   const pullBtn = h('button', {
     type: 'button', class: 'btn btn-primary', id: 'pull-arr-btn',
     title: 'Fetch all series and movies from the configured Sonarr/Radarr API connections',
@@ -134,7 +161,7 @@ export function renderTitlesView(ctx) {
       h('div', null,
         h('h1', null, 'Titles'),
         h('p', { class: 'subtitle' }, 'Series and movies from Sonarr, Radarr, and Bazarr webhooks.')),
-      h('div', { class: 'actions' }, scanAllBtn, pullBtn)),
+      h('div', { class: 'actions' }, scanAllBtn, rescanAllBtn, pullBtn)),
     h('div', { class: 'toolbar' },
       searchInput,
       h('div', { class: 'toolbar-controls' }, filterTabs, sortSelect)),

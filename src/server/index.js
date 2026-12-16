@@ -382,6 +382,21 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/queue/clear') {
+      sendJson(res, 200, app.clearQueue());
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/queue/history/clear') {
+      sendJson(res, 200, app.clearHistory());
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/queue/requeue') {
+      sendJson(res, 200, app.requeueQueue());
+      return true;
+    }
+
     match = /^\/api\/queue\/([^/]+)\/cancel$/.exec(pathname);
     if (match && method === 'POST') {
       const jobId = decodeSegment(match[1]);

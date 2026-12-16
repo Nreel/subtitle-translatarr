@@ -192,6 +192,21 @@
   overflow-wrap: anywhere;
 }
 
+.history-message-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.history-message {
+  flex: 1;
+  user-select: text;
+}
+
+.copy-message-btn {
+  flex: none;
+}
+
 .detail-line {
   display: block;
   margin-bottom: 3px;

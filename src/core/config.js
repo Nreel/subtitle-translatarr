@@ -31,8 +31,20 @@ const DEFAULTS = {
   },
   output: { format: 'ass' },
   preview: { lines: 100 },
-  statusBar: { notificationSeconds: 10 },
-  queue: { autoTranslate: true, autoContext: true, concurrency: 1, backendCheckSeconds: 10 },
+  statusBar: {
+    notificationSeconds: 10,
+    show: {
+      jobs: true,
+      scans: true,
+      status: true,
+      webhooks: true,
+      integrations: true,
+      queue: true,
+      notifications: true,
+    },
+  },
+  library: { monitorMode: 'monitored' },
+  queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 300 },
   context: {
     temperature: 0.2,
     topP: null,
@@ -60,6 +72,10 @@ const DEFAULTS = {
 
 const FORMATS = ['ass', 'srt'];
 const WEBHOOK_SOURCES = ['sonarr', 'radarr', 'bazarr'];
+const LIBRARY_MONITOR_MODES = ['monitored', 'all', 'none'];
+const STATUS_BAR_SHOW_KEYS = [
+  'jobs', 'scans', 'status', 'webhooks', 'integrations', 'queue', 'notifications',
+];
 const CONTEXT_SETTING_KEYS = [
   'temperature', 'topP', 'topK', 'presencePenalty', 'frequencyPenalty', 'seed', 'extraJson', 'reasoning',
 ];
@@ -172,14 +188,13 @@ function normalizeQueueSettings(value) {
     ? source.backendCheckSeconds
     : source.retrySeconds;
   return {
-    autoTranslate: source.autoTranslate !== false,
     autoContext: source.autoContext !== false,
     // LLM requests are always serialized: one queue job and one model request
     // at a time. Older settings asking for more are clamped to 1.
     concurrency: 1,
     backendCheckSeconds: Number.isFinite(rawCheck)
       ? Math.max(5, Math.min(300, Math.round(rawCheck)))
-      : 10,
+      : 300,
   };
 }
 
@@ -189,19 +204,39 @@ const STATUS_NOTICE_SECONDS_DEFAULT = 10;
 const STATUS_NOTICE_SECONDS_MIN = 1;
 const STATUS_NOTICE_SECONDS_MAX = 300;
 
+function normalizeLibrarySettings(value) {
+  const source = isPlainObject(value) ? value : {};
+  const mode = typeof source.monitorMode === 'string' ? source.monitorMode : '';
+  return {
+    monitorMode: LIBRARY_MONITOR_MODES.includes(mode) ? mode : 'monitored',
+  };
+}
+
+function normalizeStatusBarShow(value) {
+  const source = isPlainObject(value) ? value : {};
+  const show = {};
+  for (const key of STATUS_BAR_SHOW_KEYS) {
+    show[key] = source[key] !== false;
+  }
+  return show;
+}
+
 function normalizeStatusBarSettings(value) {
   const source = isPlainObject(value) ? value : {};
   const raw = source.notificationSeconds;
-  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') {
-    return { notificationSeconds: STATUS_NOTICE_SECONDS_DEFAULT };
+  let notificationSeconds = STATUS_NOTICE_SECONDS_DEFAULT;
+  if (raw !== null && raw !== undefined && raw !== '' && typeof raw !== 'boolean') {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds)) {
+      notificationSeconds = Math.max(
+        STATUS_NOTICE_SECONDS_MIN,
+        Math.min(STATUS_NOTICE_SECONDS_MAX, Math.round(seconds)),
+      );
+    }
   }
-  const seconds = Number(raw);
-  if (!Number.isFinite(seconds)) return { notificationSeconds: STATUS_NOTICE_SECONDS_DEFAULT };
   return {
-    notificationSeconds: Math.max(
-      STATUS_NOTICE_SECONDS_MIN,
-      Math.min(STATUS_NOTICE_SECONDS_MAX, Math.round(seconds)),
-    ),
+    notificationSeconds,
+    show: normalizeStatusBarShow(source.show),
   };
 }
 
@@ -261,6 +296,7 @@ class SettingsStore {
     };
     this.data.preview = normalizePreviewSettings(this.data.preview);
     this.data.statusBar = normalizeStatusBarSettings(this.data.statusBar);
+    this.data.library = normalizeLibrarySettings(this.data.library);
     this.data.queue = normalizeQueueSettings(this.data.queue);
     this.data.context = normalizeContextSettings(this.data.context);
     this.data.backends = normalizeBackends(this.data.backends);
@@ -348,7 +384,14 @@ class SettingsStore {
   }
 
   getStatusBarSettings() {
-    return { ...this.data.statusBar };
+    return {
+      ...this.data.statusBar,
+      show: { ...this.data.statusBar.show },
+    };
+  }
+
+  getLibrarySettings() {
+    return { ...this.data.library };
   }
 
   getQueueSettings() {
@@ -468,6 +511,7 @@ class SettingsStore {
       output: this.getOutputSettings(),
       preview: this.getPreviewSettings(),
       statusBar: this.getStatusBarSettings(),
+      library: this.getLibrarySettings(),
       queue: this.getQueueSettings(),
       context: this.getContextSettings(),
       modelPresets: publicModelPresets(),
@@ -521,7 +565,17 @@ class SettingsStore {
       next.preview = normalizePreviewSettings({ ...this.data.preview, ...patch.preview });
     }
     if (isPlainObject(patch.statusBar)) {
-      next.statusBar = normalizeStatusBarSettings({ ...this.data.statusBar, ...patch.statusBar });
+      const statusBarPatch = { ...patch.statusBar };
+      if (isPlainObject(patch.statusBar.show)) {
+        statusBarPatch.show = {
+          ...(isPlainObject(this.data.statusBar?.show) ? this.data.statusBar.show : {}),
+          ...patch.statusBar.show,
+        };
+      }
+      next.statusBar = normalizeStatusBarSettings({ ...this.data.statusBar, ...statusBarPatch });
+    }
+    if (isPlainObject(patch.library)) {
+      next.library = normalizeLibrarySettings({ ...this.data.library, ...patch.library });
     }
     if (isPlainObject(patch.queue)) {
       next.queue = normalizeQueueSettings({ ...this.data.queue, ...patch.queue });
@@ -626,6 +680,7 @@ module.exports = {
   normalizeQueueSettings,
   normalizePreviewSettings,
   normalizeStatusBarSettings,
+  normalizeLibrarySettings,
   normalizeMetadataProviders,
   normalizeCredentialMap,
   normalizeOpenAIBaseUrl,

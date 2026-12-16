@@ -26,6 +26,8 @@ let statusbarRowRefs = new Map();
 let statusbarRowsSig = null;
 const DEFAULT_NOTIFICATION_SECONDS = 10;
 const MAX_ACTIVITY_NOTICES = 3;
+const ARR_EVENT_SOURCES = new Set(['sonarr', 'radarr', 'bazarr']);
+const KNOWN_EVENT_KINDS = new Set(['webhook', 'integration', 'scan', 'notification', 'notice', 'queue']);
 let activityNotices = [];
 let pendingActivityNotices = [];
 let seenEventIds = new Set();
@@ -235,8 +237,13 @@ function setNavActive(routeName) {
 
 function updateQueueBadge(overview) {
   const active = (overview && overview.activeJobs) || [];
-  const scanning = Boolean(overview && overview.libraryScan && overview.libraryScan.running);
-  const count = active.filter((job) => job.state === 'queued' || job.state === 'running').length + (scanning ? 1 : 0);
+  const scan = (overview && overview.libraryScan) || {};
+  const scanning = Boolean(scan.running);
+  const titleScans = Array.isArray(scan.titleScans)
+    ? scan.titleScans
+    : (Array.isArray(overview && overview.titleScans) ? overview.titleScans : []);
+  const count = active.filter((job) => job.state === 'queued' || job.state === 'running').length
+    + (scanning ? 1 : 0) + titleScans.length;
   queueBadgeEl.textContent = String(count);
   queueBadgeEl.hidden = count === 0;
 }
@@ -480,14 +487,52 @@ function formatEventTime(value) {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function statusBarShow(overview) {
+  const source = overview && overview.statusBar && overview.statusBar.show;
+  const show = source && typeof source === 'object' ? source : {};
+  const flag = (key) => (show[key] === false ? false : true);
+  return {
+    jobs: flag('jobs'),
+    scans: flag('scans'),
+    status: flag('status'),
+    webhooks: flag('webhooks'),
+    integrations: flag('integrations'),
+    queue: flag('queue'),
+    notifications: flag('notifications'),
+  };
+}
+
+function isArrEventSource(source) {
+  return ARR_EVENT_SOURCES.has(source);
+}
+
+function eventKind(event) {
+  const kind = typeof event.kind === 'string' ? event.kind.trim() : '';
+  if (kind && KNOWN_EVENT_KINDS.has(kind)) return kind;
+  if (isArrEventSource(event.source)) return 'webhook';
+  if (!kind) return event.source === 'app' || event.source === 'library' ? 'notification' : 'queue';
+  return 'queue';
+}
+
+function eventStatusCategory(kind, source) {
+  if (kind === 'webhook') return 'webhooks';
+  if (kind === 'integration') return 'integrations';
+  if (kind === 'scan') return 'scans';
+  if (kind === 'notification' || kind === 'notice') return 'notifications';
+  if (isArrEventSource(source)) return 'webhooks';
+  return 'queue';
+}
+
 function buildEventStatusTask(event) {
   const ok = event.ok !== false;
-  const kind = event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue');
+  const kind = eventKind(event);
   const isWebhook = kind === 'webhook';
   const isIntegration = kind === 'integration';
-  const isNotification = kind === 'notification';
+  const isNotification = kind === 'notification' || kind === 'notice';
+  const isScan = kind === 'scan';
+  const category = eventStatusCategory(kind, event.source);
   const sourceLabel = {
-    sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue', app: 'App',
+    sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue', app: 'App', library: 'Library',
   }[event.source] || event.source || 'Event';
   const countdown = Number.isFinite(event.expiresAt) && Number.isFinite(event.durationMs)
     ? { expiresAt: event.expiresAt, durationMs: event.durationMs }
@@ -508,12 +553,14 @@ function buildEventStatusTask(event) {
   const href = event.target && event.target.href ? event.target.href : null;
   if (isNotification) {
     const variant = event.variant || (ok ? 'success' : 'error');
-    const stateText = !ok ? 'Error' : (variant === 'success' ? 'Success' : 'Notice');
+    const isError = !ok || variant === 'error';
+    const stateText = isError ? 'Error' : (variant === 'success' ? 'Success' : 'Notice');
     return {
       key: `event:${event.id}`,
       kind: 'notification',
-      dotClass: ok ? 'ok' : 'bad',
-      warning: !ok,
+      category,
+      dotClass: isError ? 'bad' : 'ok',
+      warning: isError,
       stateText,
       stateRunning: false,
       taskText: event.summary || 'Notification',
@@ -525,10 +572,29 @@ function buildEventStatusTask(event) {
       title: event.summary || '',
     };
   }
+  if (isScan) {
+    return {
+      key: `event:${event.id}`,
+      kind: 'scan',
+      category,
+      dotClass: ok ? 'ok' : 'bad',
+      warning: !ok,
+      stateText: 'Disk scan',
+      stateRunning: false,
+      taskText: `${sourceLabel} · ${event.eventType || 'Scan'}`,
+      modelText: '',
+      subtaskText: event.summary || '',
+      ...timing,
+      cancelJobId: null,
+      href,
+      title: event.summary || '',
+    };
+  }
   if (isWebhook || isIntegration) {
     return {
       key: `event:${event.id}`,
       kind: 'event',
+      category,
       dotClass: ok ? 'ok' : 'bad',
       warning: !ok,
       stateText: isIntegration ? 'Integration' : 'Webhook',
@@ -546,6 +612,7 @@ function buildEventStatusTask(event) {
   return {
     key: `event:${event.id}`,
     kind: 'event',
+    category,
     dotClass: !ok ? 'bad' : (['done', 'queued', 'started', 'updated', 'requeued'].includes(type) ? 'ok' : 'warn'),
     warning: !ok,
     stateText: 'Queue',
@@ -588,6 +655,7 @@ function buildStatusTasks(overview) {
     tasks.push({
       key: `job:${job.id}`,
       kind: 'running',
+      category: 'jobs',
       dotClass: redoingRecovery ? 'warn' : 'ok',
       warning: redoingRecovery,
       stateText: redoingRecovery ? 'Redoing' : (job.type === 'context' ? 'Context' : 'Translation'),
@@ -620,6 +688,7 @@ function buildStatusTasks(overview) {
       tasks.push({
         key: 'recovery',
         kind: 'recovery',
+        category: 'jobs',
         dotClass: 'ok',
         stateText: 'Recovered',
         stateRunning: false,
@@ -640,6 +709,7 @@ function buildStatusTasks(overview) {
       tasks.push({
         key: 'recovery',
         kind: 'recovery',
+        category: 'jobs',
         warning: true,
         dotClass: 'warn',
         stateText: checking ? 'Recovering' : 'Redoing',
@@ -665,17 +735,21 @@ function buildStatusTasks(overview) {
     const scanDone = Number.isFinite(scan.done) ? scan.done : 0;
     const percent = scanTotal > 0 ? Math.floor((scanDone / scanTotal) * 100) : null;
     const cancelling = Boolean(scan.cancelling);
+    const force = Boolean(scan.force);
     tasks.push({
       key: 'scan',
       kind: 'scan',
+      category: 'scans',
       dotClass: 'warn',
-      stateText: cancelling ? 'Cancelling' : 'Scanning',
+      stateText: cancelling ? 'Cancelling' : (force ? 'Rescanning' : 'Scanning'),
       stateRunning: true,
       taskText: scanTotal > 0 ? `files ${scanDone}/${scanTotal}` : 'preparing scan',
       modelText: '',
       subtaskText: cancelling
         ? 'Stopping scan — finished files are saved; unfinished files stay unscanned'
-        : 'Probing subtitle tracks and sidecar files',
+        : (force
+          ? 'Force rescan — probing subtitle tracks and sidecar files for all media files'
+          : 'Probing subtitle tracks and sidecar files'),
       meta: percent !== null ? `${percent}%` : '',
       showProgress: true,
       percent,
@@ -687,11 +761,39 @@ function buildStatusTasks(overview) {
     });
   }
 
+  const titleScans = Array.isArray(scan.titleScans)
+    ? scan.titleScans
+    : (Array.isArray(overview.titleScans) ? overview.titleScans : []);
+  for (const titleScan of titleScans) {
+    if (!titleScan || titleScan.titleId == null) continue;
+    const titleId = String(titleScan.titleId);
+    const titleName = titleScan.titleName || 'Rescanning title';
+    tasks.push({
+      key: `title-scan:${titleId}`,
+      kind: 'scan',
+      category: 'scans',
+      dotClass: 'warn',
+      stateText: 'Scanning',
+      stateRunning: true,
+      taskText: titleName,
+      modelText: '',
+      subtaskText: 'Rescanning title files and probing subtitle tracks',
+      meta: '',
+      showProgress: true,
+      percent: null,
+      indeterminate: true,
+      cancelJobId: null,
+      href: `#/titles/${encodeURIComponent(titleId)}`,
+      title: `Rescanning title files: ${titleName}`,
+    });
+  }
+
   if (overview.worker && overview.worker.waitingForBackend && runningJobs.length === 0 && !recoveryRowShown) {
     const backend = pickStatusBackend(overview, null);
     tasks.push({
       key: 'waiting',
       kind: 'waiting',
+      category: 'status',
       warning: true,
       dotClass: 'warn',
       stateText: 'Waiting for backend',
@@ -711,6 +813,7 @@ function buildStatusTasks(overview) {
     tasks.push({
       key: 'queued',
       kind: 'queued',
+      category: 'status',
       dotClass: 'unknown',
       stateText: 'Queued',
       stateRunning: false,
@@ -751,6 +854,7 @@ function buildStatusTasks(overview) {
     tasks.push({
       key: 'idle',
       kind: 'idle',
+      category: 'status',
       warning: noBackend || unavailable,
       dotClass,
       stateText,
@@ -773,7 +877,9 @@ function buildStatusTasks(overview) {
   if (queued > 0 && runningJobs.length > 0 && tasks[0]) {
     tasks[0].meta = [tasks[0].meta, `${queued} queued`].filter(Boolean).join(' · ');
   }
-  return { tasks, queued };
+  const show = statusBarShow(overview);
+  const visibleTasks = tasks.filter((task) => show[task.category] !== false);
+  return { tasks: visibleTasks, queued };
 }
 
 function createStatusRow(task) {
@@ -886,10 +992,21 @@ function updateStatusBarRow(refs, task) {
 
 function updateStatusBar(overview) {
   if (!statusbarEl || !statusbarRowsEl) return;
-  statusbarEl.hidden = false;
   const { tasks } = buildStatusTasks(overview);
-  statusbarEl.classList.toggle('is-warning', tasks.some((task) => task.warning));
   const visible = tasks;
+  if (visible.length === 0) {
+    statusbarEl.hidden = true;
+    statusbarEl.classList.remove('is-warning');
+    if (statusbarRowsSig !== null || statusbarRowRefs.size > 0) {
+      statusbarRowsSig = null;
+      clear(statusbarRowsEl);
+      statusbarRowRefs = new Map();
+    }
+    document.documentElement.style.removeProperty('--statusbar-height');
+    return;
+  }
+  statusbarEl.hidden = false;
+  statusbarEl.classList.toggle('is-warning', visible.some((task) => task.warning));
   const sig = JSON.stringify(visible.map((task) => task.key));
   if (sig !== statusbarRowsSig) {
     statusbarRowsSig = sig;

@@ -71,6 +71,14 @@ A forced-only track is ignored when a normal dialogue track is available under
 A target-language subtitle already present (embedded or sidecar, any supported format)
 sets `hasTargetSub=true`, clears selection, and prevents/prunes translation jobs.
 
+When an existing file’s media is updated in place (upgrade/redownload detected via
+changed Arr file id, mtime, or size at the same mapped path), the old target-language
+sidecars are first moved aside to non-subtitle backup names next to the video
+(`.stale-<timestamp>[-n].bak`), active jobs for that path are removed, and a
+`file-updated` notification is recorded; the new media is then probed and a replacement
+translation is queued when eligible. This keeps the old sidecar from falsely marking the
+upgraded media as already translated while remaining non-destructive.
+
 ## 2. Subtitle parsing and output
 
 Supported inputs are parsed into a neutral model:
@@ -185,8 +193,18 @@ gender, role, relations, speech, notes), glossary (`source`/`target`/`preserve`/
 maxLineChars), and window settings (neighbor lines, max chars, scene gap, reset at scene).
 
 `effectiveGlossary()` merges explicit glossary entries, character names, and no-translate
-terms (deduplicated by case-insensitive source; glossary wins). It is used both for prompt
-context and post-translation terminology validation.
+terms (deduplicated by case-insensitive source; glossary wins over characters, then
+no-translate). No-translate terms whose Unicode letter/number token sequence appears
+contiguously inside a glossary or character source (e.g. `Subaru` inside
+`Subaru Natsuki`, or `Fujinari` inside `Fujinari Academy`) are ignored in favor of the
+glossary/character entry (characters only when they have a target). It is used both for
+prompt context and post-translation terminology validation. `profileTermConflicts()`
+detects no-translate terms covered by glossary or character sources with the same
+token-containment rule (plain substring overlaps such as `Lia` inside `Emilia` are not
+conflicts); `formatLLMContext()` suppresses those conflicting no-translate entries from
+the prompt (glossary/characters win) without mutating the stored profile, and the Context
+& glossary panel shows a warning banner telling the user to remove the conflicting
+no-translate term.
 
 `formatLLMContext()` builds the system-prompt brief with sections for translation brief,
 characters, glossary, do-not-translate, style, notes, and (when requested) source lines
@@ -291,11 +309,26 @@ room), same structured fallback and thinking/sampling behavior.
 ## 7. Glossary validation and retry
 
 For LLM engines, after each batch (`contextMode !== 'none'`), any glossary/character/
-no-translate term whose source appears in a line must also appear in the translation
-(exact substring, case-insensitive unless `caseSensitive`, or preserve source). Violations
+no-translate term whose source appears in a line must also be represented in the
+translation. Source occurrence is case-insensitive unless `caseSensitive` (preserve
+entries still require exact target matching). For terms starting or ending with
+Latin/Cyrillic letters or digits, source matching requires Unicode letter/digit word
+boundaries on that edge, avoiding substring false positives such as `Lia` inside
+`Emilia` or `API` inside `APIv2` while still matching standalone `Lia`, `API` in
+`Use the API.`, and `Student Council` in `Student Council's`. Terms in scripts without
+word spaces (e.g. CJK like `アリス`/`超光速`) keep plain substring matching.
+Non-preserve, non-case-sensitive
+glossary/character entries additionally tolerate inflections: if the exact target phrase
+is absent, every Unicode letter/number token of the expected target must be represented by
+a translated token (short tokens match exactly; longer tokens match tokens starting with
+the expected stem and at most 3 characters longer). Preserve/no-translate terms never use
+inflection tolerance.
+
+Violations use episode-global line numbers (`batch.startIndex + local index`). Violations
 are retried once with a correction note appended to context; if still unresolved, the batch
-is accepted and a `track:warning` (`phase: terms`) is emitted/recorded. Warnings are logged
-at job completion.
+is accepted and a `track:warning` (`phase: terms`) is emitted/recorded using the post-retry
+violations only (terms fixed by the retry are not reported), and no warning is emitted when
+the retry resolves everything. Warnings are logged at job completion.
 
 ## 8. Live progress events
 

@@ -3,7 +3,7 @@
 import { h, clear, toast, deepClone } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
-import { renderLanguageSettings, collectLanguageProfile } from './settings-profile.js';
+import { renderLanguageSettings, collectLanguageProfile, resetLanguageProfileNotice } from './settings-profile.js';
 import { renderBackendsSettings, collectBackends } from './settings-backends.js';
 import { renderQueueSettings, collectQueueSettings } from './settings-queue.js';
 import { renderMetadataSettings, collectMetadataSettings, updateMetadataHealth } from './settings-metadata.js';
@@ -26,6 +26,7 @@ let settingsLoadId = 0;
 
 export function resetSettingsState() {
   settingsLoadId += 1;
+  resetLanguageProfileNotice();
   state.settingsServer = null;
   state.settingsDraft = null;
   state.settingsTab = 'language';
@@ -153,6 +154,7 @@ function onSettingsOverview() {
 export function renderSettingsView() {
   const viewEl = document.getElementById('view');
   if (!viewEl) return;
+  resetLanguageProfileNotice();
   clear(viewEl);
   const loadId = ++settingsLoadId;
   const tabsBar = h('div', { class: 'settings-tabs', role: 'tablist', 'aria-label': 'Settings sections' });

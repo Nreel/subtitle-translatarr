@@ -215,6 +215,172 @@ test('settings API redacts backend keys, saves providers/mappings and tests back
   }
 });
 
+test('settings API exposes and persists library monitor mode and status bar visibility', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const initial = await (await call('/api/settings')).json();
+    assert.deepEqual(initial.library, { monitorMode: 'monitored' });
+    assert.equal(initial.statusBar.show.scans, true);
+
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        library: { monitorMode: 'all' },
+        statusBar: { show: { webhooks: false } },
+      }),
+    });
+    assert.equal(put.status, 200);
+    const saved = await put.json();
+    assert.equal(saved.settings.library.monitorMode, 'all');
+    assert.equal(saved.settings.statusBar.show.webhooks, false);
+    assert.equal(saved.settings.statusBar.show.jobs, true);
+
+    const invalid = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ library: { monitorMode: 'invalid' } }),
+    });
+    assert.equal(invalid.status, 200);
+    assert.equal((await invalid.json()).settings.library.monitorMode, 'monitored');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('queue clear and requeue routes honor library monitor mode and current profile', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        languageProfile: { targetLang: 'ru', sourceLanguages: ['en'], preferDialogue: true },
+        library: { monitorMode: 'monitored' },
+        queue: { autoContext: false },
+      }),
+    });
+    assert.equal(put.status, 200);
+
+    const track = (id) => ({
+      id, translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass',
+    });
+    const now = new Date().toISOString();
+    ctx.app.state.titles['sonarr:900'] = {
+      id: 'sonarr:900', source: 'sonarr', kind: 'series', title: 'Monitored Show', monitored: true,
+      path: '/media/show', contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: '/media/show/e1.mkv', exists: true, scanned: true, hasTargetSub: false,
+          monitored: true, tracks: [track('t1')], manualTrackId: null,
+          selectedTrackId: null, selectedSource: null, selectionReason: null,
+        },
+        f2: {
+          id: 'f2', path: '/media/show/e2.mkv', exists: true, scanned: true, hasTargetSub: false,
+          monitored: false, tracks: [track('t2')], manualTrackId: null,
+          selectedTrackId: null, selectedSource: null, selectionReason: null,
+        },
+      },
+    };
+    ctx.app.state.titles['sonarr:901'] = {
+      id: 'sonarr:901', source: 'sonarr', kind: 'series', title: 'Unmonitored Show', monitored: false,
+      path: '/media/other', contexts: {}, updatedAt: now,
+      files: {
+        f3: {
+          id: 'f3', path: '/media/other/e3.mkv', exists: true, scanned: true, hasTargetSub: false,
+          monitored: true, tracks: [track('t3')], manualTrackId: null,
+          selectedTrackId: null, selectedSource: null, selectionReason: null,
+        },
+      },
+    };
+    const oldJob = ctx.app.queue.enqueueTranslate({
+      titleId: 'sonarr:900', titleName: 'Monitored Show', kind: 'series',
+      filePath: '/media/show/e1.mkv', trackId: 't1', trackLabel: 'EN',
+    });
+    assert.equal(oldJob.created, true);
+
+    const requeueResponse = await call('/api/queue/requeue', { method: 'POST' });
+    assert.equal(requeueResponse.status, 200);
+    const requeued = await requeueResponse.json();
+    assert.equal(requeued.ok, true);
+    assert.equal(requeued.cleared, 1);
+    assert.equal(requeued.queued, 1);
+    assert.equal(requeued.unmonitored, 2);
+    assert.equal(requeued.unscanned, 0);
+    assert.equal(requeued.files, 1);
+    assert.equal(requeued.titles, 1);
+    const oldHistory = ctx.app.state.history.find((entry) => entry.id === oldJob.job.id);
+    assert.equal(oldHistory.state, 'skipped');
+    assert.match(oldHistory.reason, /Requeued for the current library monitor mode and language profile/);
+    const active = ctx.app.state.queue.filter((entry) => entry.type === 'translate');
+    assert.equal(active.length, 1);
+    assert.equal(active[0].filePath, '/media/show/e1.mkv');
+
+    const clearResponse = await call('/api/queue/clear', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(clearResponse.status, 200);
+    assert.deepEqual(await clearResponse.json(), { ok: true, cleared: 1 });
+    assert.equal(ctx.app.state.queue.length, 0);
+    const clearHistory = ctx.app.state.history.find((entry) => entry.id === active[0].id);
+    assert.equal(clearHistory.state, 'cancelled');
+    assert.equal(clearHistory.reason, 'Queue cleared by user');
+
+    await call('/api/settings', { method: 'PUT', body: JSON.stringify({ library: { monitorMode: 'none' } }) });
+    const noneResponse = await call('/api/queue/requeue', { method: 'POST' });
+    assert.equal(noneResponse.status, 200);
+    const none = await noneResponse.json();
+    assert.equal(none.ok, true);
+    assert.equal(none.queued, 0);
+    assert.equal(none.unmonitored, 3);
+    assert.equal(ctx.app.state.queue.length, 0);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('clear history route requires session and clears history/events while keeping active queue', async () => {
+  const ctx = await startTestServer();
+  try {
+    const unauthorized = await fetch(`${ctx.base}/api/queue/history/clear`, { method: 'POST' });
+    assert.equal(unauthorized.status, 401);
+    assert.equal((await unauthorized.json()).error, 'unauthorized');
+
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const active = ctx.app.queue.enqueueTranslate({
+      titleId: 'sonarr:900', titleName: 'Monitored Show', kind: 'series',
+      filePath: '/media/show/e1.mkv', trackId: 't1', trackLabel: 'EN',
+    });
+    assert.equal(active.created, true);
+    ctx.app.state.history.push(
+      { id: 'tr_done', type: 'translate', titleId: 'sonarr:900', state: 'done' },
+      { id: 'ctx_failed', type: 'context', titleId: 'sonarr:900', state: 'failed' },
+    );
+    ctx.app.recordEvent({ kind: 'webhook', source: 'sonarr', eventType: 'Test', summary: 'webhook test' });
+    ctx.app.recordEvent({ kind: 'integration', source: 'radarr', eventType: 'monitor-sync', summary: 'monitor sync' });
+    assert.equal(ctx.app.state.history.length, 2);
+    const eventCount = ctx.app.state.events.length;
+    assert.ok(eventCount >= 2, 'seeded events are present');
+
+    const response = await call('/api/queue/history/clear', { method: 'POST' });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, removedJobs: 2, removedEvents: eventCount });
+    assert.deepEqual(ctx.app.state.history, []);
+    assert.deepEqual(ctx.app.state.events, []);
+    assert.equal(
+      ctx.app.state.queue.some((job) => job.id === active.job.id),
+      true,
+      'active queue is untouched',
+    );
+
+    const again = await call('/api/queue/history/clear', { method: 'POST' });
+    assert.equal(again.status, 200);
+    assert.deepEqual(await again.json(), { ok: true, removedJobs: 0, removedEvents: 0 });
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('webhooks authenticate by token, accept Test events, process Sonarr actions and Bazarr root posts', async () => {
   const ctx = await startTestServer();
   try {

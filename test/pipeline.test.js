@@ -829,6 +829,42 @@ test('LLM batches get the structured brief, style, glossary and neighbor lines',
   assert.match(requests[1].context, /Source lines before this batch \(context only, already translated\):\n1\. Beta two/);
 });
 
+test('covered noTranslate Subaru does not retry or warn when character translation is present', async () => {
+  const srt = `1
+00:00:01,000 --> 00:00:02,000
+Subaru Natsuki arrives
+`;
+  const ctx = makeSyntheticTrack(srt);
+  const requests = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    async translate(request) {
+      requests.push({ ...request, texts: request.texts.slice() });
+      return { texts: ['Субару Нацуки приходит'], billed: null, tokens: 2 };
+    },
+  };
+  const result = await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'RU',
+    contextProfile: {
+      characters: [{ source: 'Subaru Natsuki', target: 'Субару Нацуки' }],
+      noTranslate: ['Subaru'],
+    },
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(requests.length, 1, 'no retry for covered no-translate term');
+  assert.match(requests[0].context, /Characters:\n- Subaru Natsuki => Субару Нацуки/);
+  assert.ok(!requests[0].context.includes('Do not translate:'));
+  assert.deepEqual(result.warnings, []);
+});
+
 test('unresolved terminology retries once, warns, and reports warnings in done and the result', async () => {
   const ctx = makeSyntheticTrack(ONE_LINE_SRT);
   const events = [];
@@ -867,5 +903,73 @@ test('unresolved terminology retries once, warns, and reports warnings in done a
   const done = events.find((event) => event.type === 'done');
   assert.deepEqual(done.warnings, result.warnings);
   assert.equal(result.results.length, 1);
+});
+
+test('terminology retry warnings use post-retry violations and episode-global line numbers', async () => {
+  const srt = `1
+00:00:01,000 --> 00:00:02,000
+Yume meets Alpha
+
+2
+00:00:02,500 --> 00:00:03,500
+Setup line
+
+3
+00:00:10,000 --> 00:00:11,000
+Yume calls Alpha
+`;
+  const ctx = makeSyntheticTrack(srt);
+  const requests = [];
+  const events = [];
+  const client = {
+    engine: 'llm',
+    label: 'Fake LLM',
+    async translate(request) {
+      requests.push({ ...request, texts: request.texts.slice() });
+      const isSecondBatch = request.texts.includes('Yume calls Alpha');
+      if (!isSecondBatch) {
+        return {
+          texts: request.texts.map((text) => (text === 'Yume meets Alpha' ? 'Yūme trifft Альфа' : 'Zeile zwei')),
+          billed: null,
+          tokens: 1,
+        };
+      }
+      if (/Terminology check/.test(request.context || '')) {
+        return { texts: ['Yūme ruft Mädchen'], billed: null, tokens: 1 };
+      }
+      return { texts: ['Mädchen ruft Mädchen'], billed: null, tokens: 1 };
+    },
+  };
+  const result = await runTranslation({
+    jobs: [{ id: ctx.track.id, track: ctx.track, sourceLang: 'EN' }],
+    targetLang: 'DE',
+    contextProfile: {
+      glossary: [
+        { source: 'Yume', target: 'Yūme' },
+        { source: 'Alpha', target: 'Альфа' },
+      ],
+    },
+    outputMode: 'sidecar',
+    format: 'srt',
+    scan: ctx.scan,
+    client,
+    tools,
+    batchLines: 2,
+    emit: (event) => events.push(event),
+  });
+
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(requests.length, 3, 'only the second batch is retried');
+  assert.match(requests[2].context, /Terminology check/);
+  assert.match(requests[2].context, /line 3: 'Yume' -> 'Yūme'/);
+  assert.match(requests[2].context, /line 3: 'Alpha' -> 'Альфа'/);
+  assert.equal(result.warnings.length, 1);
+  const [warning] = result.warnings;
+  assert.equal(warning.phase, 'terms');
+  assert.match(warning.message, /line 3/);
+  assert.match(warning.message, /'Alpha' -> 'Альфа'/);
+  assert.ok(!warning.message.includes('Yume'), 'resolved term from the first attempt is not reported');
+  assert.ok(!warning.message.includes('line 1'), 'warning uses the global line, not the batch-relative line');
+  assert.ok(events.some((event) => event.type === 'track:warning' && event.message === warning.message));
 });
 

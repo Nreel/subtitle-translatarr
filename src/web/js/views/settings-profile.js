@@ -1,8 +1,30 @@
 // Settings → Language profile (target language, ordered source languages, output format).
 
-import { h, clear, makeSelect, parseOptionalInt, toast } from '../dom.js';
+import { h, clear, makeSelect, parseOptionalInt, toast, queueMissingSummary } from '../dom.js';
+import { api } from '../api.js';
 import { state } from '../store.js';
 import { fieldWrap, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
+
+let languageProfileChangeNotice = false;
+
+export function resetLanguageProfileNotice() {
+  languageProfileChangeNotice = false;
+}
+
+function normalizeLanguageProfile(profile) {
+  const raw = profile && typeof profile === 'object' ? profile : {};
+  const targetLang = raw.targetLang || null;
+  const sourceLanguages = Array.isArray(raw.sourceLanguages)
+    ? raw.sourceLanguages.map((code) => String(code))
+    : [];
+  const trackPreference = ['standard', 'sdh', 'dialogue', 'first'].includes(raw.trackPreference)
+    ? raw.trackPreference
+    : (raw.preferDialogue === false ? 'first' : 'standard');
+  const preferDialogue = typeof raw.preferDialogue === 'boolean'
+    ? raw.preferDialogue
+    : trackPreference !== 'first';
+  return { targetLang, sourceLanguages, preferDialogue, trackPreference };
+}
 
 export function renderLanguageSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -129,6 +151,46 @@ export function renderLanguageSettings(host, sctx) {
 
   refs.language = { targetSelect, trackPreferenceSelect, formatSelect, previewLinesInput, addSelect, addBtn, langListHost };
 
+  let requeueNotice = null;
+  if (languageProfileChangeNotice) {
+    const requeueBtn = h('button', {
+      type: 'button', class: 'btn btn-primary', id: 'lp-requeue-btn',
+    }, 'Requeue items (monitor mode & language profile)');
+    const noticeEl = h('div', {
+      class: 'card settings-panel lp-requeue-notice', id: 'lp-requeue-notice', role: 'status',
+    },
+      h('p', null, 'The language profile changed. Requeue items to clear active jobs and queue missing translations for the current library monitor mode and language profile.'),
+      h('div', { class: 'form-actions' }, requeueBtn));
+    requeueBtn.addEventListener('click', async () => {
+      if (requeueBtn.disabled) return;
+      requeueBtn.disabled = true;
+      requeueBtn.textContent = 'Requeuing…';
+      try {
+        const result = await api('/api/queue/requeue', { method: 'POST', body: {} });
+        const summary = queueMissingSummary(result);
+        const parts = [summary.text];
+        if (result && result.cleared !== undefined && result.cleared !== null) {
+          const cleared = Number(result.cleared);
+          if (Number.isFinite(cleared)) parts.push(`Cleared ${cleared} active job${cleared === 1 ? '' : 's'}`);
+        }
+        if (result && result.unmonitored !== undefined && result.unmonitored !== null) {
+          const unmonitored = Number(result.unmonitored);
+          if (Number.isFinite(unmonitored) && unmonitored > 0) parts.push(`${unmonitored} unmonitored skipped`);
+        }
+        toast(parts.join(' · '), summary.variant);
+        languageProfileChangeNotice = false;
+        noticeEl.remove();
+      } catch (err) {
+        toast(err.message || 'Could not requeue items.', 'error');
+        if (requeueBtn.isConnected) {
+          requeueBtn.disabled = false;
+          requeueBtn.textContent = 'Requeue items (monitor mode & language profile)';
+        }
+      }
+    });
+    requeueNotice = noticeEl;
+  }
+
   host.appendChild(h('div', { class: 'settings-panel' },
     sectionHead('Language profile', 'Choose the language subtitles are translated into, the languages expected in your library, and the output format.'),
     h('div', { class: 'card settings-panel' },
@@ -149,6 +211,7 @@ export function renderLanguageSettings(host, sctx) {
       }),
       h('div', { class: 'settings-save-row' },
         saveButton('Save language profile', () => saveLanguageSettings(sctx))))));
+  if (requeueNotice) host.appendChild(requeueNotice);
 
   renderLanguageList();
   updateAddOptions();
@@ -184,14 +247,24 @@ async function saveLanguageSettings(sctx) {
     toast('Track preview lines must be 0 (all) or a positive number.', 'error');
     return;
   }
-  await sctx.saveSettingsPayload({
-    languageProfile: {
-      targetLang: lp.targetLang,
-      sourceLanguages: lp.sourceLanguages.slice(),
-      preferDialogue: Boolean(lp.preferDialogue),
-      trackPreference: lp.trackPreference || 'standard',
-    },
-    output: { format: draft.output.format === 'srt' ? 'srt' : 'ass' },
-    preview: { lines: draft.preview.lines },
-  }, 'Language profile saved');
+  const nextProfile = {
+    targetLang: lp.targetLang,
+    sourceLanguages: lp.sourceLanguages.slice(),
+    preferDialogue: Boolean(lp.preferDialogue),
+    trackPreference: lp.trackPreference || 'standard',
+  };
+  const previousProfile = normalizeLanguageProfile(state.settingsServer?.languageProfile);
+  const changed = JSON.stringify(previousProfile) !== JSON.stringify(normalizeLanguageProfile(nextProfile));
+  const previousNotice = languageProfileChangeNotice;
+  if (changed) languageProfileChangeNotice = true;
+  try {
+    await sctx.saveSettingsPayload({
+      languageProfile: nextProfile,
+      output: { format: draft.output.format === 'srt' ? 'srt' : 'ass' },
+      preview: { lines: draft.preview.lines },
+    }, 'Language profile saved');
+  } catch (err) {
+    languageProfileChangeNotice = previousNotice;
+    throw err;
+  }
 }

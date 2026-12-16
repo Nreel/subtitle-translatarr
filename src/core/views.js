@@ -331,6 +331,8 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
       cancelled: Boolean(libraryScan?.cancelled),
       done: libraryScan?.done ?? 0,
       total: libraryScan?.total ?? 0,
+      force: Boolean(libraryScan?.force),
+      titleScans: Array.isArray(libraryScan?.titleScans) ? libraryScan.titleScans : [],
     },
     worker: {
       running: runningIds.length > 0,
@@ -350,8 +352,13 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
     titles: Object.values(state.titles)
       .map((title) => buildTitleSummary(title, queue, settings.getLanguageProfile().targetLang ?? null))
       .sort((a, b) => String(a.title).localeCompare(String(b.title))),
-    events: state.events.slice(0, 50).map((event) => {
+    events: state.events.slice(0, 100).map((event) => {
       const job = event.jobId ? jobsById.get(event.jobId) : null;
+      const storedTarget = event.target
+        && typeof event.target === 'object'
+        && typeof event.target.href === 'string'
+        ? event.target
+        : null;
       return {
         id: event.id,
         at: event.at,
@@ -361,8 +368,9 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
         summary: event.summary,
         ok: event.ok !== false,
         error: event.error ?? null,
+        ...(typeof event.variant === 'string' && event.variant ? { variant: event.variant } : {}),
         jobId: event.jobId ?? null,
-        target: job ? jobTargetFor(job, state) : null,
+        target: job ? jobTargetFor(job, state) : storedTarget,
       };
     }),
   };

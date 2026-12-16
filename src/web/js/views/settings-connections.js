@@ -445,6 +445,34 @@ export function renderConnectionsSettings(host, sctx) {
   const eventsHost = h('div', { class: 'history-host', id: 'connection-events' });
   refs.connections.eventsHost = eventsHost;
 
+  const monitorSelect = h('select', { id: 'arr-monitor-mode', class: 'input' },
+    h('option', { value: 'monitored' }, 'Only items monitored in Sonarr/Radarr (default)'),
+    h('option', { value: 'all' }, 'All items in Sonarr/Radarr'),
+    h('option', { value: 'none' }, 'None — manual queueing only'));
+  monitorSelect.value = ['monitored', 'all', 'none'].includes(draft.library?.monitorMode)
+    ? draft.library.monitorMode : 'monitored';
+  refs.connections.monitorSelect = monitorSelect;
+  const monitorSaveBtn = h('button', {
+    type: 'button', class: 'btn btn-primary', id: 'arr-monitor-mode-save',
+  }, 'Save monitor mode');
+  monitorSaveBtn.addEventListener('click', async () => {
+    if (monitorSaveBtn.disabled) return;
+    collectConnections();
+    const monitorMode = ['monitored', 'all', 'none'].includes(draft.library.monitorMode)
+      ? draft.library.monitorMode : 'monitored';
+    monitorSaveBtn.disabled = true;
+    monitorSaveBtn.textContent = 'Saving…';
+    try {
+      await sctx.saveSettingsPayload({ library: { monitorMode } }, 'Library monitor mode saved');
+    } catch (err) {
+      toast(err.message || 'Could not save library monitor mode.', 'error');
+      if (monitorSaveBtn.isConnected) {
+        monitorSaveBtn.disabled = false;
+        monitorSaveBtn.textContent = 'Save monitor mode';
+      }
+    }
+  });
+
   host.appendChild(h('div', { class: 'settings-panel' },
     sectionHead('Connections', 'Webhook URLs use a separate secret token per source (Sonarr, Radarr, Bazarr), shown below and independently regenerable. API connections use each app\'s own API key — never the webhook token.'),
     h('div', { class: 'card settings-panel' }, webhookList),
@@ -453,6 +481,13 @@ export function renderConnectionsSettings(host, sctx) {
       h('p', { class: 'muted small' }, 'Sonarr/Radarr API connections power "Pull from Sonarr/Radarr", the title list, and startup sync. The Bazarr API connection lets this app trigger immediate Bazarr disk scans after translations. These API keys are separate from the webhook tokens above. Test probes the URL/API key typed above without saving (or the saved connection when blank) and reports whether the app is alive.'),
       arrIntervalBox,
       apiConnectionsHost),
+    h('div', { class: 'card settings-panel' },
+      h('h3', null, 'Library monitoring'),
+      h('p', { class: 'muted small' }, 'Controls which Sonarr/Radarr items are monitored for automatic translation work.'),
+      fieldWrap('Library monitor mode', monitorSelect, {
+        hint: 'Only items monitored in Sonarr/Radarr (default): automatically queue and keep work only for items marked monitored in Sonarr/Radarr; unmonitored items are ignored and their automatic jobs are removed. All items in Sonarr/Radarr: ignore monitored flags. None — manual queueing only: nothing is queued automatically; webhooks still update/prune library metadata and manual queue actions still work, but Requeue with this mode queues nothing.',
+      }),
+      h('div', { class: 'settings-save-row' }, monitorSaveBtn)),
     h('div', { class: 'card settings-panel' }, sonarrGuidance, radarrGuidance, bazarrGuidance),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Path mappings'),
@@ -480,6 +515,10 @@ export function collectConnections() {
   if (refs.connections.arrCheckInput) {
     const raw = refs.connections.arrCheckInput.value.trim();
     draft.arr.checkIntervalSeconds = raw === '' ? 300 : Number(raw);
+  }
+  if (refs.connections.monitorSelect) {
+    const value = refs.connections.monitorSelect.value;
+    draft.library.monitorMode = ['monitored', 'all', 'none'].includes(value) ? value : 'monitored';
   }
 }
 

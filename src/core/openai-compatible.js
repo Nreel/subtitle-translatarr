@@ -1086,10 +1086,13 @@ class OpenAICompatibleClient {
       );
     }
     const object = pickDraftObject(reply.content);
-    if (!object) throw new OpenAICompatibleError(`${this.label} returned an unusable context draft`, { url: this.baseUrl });
+    const finishDetail = reply.finish ? ` (finish_reason=${reply.finish})` : '';
+    if (!object) {
+      throw new OpenAICompatibleError(`${this.label} returned an unusable context draft${finishDetail}`, { url: this.baseUrl });
+    }
     const draft = normalizeDraftObject(object);
     if (draftIsEmpty(draft)) {
-      throw new OpenAICompatibleError(`${this.label} returned an empty context draft`, { url: this.baseUrl });
+      throw new OpenAICompatibleError(`${this.label} returned an empty context draft${finishDetail}`, { url: this.baseUrl });
     }
     return draft;
   }

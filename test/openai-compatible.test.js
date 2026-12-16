@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { OpenAICompatibleClient, OpenAICompatibleError, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/openai-compatible');
+const { isBackendUnavailableError } = require('../src/core/util');
 const { ScanService } = require('../src/core/scan');
 const { runTranslation } = require('../src/core/pipeline');
 const { resolveTools } = require('../src/core/ffmpeg');
@@ -1172,5 +1173,52 @@ test('system context prompt calls the brief terminology rules to follow strictly
   await client(mock.url, { contextMode: 'system' }).translate({ texts: ['a'], targetLang: 'RU', context: 'brief' });
   assert.match(mock.requests[0].system, /follow strictly/i);
   assert.match(mock.requests[0].system, /brief/);
+  await mock.close();
+});
+
+test('isBackendUnavailableError only treats retryable OpenAI-compatible failures as backend outages', () => {
+  assert.equal(isBackendUnavailableError(new OpenAICompatibleError('Mock request timed out', { retryable: true })), true);
+  assert.equal(isBackendUnavailableError(new OpenAICompatibleError('Mock returned an unusable context draft')), false);
+  assert.equal(isBackendUnavailableError(new OpenAICompatibleError('Mock returned an empty context draft', { status: null })), false);
+  assert.equal(isBackendUnavailableError(new OpenAICompatibleError('Mock returned 502: structured output incomplete', {
+    status: 502,
+    retryable: false,
+  })), false);
+  assert.equal(isBackendUnavailableError(new Error('fetch failed')), true);
+  assert.equal(isBackendUnavailableError(new Error('Cannot reach Mock at http://127.0.0.1:1234')), true);
+  const flagged = new Error('wrapped backend outage');
+  flagged.retryableBackend = true;
+  assert.equal(isBackendUnavailableError(flagged), true);
+});
+
+test('generateContext reports the finish reason for unusable and empty context drafts', async () => {
+  const unusable = {
+    status: 200,
+    body: {
+      choices: [{ message: { role: 'assistant', content: '{"synopsis":' }, finish_reason: 'length' }],
+    },
+  };
+  const empty = {
+    status: 200,
+    body: {
+      choices: [{ message: { role: 'assistant', content: '{"synopsis":""}' }, finish_reason: 'length' }],
+    },
+  };
+  const mock = await startMockOpenAICompatible({ script: [unusable, empty] });
+  const c = client(mock.url);
+  await assert.rejects(
+    c.generateContext({ texts: ['a line'], targetLang: 'RU' }),
+    (error) => error instanceof OpenAICompatibleError
+      && error.status === null
+      && error.retryable === false
+      && /unusable context draft \(finish_reason=length\)/.test(error.message),
+  );
+  await assert.rejects(
+    c.generateContext({ texts: ['a line'], targetLang: 'RU' }),
+    (error) => error instanceof OpenAICompatibleError
+      && error.status === null
+      && error.retryable === false
+      && /empty context draft \(finish_reason=length\)/.test(error.message),
+  );
   await mock.close();
 });

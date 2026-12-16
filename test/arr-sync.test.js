@@ -8,6 +8,8 @@ const {
   normalizeArrUrl,
   mapSonarrSeries,
   mapRadarrMovie,
+  mapSonarrFiles,
+  mapRadarrFiles,
   fetchArrTitles,
   fetchArrLibrary,
   testArrConnection,
@@ -171,6 +173,7 @@ test('fetchArrLibrary pulls Sonarr episode files and Radarr movie files as metad
       seasonNumber: 1,
       episodeNumber: 1,
       episodeTitle: 'The Town Where Only I Am Missing',
+      monitored: null,
       size: 100,
     }]);
     assert.ok(requests.includes('/api/v3/episodefile?seriesId=8'));
@@ -185,6 +188,7 @@ test('fetchArrLibrary pulls Sonarr episode files and Radarr movie files as metad
       seasonNumber: null,
       episodeNumber: null,
       episodeTitle: null,
+      monitored: null,
       size: 200,
     }]);
   } finally {
@@ -192,6 +196,44 @@ test('fetchArrLibrary pulls Sonarr episode files and Radarr movie files as metad
   }
 });
 
+
+test('maps monitored flags from Sonarr episodes/series and Radarr movies', () => {
+  const series = mapSonarrSeries({ id: 1, title: 'Show', tvdbId: 10, monitored: false });
+  assert.equal(series.monitored, false);
+  const unknownSeries = mapSonarrSeries({ id: 2, title: 'Unknown', tvdbId: 11 });
+  assert.equal(unknownSeries.monitored, null);
+
+  const movie = mapRadarrMovie({ id: 3, title: 'Movie', tmdbId: 30, monitored: true });
+  assert.equal(movie.monitored, true);
+  assert.equal(mapRadarrMovie({ id: 4, title: 'Unknown', tmdbId: 31 }).monitored, null);
+
+  const seriesMeta = { path: '/media/Show', monitored: false };
+  const files = mapSonarrFiles(seriesMeta, [
+    { id: 100, relativePath: 'Season 1/e1.mkv', seasonNumber: 1, size: 1 },
+    { id: 101, relativePath: 'Season 1/e2.mkv', seasonNumber: 1, size: 2 },
+  ], [
+    { episodeFileId: 100, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: true },
+    { episodeFileId: 101, seasonNumber: 1, episodeNumber: 2, title: 'Two' },
+  ]);
+  assert.equal(files[0].monitored, true, 'episode monitored overrides series');
+  assert.equal(files[1].monitored, false, 'missing episode flag falls back to series');
+
+  const unknownFiles = mapSonarrFiles({ path: '/media/Show' }, [
+    { id: 102, relativePath: 'Season 1/e3.mkv', seasonNumber: 1, size: 3 },
+  ], []);
+  assert.equal(unknownFiles[0].monitored, null);
+
+  const radarrFiles = mapRadarrFiles({
+    folderPath: '/movies/Movie',
+    monitored: false,
+    movieFile: { id: 500, relativePath: 'Movie.mkv', size: 9 },
+  });
+  assert.equal(radarrFiles[0].monitored, false);
+  assert.equal(mapRadarrFiles({
+    folderPath: '/movies/Unknown',
+    movieFile: { id: 501, relativePath: 'Unknown.mkv', size: 9 },
+  })[0].monitored, null);
+});
 
 test('testArrConnection probes system status and reports auth and config errors', async () => {
   const requests = [];

@@ -57,7 +57,21 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
   timings. Tracks are classified as dialogue/non-dialogue, forced, SDH/HI and commentary;
   the language profile chooses a track preference (`standard`, `sdh`, `dialogue`, `first`).
 - **Bulk queueing** — Queue page **Queue missing translations** and per-title card
-  **Queue missing (N)** queue all scanned files missing target subtitles.
+  **Queue missing (N)** queue all scanned files missing target subtitles, even in manual
+  (`none`) monitor mode, and mark those jobs `userQueued` so monitor reconciliation does
+  not prune them. **Clear queue** and **Requeue items** maintain active work; requeue
+  honors the library monitor mode and current language profile.
+- **Library monitor mode** — Settings → Connections is the sole control for automatic
+  translation queueing: automatic work follows Sonarr/Radarr monitored flags (default),
+  covers all items, or is manual only; **Auto context** remains a separate setting that
+  also respects monitor eligibility. Monitoring changes and same-path media upgrades (old
+  target sidecars moved to `.stale-*.bak`) trigger queue pruning/requeueing.
+- **Scans and notifications** — Titles page **Rescan all files** forces a full rescan
+  alongside unscanned-only **Scan all files**; background and per-title scans show
+  progress/events in the status bar and Queue tab, and language-profile changes show an
+  inline prompt to requeue. Settings → Status bar configures notification duration and
+  per-category visibility toggles (jobs, scans, status, webhooks, integrations, queue
+  events, app notifications).
 - **Availability monitoring** — Settings → Metadata and Settings → Connections test and
   periodically ping metadata sources and Sonarr/Radarr/Bazarr connections with safe
   intervals/backoff and show Available/Alive badges with latency and errors.

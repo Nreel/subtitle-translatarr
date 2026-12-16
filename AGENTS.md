@@ -79,7 +79,7 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   `hasApiKey`/redacted fields.
 - **Settings migrations**: normalize/clamp/migrate in `src/core/config.js`
   (`SettingsStore`), not in UI. Example: legacy `queue.retrySeconds` migrates to
-  `queue.backendCheckSeconds` (default 10s, 5–300s). Never drop existing stored credentials.
+  `queue.backendCheckSeconds` (default 300s, 5–300s). Never drop existing stored credentials.
 - **Track selection**: `languageProfile.trackPreference` (`standard` default, `sdh`,
   `dialogue`, `first`) governs automatic picks among same-language tracks; ties use file
   order (embedded ordinal then sidecar filename). Forced/commentary dispositions/tokens
@@ -111,6 +111,17 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   `metadata.health`, `arr.health` (settings) and `metadataHealth`, `arrHealth` (overview).
   New metadata providers must define a lightweight `probe`; Sonarr/Radarr probe
   `/api/v3/system/status`, Bazarr `/api/series?start=0&length=1`.
+- **Library monitor mode & queue actions**: `library.monitorMode` (`monitored` default,
+  `all`, `none`) is the sole gate for automatic translation queueing in webhooks/API
+  sync/evaluation via `isTitleMonitored`/`isFileMonitored` (there is no `queue.autoTranslate`);
+  `queue.autoContext` stays separate and also respects monitor eligibility. Manual
+  per-file queueing and bulk queueing mark jobs `manual`/`userQueued`, ignore monitor mode,
+  and are protected from monitor pruning; requeue honors monitor mode. Keep monitored
+  flags, unmonitored pruning, same-path media upgrade stale sidecar backup,
+  `clearQueue`/`requeueQueue`, and scan/notification events in sync across Library, Queue,
+  App, views, and server routes. See [docs/integrations.md](docs/integrations.md),
+  [docs/queue-and-backends.md](docs/queue-and-backends.md), and
+  [docs/api-reference.md](docs/api-reference.md).
 - **Secrets**: never expose backend `apiKey`, `sessionSecret`, Arr API keys, metadata
   credentials, or webhook tokens in public settings snapshots, logs, docs, or commits.
   `.env` and `data/` are gitignored; webhook URLs are displayed to authenticated UI only.

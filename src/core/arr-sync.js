@@ -35,6 +35,10 @@ function sourceId(source, entity) {
   return entity.id != null ? `radarr:${entity.id}` : null;
 }
 
+function monitoredFlag(value) {
+  return typeof value?.monitored === 'boolean' ? value.monitored : null;
+}
+
 function normalizeImages(images) {
   if (!Array.isArray(images)) return [];
   return images
@@ -67,6 +71,7 @@ function mapSonarrSeries(series) {
     genres: Array.isArray(series.genres) ? series.genres.filter((genre) => typeof genre === 'string') : [],
     images: normalizeImages(series.images),
     originalLanguage: series.originalLanguage?.name ?? series.originalLanguage ?? null,
+    monitored: monitoredFlag(series),
   };
 }
 
@@ -91,6 +96,7 @@ function mapRadarrMovie(movie) {
     genres: Array.isArray(movie.genres) ? movie.genres.filter((genre) => typeof genre === 'string') : [],
     images: normalizeImages(movie.images),
     originalLanguage: movie.originalLanguage?.name ?? movie.originalLanguage ?? null,
+    monitored: monitoredFlag(movie),
   };
 }
 
@@ -201,6 +207,8 @@ function mapSonarrFiles(series, episodeFiles, episodes) {
       : joinRemotePath(series?.path, relativePath);
     if (!filePath) continue;
     const episode = pickEpisode(byFile.get(String(entry.id)));
+    const episodeMonitored = monitoredFlag(episode);
+    const seriesMonitored = monitoredFlag(series);
     files.push({
       arrFileId: entry.id ?? null,
       path: filePath,
@@ -208,6 +216,7 @@ function mapSonarrFiles(series, episodeFiles, episodes) {
       seasonNumber: entry.seasonNumber ?? episode?.seasonNumber ?? null,
       episodeNumber: episode?.episodeNumber ?? null,
       episodeTitle: episode?.title ?? null,
+      monitored: episodeMonitored !== null ? episodeMonitored : seriesMonitored,
       size: Number.isFinite(entry.size) ? entry.size : null,
     });
   }
@@ -229,6 +238,7 @@ function mapRadarrFiles(movie) {
     seasonNumber: null,
     episodeNumber: null,
     episodeTitle: null,
+    monitored: monitoredFlag(movie),
     size: Number.isFinite(file.size) ? file.size : null,
   }];
 }

@@ -24,6 +24,14 @@ video file.
   instead of failing.
 - **Durable queue** — jobs are persisted in the data directory with progress reporting,
   automatic retry, and manual cancellation. Queue state survives restarts.
+- **Library monitor mode** — controls automatic translation queueing: choose whether
+  automatic work follows Sonarr/Radarr monitored flags (default), covers all items, or is
+  manual-only (Auto context stays a separate setting); queue pruning reacts to monitoring
+  changes and same-path media upgrades/redownloads while manual bulk jobs stay protected.
+- **Queue maintenance & scans** — Queue page **Clear queue** and **Requeue items**
+  (honoring the current monitor mode and language profile), language-profile change
+  requeue prompt, full **Rescan all files** on the Titles page, and scan status/events in
+  the status bar and Queue tab.
 - **Per-season context** — translation context, characters, and glossary are generated
   per season of a series (per title for movies) from metadata sources, auto-generated for
   every season missing the current target language, and can be reviewed/edited/generated
@@ -131,6 +139,9 @@ sudo chown -R 1000:1000 /path/to/media
 - **Output format** — `.ass` (default) or `.srt`. Output is always written as a sidecar
   file next to the video; existing target-language subtitles in any format are detected and
   skip translation.
+- Saving a changed language profile records an in-app notification and shows an inline
+  **Requeue items** prompt so existing work can be requeued for the new target language and
+  profile.
 
 ### Backends
 
@@ -148,19 +159,29 @@ sudo chown -R 1000:1000 /path/to/media
   a "How to edit" explanation). Blank/unchanged uses the built-in prompt.
 - Small **?** badges next to Context mode, History lines, Max lines per request and Extra
   JSON explain each setting on hover or keyboard focus.
+- **Backend online check interval (seconds)** — in **Settings → Backends**, how often to
+  re-test backends while queued jobs wait for one to come online and for idle backend
+  health checks (5–300 seconds; default **300 seconds**; setting key
+  `queue.backendCheckSeconds`). New work is tried immediately when queued.
 - When all backends are unreachable, jobs remain queued and are retried later rather than
   dropped.
 - API keys are stored in `settings.json` in the data directory.
 
 ### Queue
 
-- **Auto translate** — automatically queue translation for files missing target-language subtitles.
-- **Auto context** — automatically queue context/glossary generation for every title and season that needs translation and lacks a context profile for the current target language (including stale profiles from another target language).
+Automatic translation queueing has no separate toggle: it follows the **Library monitor mode** below (`monitored`/`all` queue automatic work for eligible items; `none` is manual-only). **Auto context** remains its own setting and still respects monitor-mode eligibility.
+
+- **Auto context** — automatically queue context/glossary generation for every title and season that needs translation and lacks a context profile for the current target language (including stale profiles from another target language); seasons with no eligible files under the monitor mode are skipped by auto context.
+- **Clear queue** — removes all active jobs (queued jobs move to history as cancelled; running jobs are cancelled).
+- **Requeue items** — clears active jobs and requeues missing translations for the current library monitor mode and current language profile, plus an auto-context sweep when Auto context is enabled. Use it after changing the monitor mode or language profile.
+- **Library monitor mode** — configured in **Settings → Connections** (replaces the former Auto translate toggle):
+  - **Only items monitored in Sonarr/Radarr (default)** — automatic work applies only to monitored titles/files (missing monitored flags are treated as monitored for backward compatibility).
+  - **All items in Sonarr/Radarr** — automatic work applies everywhere regardless of monitored flags.
+  - **None — manual queueing only** — nothing is auto-queued; automatic active jobs for unmonitored work are pruned, while manual queue/selection actions and user-queued bulk jobs still work and are protected from monitor pruning until cancelled, a target subtitle arrives, or the file/title is deleted.
+  
+  Webhooks and API sync carry the monitored flags; when a file becomes unmonitored, its automatic active jobs are removed while manual and user-queued bulk jobs remain. Same-path media updates/upgrades move old target-language sidecars aside to `.stale-<timestamp>[-n].bak`, replace active jobs, and queue a fresh translation when eligible, recording a `file-updated` notification.
 - **Queue context links** — each translation queue item shows which title/season context it uses and links straight to that season's Context & glossary tab in the title card.
 - **Concurrency** — fixed at 1: one LLM request runs at a time (context and translation never run in parallel).
-- **Backend online check interval** — how often to re-test backends while queued jobs wait
-  for one to come online (5–300 seconds; default **10 seconds**). New work is tried
-  immediately when queued.
 - **Live line monitor** — active translation cards show the line/batch currently being
   translated and the most recent returned source → translated results.
 - **Bulk queue missing translations** — **Queue missing translations** on the Queue page
@@ -168,11 +189,15 @@ sudo chown -R 1000:1000 /path/to/media
   has a **Queue missing (N)** button for that title only. On a title page, the Files list
   has per-file **Select** checkboxes, **Select all missing**, and **Queue selected (N)**
   using each file's language-profile/auto-selected (or manually chosen) track. Unscanned/
-  no-source files are skipped and reported.
+  no-source files are skipped and reported. Manual bulk queueing works in any monitor
+  mode (including `none`) and its jobs survive monitor-mode pruning until cancelled, a
+  target subtitle arrives, or the file/title is deleted.
 - **Dynamic queue management** — waiting/running jobs are pruned when Sonarr/Radarr
-  delete titles or files, rename files, or when Bazarr reports a target-language
-  subtitle arrived; a full Sonarr/Radarr sync also removes titles deleted upstream and
-  their queued work.
+  delete titles or files, rename files, when monitored flags/monitor mode change, or when
+  Bazarr reports a target-language subtitle arrived; a full Sonarr/Radarr sync also
+  removes titles deleted upstream and their queued work. Manual and `userQueued` bulk
+  jobs are not pruned by monitor reconciliation until cancelled, a target subtitle
+  arrives, or the file/title is deleted.
 - Pending and running jobs can be cancelled from the queue view; each item shows progress and
   status.
 
@@ -189,7 +214,24 @@ require API keys.
   Security) for the **Pull from Sonarr/Radarr** button and startup title sync.
 - Configure path mappings between what Sonarr/Radarr report and the paths mounted in this
   container.
+- Choose the **Library monitor mode** (monitored-only default, all items, or manual-only)
+  for automatic queueing and context work.
 - Optional Bazarr notification setup details are below.
+
+### Status bar
+
+**Settings → Status bar** controls the bottom-right status bar:
+
+- **Notification display duration** (`statusBar.notificationSeconds`) — how long transient
+  notifications stay visible (1–300 seconds; default 10 seconds), with countdown bars and
+  queued bursts.
+- **Visibility toggles** (`statusBar.show`, all enabled by default) — **Active job &
+  recovery progress** (`jobs`), **Disk scans** (`scans`), **Waiting / queued / idle
+  status** (`status`), **Webhook events** (`webhooks`), **Integration events**
+  (`integrations`), **Queue events** (`queue`), and **App notifications**
+  (`notifications`). Turning a category off hides those rows in the status bar without
+  disabling the underlying jobs or events; duration still applies to transient
+  notifications.
 
 ### Account
 
@@ -282,6 +324,16 @@ section in `docker-compose.yml`.
 - **Series/movie/file delete** webhooks remove matching pending jobs.
 - If a target-language subtitle appears before translation starts, the pending job is
   cancelled or removed.
+- **Monitored changes** prune automatic jobs for unmonitored files, while manual jobs and
+  `userQueued` bulk jobs are protected until cancelled, a target subtitle arrives, or the
+  file/title is deleted. Manual **Queue missing translations** actions still work in any
+  monitor mode, including `none`; automatic translation queueing follows the monitor mode,
+  and **Requeue items** honors the current monitor mode and language profile.
+- **Media file updates/upgrades/redownloads** at the same path move the old target
+  sidecars aside (`.stale-*.bak`), replace active jobs, record a `file-updated`
+  notification, and queue a new translation when eligible.
+- **Clear queue** cancels/removes all active jobs; **Requeue items** rebuilds work for the
+  current settings (also prompted in Settings → Language profile after a profile change).
 - If all backends are offline, jobs stay queued and wait for a backend to come back.
 - Tracks can be selected and queued manually from the UI.
 - Pending or running jobs can be cancelled manually.
@@ -304,6 +356,7 @@ episodes and files of that season.
 
 - **Scan all files** (Titles page) starts a background fast scan of all unscanned files
   (ffprobe + sidecar detection), in addition to the automatic scan run after a pull/sync.
+  **Rescan all files** forces a background rescan of every file, even already-scanned ones.
   The running scan can be cancelled from the Queue tab or activity bar: completed files
   are saved, while the in-progress and remaining files stay unscanned and are picked up
   by the next scan.
@@ -312,10 +365,14 @@ episodes and files of that season.
   panel. **Settings → Language profile → Track preview lines** controls how many lines
   are requested (0 = all lines); embedded tracks are streamed until enough cues arrive,
   the track ends, or the time/byte budget is reached.
-- **Queue tab** shows translation, context and file-scan tasks with progress; the
-  **activity bar** (bottom-right) expands to up to four concurrent task rows with state,
-  subtask/phase (e.g. extracting subtitles, translating, metadata), progress, elapsed time,
-  queued count, model, and cancel buttons where applicable.
+- **Queue tab** shows translation, context and file-scan tasks with progress, including
+  active per-title rescans; the **activity bar** (bottom-right) expands to up to four
+  concurrent task rows with state, subtask/phase (e.g. extracting subtitles, translating,
+  metadata), progress, elapsed time, queued count, model, and cancel buttons where
+  applicable. Background and per-title scan start/completed/cancelled/failed events also
+  appear as status-bar notifications (not only a completion toast). Rows shown in the
+  bottom-right status bar can be hidden per category in **Settings → Status bar**
+  (`statusBar.show`).
 - Default HTTP port is **5760**.
 
 ## Output format

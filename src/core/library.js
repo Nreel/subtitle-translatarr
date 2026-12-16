@@ -30,6 +30,7 @@ const {
   createCancelledError,
   isCancelledError,
   trackLabel,
+  baseName,
 } = require('./util');
 
 const SUBTITLE_EXTENSIONS = new Set(['srt', 'ass', 'ssa', 'vtt']);
@@ -68,7 +69,17 @@ function resolveSeasonNumber(title, seasonNumber) {
  * detection and queue adaptation based on the language profile.
  */
 class Library {
-  constructor({ settings, state, queue, tools, logger = console, persistNow = () => {}, kick = () => {}, cacheDir = null }) {
+  constructor({
+    settings,
+    state,
+    queue,
+    tools,
+    logger = console,
+    persistNow = () => {},
+    kick = () => {},
+    recordEvent = () => {},
+    cacheDir = null,
+  }) {
     this.settings = settings;
     this.state = state;
     this.queue = queue;
@@ -76,6 +87,7 @@ class Library {
     this.logger = logger;
     this.persistNow = persistNow;
     this.kick = kick;
+    this.recordEvent = recordEvent;
     this.cacheDir = cacheDir;
   }
 
@@ -106,6 +118,9 @@ class Library {
       genres: Array.isArray(input.genres) ? input.genres : existing?.genres ?? [],
       images: Array.isArray(input.images) ? input.images : existing?.images ?? [],
       originalLanguage: input.originalLanguage ?? existing?.originalLanguage ?? null,
+      monitored: typeof input.monitored === 'boolean'
+        ? input.monitored
+        : (typeof existing?.monitored === 'boolean' ? existing.monitored : null),
       contexts: isPlainObject(existing?.contexts) ? existing.contexts : {},
       files: existing?.files ?? {},
       addedAt: existing?.addedAt ?? now,
@@ -185,6 +200,9 @@ class Library {
       arrPath: rawPath || existing?.arrPath || mappedPath,
       relativePath: meta.relativePath ? normalizePath(meta.relativePath) : (existing?.relativePath ?? null),
       arrFileId: meta.arrFileId ?? existing?.arrFileId ?? null,
+      monitored: typeof meta.monitored === 'boolean'
+        ? meta.monitored
+        : (typeof existing?.monitored === 'boolean' ? existing.monitored : null),
       seasonNumber,
       episodeNumber,
       episodeTitle,
@@ -224,6 +242,45 @@ class Library {
       || file.path === mappedPath
     )) ?? null;
 
+    let stat = null;
+    let statError = null;
+    try {
+      const candidate = fs.statSync(mappedPath);
+      if (!candidate.isFile()) throw new Error('not a regular file');
+      stat = candidate;
+    } catch (error) {
+      statError = error;
+    }
+
+    const incomingArrFileId = meta.arrFileId ?? null;
+    const mediaChanged = Boolean(existing && stat && (
+      (incomingArrFileId != null
+        && existing.arrFileId != null
+        && incomingArrFileId !== existing.arrFileId)
+      || (existing.mtimeMs != null && Math.abs(stat.mtimeMs - existing.mtimeMs) > 0.5)
+      || (existing.size != null && stat.size !== existing.size)
+    ));
+    if (mediaChanged) {
+      const profile = this.settings.getLanguageProfile();
+      const moved = this.backupStaleTargetSidecars(mappedPath, profile.targetLang);
+      this.queue.removeForFile(mappedPath, { reason: 'Media file was updated' });
+      try {
+        this.recordEvent({
+          kind: 'notification',
+          source: 'library',
+          eventType: 'file-updated',
+          summary: moved.length > 0
+            ? `Media file updated: ${baseName(mappedPath)} — previous target subtitle moved aside`
+            : `Media file updated: ${baseName(mappedPath)}`,
+          ok: true,
+          variant: 'info',
+          target: { href: `#/titles/${encodeURIComponent(title.id)}` },
+        });
+      } catch {
+        // Event history is diagnostic; never fail a media update over it.
+      }
+    }
+
     const now = new Date().toISOString();
     const parsed = this.parseSeasonEpisode(meta.relativePath, mappedPath);
     const seasonNumber = Number.isFinite(meta.seasonNumber)
@@ -240,6 +297,9 @@ class Library {
       arrPath: rawPath || existing?.arrPath || mappedPath,
       relativePath: meta.relativePath ? normalizePath(meta.relativePath) : (existing?.relativePath ?? null),
       arrFileId: meta.arrFileId ?? existing?.arrFileId ?? null,
+      monitored: typeof meta.monitored === 'boolean'
+        ? meta.monitored
+        : (typeof existing?.monitored === 'boolean' ? existing.monitored : null),
       seasonNumber,
       episodeNumber,
       episodeTitle,
@@ -261,17 +321,15 @@ class Library {
     };
     if (existing && existing.id !== file.id) delete title.files[existing.id];
 
-    try {
-      const stat = fs.statSync(mappedPath);
-      if (!stat.isFile()) throw new Error('not a regular file');
+    if (stat) {
       file.exists = true;
       file.mtimeMs = stat.mtimeMs;
       file.size = stat.size;
-    } catch (error) {
+    } else {
       file.exists = false;
-      file.error = error.code === 'ENOENT'
+      file.error = statError?.code === 'ENOENT'
         ? 'File not found on disk (check media mounts and path mappings)'
-        : error.message;
+        : (statError?.message || 'File not found on disk (check media mounts and path mappings)');
     }
 
     if (file.exists) {
@@ -423,6 +481,7 @@ class Library {
       const existing = Object.values(title.files || {}).find((file) => file.path === videoPath);
       const meta = {
         arrFileId: existing?.arrFileId ?? null,
+        monitored: typeof existing?.monitored === 'boolean' ? existing.monitored : null,
         path: videoPath,
         relativePath: existing?.relativePath ?? relativePath,
         seasonNumber: parsed.seasonNumber ?? existing?.seasonNumber ?? null,
@@ -623,6 +682,60 @@ class Library {
     return this.findTargetSidecarsOnDisk(videoPath, targetLang).length > 0;
   }
 
+  /**
+   * Move existing target-language sidecars aside after the media file itself
+   * changed so they are no longer treated as valid target subtitles. Backup
+   * names end in `.bak` so sidecar discovery ignores them, and nothing is
+   * deleted.
+   */
+  backupStaleTargetSidecars(videoPath, targetLang) {
+    const sidecars = this.findTargetSidecarsOnDisk(videoPath, targetLang);
+    const moved = [];
+    for (const sidecarPath of sidecars) {
+      const timestamp = Date.now();
+      let destination = null;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const suffix = attempt === 0 ? '' : `-${attempt}`;
+        const candidate = `${sidecarPath}.stale-${timestamp}${suffix}.bak`;
+        if (!fs.existsSync(candidate)) {
+          destination = candidate;
+          break;
+        }
+      }
+      if (!destination) {
+        this.logger.warn?.(`Could not move stale subtitle ${baseName(sidecarPath)}: no available backup filename`);
+        continue;
+      }
+      try {
+        fs.renameSync(sidecarPath, destination);
+        moved.push(destination);
+      } catch (error) {
+        this.logger.warn?.(`Could not move stale subtitle ${baseName(sidecarPath)}: ${errorText(error)}`);
+      }
+    }
+    return moved;
+  }
+
+  monitorMode() {
+    const mode = this.settings.getLibrarySettings?.()?.monitorMode;
+    return mode === 'all' || mode === 'none' ? mode : 'monitored';
+  }
+
+  isTitleMonitored(title) {
+    const mode = this.monitorMode();
+    if (mode === 'all') return true;
+    if (mode === 'none') return false;
+    return title?.monitored !== false;
+  }
+
+  isFileMonitored(title, file) {
+    const mode = this.monitorMode();
+    if (mode === 'all') return true;
+    if (mode === 'none') return false;
+    if (title?.monitored === false || file?.monitored === false) return false;
+    return true;
+  }
+
   // ---------------------------------------------------------------------------
   // Evaluation and queue adaptation
   // ---------------------------------------------------------------------------
@@ -641,7 +754,9 @@ class Library {
     const profile = this.settings.getLanguageProfile();
     const queueSettings = this.settings.getQueueSettings();
     const now = new Date().toISOString();
-    const allowAutoQueue = (file) => autoQueue && (!autoQueuePaths || autoQueuePaths.has(file.path));
+    const allowAutoQueue = (file) => autoQueue
+      && (!autoQueuePaths || autoQueuePaths.has(file.path))
+      && this.isFileMonitored(title, file);
     const seasonActivity = new Map();
     const activityFor = (seasonNumber) => {
       const normalizedSeason = normalizeSeasonNumber(seasonNumber);
@@ -666,7 +781,11 @@ class Library {
       const fileSeasonNumber = this.seasonNumberForFile(title, file);
       const activity = activityFor(fileSeasonNumber);
       if (file.scanned === false) {
-        activity.unscanned = true;
+        if (this.isFileMonitored(title, file)) {
+          activity.unscanned = true;
+        } else {
+          this.queue.removeForFile(file.path, { reason: 'File is not monitored', keepManual: true });
+        }
         file.hasTargetSub = false;
         file.selectedTrackId = null;
         file.selectedSource = null;
@@ -721,6 +840,11 @@ class Library {
         continue;
       }
 
+      if (!this.isFileMonitored(title, file)) {
+        this.queue.removeForFile(file.path, { reason: 'File is not monitored', keepManual: true });
+        continue;
+      }
+
       activity.needs = true;
       const active = this.queue.findActiveForFile(file.path);
       if (active && !active.cancelRequested) {
@@ -732,9 +856,9 @@ class Library {
               active.progress = { ...active.progress, message: 'Queued' };
               this.queue.save();
             }
-          } else if (active.state === 'running' && !active.manual) {
+          } else if (active.state === 'running' && !active.manual && !active.userQueued) {
             this.queue.removeForFile(file.path, { reason: 'Track selection changed' });
-            if (queueSettings.autoTranslate && allowAutoQueue(file)) {
+            if (allowAutoQueue(file)) {
               this.queue.enqueueTranslate({
                 titleId: title.id,
                 titleName: title.title,
@@ -749,7 +873,7 @@ class Library {
             }
           }
         }
-      } else if (queueSettings.autoTranslate && allowAutoQueue(file)) {
+      } else if (allowAutoQueue(file)) {
         this.queue.enqueueTranslate({
           titleId: title.id,
           titleName: title.title,
@@ -864,8 +988,10 @@ class Library {
       trackId: track.id,
       trackLabel: trackLabel(track),
       manual: true,
+      userQueued: true,
     });
     result.job.manual = true;
+    result.job.userQueued = true;
     if (result.job.trackId !== track.id) {
       result.job.trackId = track.id;
       result.job.trackLabel = trackLabel(track);
@@ -881,7 +1007,7 @@ class Library {
    * having target subtitles, and files without a source track are counted and
    * skipped; existing queued jobs are deduped/updated by enqueueTranslate.
    */
-  queueMissingTranslations({ titleId = null } = {}) {
+  queueMissingTranslations({ titleId = null, monitoredOnly = false } = {}) {
     const titles = titleId
       ? [this.state.titles[titleId]]
       : Object.values(this.state.titles || {});
@@ -898,6 +1024,7 @@ class Library {
       unscanned: 0,
       noSourceTrack: 0,
       missing: 0,
+      unmonitored: 0,
     };
     let changed = false;
 
@@ -910,6 +1037,10 @@ class Library {
 
       for (const file of Object.values(title.files || {})) {
         if (!file || !file.path) continue;
+        if (monitoredOnly && !this.isFileMonitored(title, file)) {
+          summary.unmonitored += 1;
+          continue;
+        }
         if (!file.exists) {
           summary.missing += 1;
           continue;
@@ -949,6 +1080,7 @@ class Library {
           trackId: track.id,
           trackLabel: trackLabel(track),
           manual: Boolean(file.manualTrackId && track.id === file.manualTrackId),
+          userQueued: true,
         });
         if (result.created) {
           summary.queued += 1;
@@ -997,6 +1129,7 @@ class Library {
       unscanned: 0,
       noSourceTrack: 0,
       missing: 0,
+      unmonitored: 0,
     };
     let changed = false;
     const seen = new Set();
@@ -1063,6 +1196,7 @@ class Library {
         trackId: track.id,
         trackLabel: trackLabel(track),
         manual: Boolean(file.manualTrackId && track.id === file.manualTrackId),
+        userQueued: true,
       });
       if (result.created) {
         summary.queued += 1;

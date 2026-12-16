@@ -2,6 +2,54 @@
 
 Versions follow semver.
 
+## 2.6.0
+
+- **Library monitor mode** — new `library.monitorMode` setting (`monitored` default, `all`,
+  `none`) controls which Sonarr/Radarr items are automatically monitored: only items
+  marked monitored in Sonarr/Radarr, all items, or manual-only. Webhooks and Arr API sync
+  persist `monitored` flags; periodic Arr monitor refresh (on `arr.checkIntervalSeconds`)
+  detects monitored-state changes, queues newly monitored scanned files/context, prunes
+  unmonitored automatic work, and records `monitor-sync` integration events. Manual and
+  bulk user-queued jobs are protected from monitor pruning until cancelled, completed, or
+  invalidated. The old `queue.autoTranslate` toggle was removed: automatic translation
+  queueing now depends solely on monitor mode; `queue.autoContext` remains separate.
+- **Media update/upgrade handling** — same-path media changes (new Arr file id, mtime, or
+  size) move stale target sidecars aside to `.stale-*.bak`, cancel old jobs, emit a
+  `file-updated` notification, reprobe, and requeue eligible work.
+- **Queue actions and history** — Queue page adds **Clear queue**, **Requeue items
+  (monitor mode & profile)**, and **Clear history**; `POST /api/queue/clear`,
+  `POST /api/queue/requeue`, and `POST /api/queue/history/clear`. Requeue clears active
+  jobs, queues monitored missing translations under the current language profile, and
+  sweeps auto context when enabled. Language profile changes record a notification and
+  show an inline requeue prompt in Settings → Language profile.
+- **Disk scan visibility** — background scans and title rescans record start/completed/
+  failed/cancelled events, expose `libraryScan.force` and active `titleScans`, show
+  status-bar scan rows, and Titles page adds **Rescan all files** for a forced background
+  rescan. **Clear history** removes completed job and event history without touching the
+  active queue.
+- **Status bar and event visibility** — Settings → Status bar adds per-category show
+  toggles (`statusBar.show`: jobs, scans, status, webhooks, integrations, queue,
+  notifications; all on by default). Overview returns all retained events (up to 100);
+  Queue History adds an **Arr events** filter grouping all Sonarr/Radarr/Bazarr events;
+  status bar renders every Arr event kind (webhooks, integrations, scans, notifications)
+  and queues bursts without dropping them. Queue History **What happened** messages are
+  selectable with a **Copy** button and clicking/dragging message text no longer follows
+  the row link.
+- **Backend check interval** — the backend online check interval moved from Settings →
+  Queue to Settings → Backends and defaults to 300 seconds (range 5–300 s, config key
+  `queue.backendCheckSeconds` unchanged).
+- **Glossary/terminology fixes** — translation validation tolerates correct target-language
+  inflections using token-based matching; preserve/no-translate terms use word-boundary
+  source matching to avoid substring false positives (for example `Lia` inside `Emilia`);
+  glossary/character translations take precedence over conflicting no-translate terms,
+  including token-contained names (`Subaru` inside `Subaru Natsuki`), with a conflict
+  banner in the title context panel; retry warnings report post-retry violations with
+  episode-global line numbers.
+- **Backend error classification** — content/response failures from a reachable LLM
+  (unusable/empty context draft, guard failures) now fail the job instead of marking the
+  backend unavailable/requeuing it as an outage, and context draft errors include the
+  response finish reason when available.
+
 ## 2.5.1
 
 - **Clickable queue jobs, history, events and status-bar notices** — active/queued/running

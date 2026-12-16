@@ -15,6 +15,7 @@ const {
   contextMatchesTargetLang,
   isContextEmpty,
   effectiveGlossary,
+  profileTermConflicts,
   formatLLMContext,
   contextWindowLines,
   groupIntoScenes,
@@ -22,6 +23,7 @@ const {
   parseGlossaryFile,
   glossaryToTSV,
   validateGlossary,
+  termOccursInText,
   correctionNote,
   profileStats,
 } = require('../src/core/context');
@@ -336,6 +338,109 @@ test('effectiveGlossary merges and dedupes with explicit glossary winning', () =
   assert.deepEqual(effectiveGlossary(emptyProfile()), []);
 });
 
+test('noTranslate terms contained in glossary or character tokens are skipped by effectiveGlossary', () => {
+  const entries = effectiveGlossary({
+    glossary: [{ source: 'Fujinari Academy', target: 'Академия Фуджинари' }],
+    characters: [
+      { source: 'Subaru Natsuki', target: 'Субару Нацуки' },
+      { source: 'Emilia', target: 'Эмилия' },
+      { source: 'Bob', target: '' },
+    ],
+    noTranslate: ['Subaru', 'Fujinari', 'Lia', 'Subaru Natsuki'],
+  });
+  assert.deepEqual(entries, [
+    { source: 'Fujinari Academy', target: 'Академия Фуджинари', caseSensitive: false, preserve: false },
+    { source: 'Subaru Natsuki', target: 'Субару Нацуки', caseSensitive: false, preserve: false },
+    { source: 'Emilia', target: 'Эмилия', caseSensitive: false, preserve: false },
+    { source: 'Lia', target: 'Lia', caseSensitive: false, preserve: true },
+  ]);
+  assert.deepEqual(
+    effectiveGlossary({
+      characters: [{ source: 'Bob', target: '' }],
+      noTranslate: ['Bob'],
+    }),
+    [{ source: 'Bob', target: 'Bob', caseSensitive: false, preserve: true }],
+    'characters without a target do not cover no-translate terms',
+  );
+});
+
+test('profileTermConflicts uses token containment and avoids Lia/Emilia false positives', () => {
+  const profile = {
+    glossary: [{ source: 'Fujinari Academy', target: 'Академия Фуджинари' }],
+    characters: [
+      { source: 'Subaru Natsuki', target: 'Субару Нацуки' },
+      { source: 'Emilia', target: 'Эмилия' },
+      { source: 'Bob', target: '' },
+    ],
+    noTranslate: ['Subaru', 'Fujinari', 'Lia', 'Bob', 'API'],
+  };
+  assert.deepEqual(profileTermConflicts(profile), [
+    { term: 'Subaru', kind: 'character', target: 'Субару Нацуки' },
+    { term: 'Fujinari', kind: 'glossary', target: 'Академия Фуджинари' },
+  ]);
+  assert.deepEqual(
+    profileTermConflicts({
+      glossary: [{ source: 'Emilia', target: 'Эмилия' }],
+      noTranslate: ['Lia'],
+    }),
+    [],
+    'plain substring overlap is not a token conflict',
+  );
+  assert.deepEqual(
+    profileTermConflicts({
+      glossary: [{ source: 'Subaru', target: 'Субару' }],
+      characters: [{ source: 'Subaru Natsuki', target: 'Субару Нацуки' }],
+      noTranslate: ['Subaru'],
+    }),
+    [{ term: 'Subaru', kind: 'glossary', target: 'Субару' }],
+    'glossary wins over character for conflicts',
+  );
+});
+
+test('formatLLMContext suppresses noTranslate terms covered by glossary or characters', () => {
+  const profile = {
+    glossary: [{ source: 'Fujinari Academy', target: 'Академия Фуджинари' }],
+    characters: [
+      { source: 'Subaru Natsuki', target: 'Субару Нацуки' },
+      { source: 'Emilia', target: 'Эмилия' },
+    ],
+    noTranslate: ['Subaru', 'Fujinari', 'Lia', 'API'],
+  };
+  const text = formatLLMContext(profile);
+  assert.ok(text.includes('Characters:\n- Subaru Natsuki => Субару Нацуки\n- Emilia => Эмилия'));
+  assert.ok(text.includes('Glossary:\n- Fujinari Academy => Академия Фуджинари'));
+  assert.ok(text.includes('Do not translate:\n- Lia\n- API'));
+  assert.ok(!text.includes('\n- Subaru\n'));
+  assert.ok(!text.includes('\n- Fujinari\n'));
+  assert.equal(profile.noTranslate.length, 4, 'stored profile data stays intact');
+
+  const allCovered = formatLLMContext({
+    characters: [{ source: 'Subaru Natsuki', target: 'Субару Нацуки' }],
+    noTranslate: ['Subaru'],
+  });
+  assert.ok(!allCovered.includes('Do not translate:'));
+});
+
+test('Re:ZERO Subaru character plus noTranslate Subaru has no conflict or warning', () => {
+  const profile = {
+    characters: [{ source: 'Subaru Natsuki', target: 'Субару Нацуки' }],
+    noTranslate: ['Subaru'],
+  };
+  assert.deepEqual(effectiveGlossary(profile), [
+    { source: 'Subaru Natsuki', target: 'Субару Нацуки', caseSensitive: false, preserve: false },
+  ]);
+  assert.deepEqual(profileTermConflicts(profile), [
+    { term: 'Subaru', kind: 'character', target: 'Субару Нацуки' },
+  ]);
+  const prompt = formatLLMContext(profile);
+  assert.ok(prompt.includes('- Subaru Natsuki => Субару Нацуки'));
+  assert.ok(!prompt.includes('Do not translate:'));
+  assert.deepEqual(
+    validateGlossary(profile, ['Subaru Natsuki speaks with Emilia'], ['Субару Нацуки говорит с Эмилией']),
+    [],
+  );
+});
+
 test('formatLLMContext renders structured sections and neighbor lines', () => {
   const profile = {
     synopsis: 'A heist in space.',
@@ -400,6 +505,45 @@ test('formatLLMContext renders structured sections and neighbor lines', () => {
   assert.ok(text.includes('Notes:\nKeep locations consistent.'));
   assert.ok(text.includes('Source lines before this batch (context only, already translated):\n1. Before one\n2. Before two'));
   assert.ok(text.includes('Source lines after this batch (context only, do not translate yet):\n1. After one'));
+});
+
+test('profileTermConflicts reports no-translate conflicts with glossary and characters', () => {
+  const profile = {
+    glossary: [{ source: 'Fujinari Academy', target: 'Академия Фуджинари' }],
+    characters: [
+      { source: 'Alice', target: 'Алиса' },
+      { source: 'Bob', target: '' },
+    ],
+    noTranslate: ['fujinari academy', 'ALICE', 'Bob', 'API'],
+  };
+  assert.deepEqual(profileTermConflicts(profile), [
+    { term: 'fujinari academy', kind: 'glossary', target: 'Академия Фуджинари' },
+    { term: 'ALICE', kind: 'character', target: 'Алиса' },
+  ]);
+  assert.deepEqual(profileTermConflicts(emptyProfile()), []);
+});
+
+test('formatLLMContext suppresses conflicting no-translate terms without mutating the profile', () => {
+  const profile = {
+    glossary: [{ source: 'Fujinari Academy', target: 'Академия Фуджинари' }],
+    characters: [
+      { source: 'Alice', target: 'Алиса' },
+      { source: 'Bob', target: '' },
+    ],
+    noTranslate: ['fujinari academy', 'ALICE', 'Bob', 'API'],
+  };
+  const text = formatLLMContext(profile);
+  assert.ok(text.includes('Glossary:\n- Fujinari Academy => Академия Фуджинари'));
+  assert.ok(text.includes('Do not translate:\n- Bob\n- API'));
+  assert.ok(!text.includes('- fujinari academy'));
+  assert.ok(!text.includes('- ALICE'));
+  assert.equal(profile.noTranslate.length, 4, 'stored profile data stays intact');
+
+  const allConflict = formatLLMContext({
+    glossary: [{ source: 'Fujinari Academy', target: 'Академия Фуджинари' }],
+    noTranslate: ['Fujinari Academy'],
+  });
+  assert.ok(!allConflict.includes('Do not translate:'));
 });
 
 test('formatLLMContext omits empty sections and handles empty profiles', () => {
@@ -669,6 +813,105 @@ test('validateGlossary enforces glossary, preserve, characters and noTranslate t
   assert.equal(validateGlossary({ glossary: [caseSensitive] }, ['Apple'], ['apple']).length, 1);
   assert.deepEqual(validateGlossary({ noTranslate: ['API'] }, ['API'], ['api']), []);
   assert.equal(validateGlossary({ noTranslate: ['API'] }, ['API'], ['schnittstelle']).length, 1);
+});
+
+test('validateGlossary matches sources on Latin/Cyrillic word boundaries and keeps CJK substring matching', () => {
+  assert.equal(termOccursInText('Emilia arrives', 'Lia'), false);
+  assert.equal(termOccursInText('Lia arrives', 'Lia'), true);
+  assert.equal(termOccursInText("Student Council's rules", 'Student Council'), true);
+  assert.equal(termOccursInText('Use the API.', 'API'), true);
+  assert.equal(termOccursInText('APIv2 is here', 'API'), false);
+  assert.equal(termOccursInText('リリスとアリス', 'アリス'), true);
+  assert.equal(termOccursInText('超光速航法', '超光速'), true);
+
+  assert.deepEqual(
+    validateGlossary({ noTranslate: ['Lia'] }, ['Emilia arrives'], ['Эмилия приходит']),
+    [],
+    'Lia inside Emilia is not a source occurrence',
+  );
+  assert.deepEqual(
+    validateGlossary({ noTranslate: ['Lia'] }, ['Lia arrives'], ['Эмилия приходит']),
+    [{ lineIndex: 0, source: 'Lia', expected: 'Lia', preserve: true }],
+  );
+  assert.deepEqual(
+    validateGlossary(
+      { noTranslate: ['API'] },
+      ['APIv2 is here', 'Use the API.'],
+      ['без термина', 'без термина'],
+    ),
+    [{ lineIndex: 1, source: 'API', expected: 'API', preserve: true }],
+    'API matches as a standalone word but not as a prefix of APIv2',
+  );
+  assert.deepEqual(
+    validateGlossary(
+      { noTranslate: ['Student Council'] },
+      ["Student Council's rules"],
+      ['правила'],
+    ),
+    [{ lineIndex: 0, source: 'Student Council', expected: 'Student Council', preserve: true }],
+    'apostrophe does not block a trailing boundary',
+  );
+  assert.deepEqual(
+    validateGlossary(
+      { noTranslate: ['アリス'] },
+      ['アリスとボブ'],
+      ['Боб'],
+    ),
+    [{ lineIndex: 0, source: 'アリス', expected: 'アリス', preserve: true }],
+    'CJK terms still match substrings without word boundaries',
+  );
+});
+
+test('validateGlossary tolerates inflections for non-preserve non-case-sensitive entries', () => {
+  const profile = {
+    glossary: [
+      { source: 'Student council', target: 'Студенческий совет' },
+      { source: 'Fujinari Academy', target: 'Академия Фуджинари' },
+    ],
+    characters: [{ source: 'Alice', target: 'Алиса' }],
+  };
+  assert.deepEqual(
+    validateGlossary(
+      profile,
+      ['Student council at Fujinari Academy with Alice'],
+      ['Студенческого совета встреча в Академии Фуджинари с Алисой'],
+    ),
+    [],
+  );
+  const omitted = validateGlossary(
+    profile,
+    ['Student council at Fujinari Academy'],
+    ['Студенческого совета встреча в Академии'],
+  );
+  assert.deepEqual(omitted, [
+    { lineIndex: 0, source: 'Fujinari Academy', expected: 'Академия Фуджинари', preserve: false },
+  ]);
+  const wrongLine = validateGlossary(
+    { glossary: [{ source: 'Yume', target: 'Yūme' }] },
+    ['Yume arrives'],
+    ['Girl arrives'],
+  );
+  assert.deepEqual(wrongLine, [
+    { lineIndex: 0, source: 'Yume', expected: 'Yūme', preserve: false },
+  ]);
+  const preserveProfile = {
+    glossary: [{ source: 'Студенческий совет', target: 'Студенческий совет', preserve: true }],
+  };
+  assert.equal(
+    validateGlossary(preserveProfile, ['Студенческий совет собирается'], ['Студенческого совета']).length,
+    1,
+    'preserve entries still require exact matching',
+  );
+});
+
+test('validateGlossary reports global line numbers with lineOffset', () => {
+  const profile = { glossary: [{ source: 'Yume', target: 'Yūme' }] };
+  const violations = validateGlossary(profile, ['Setup', 'Yume arrives'], ['Aufbau', 'Mädchen kommt'], { lineOffset: 4 });
+  assert.deepEqual(violations, [
+    { lineIndex: 5, source: 'Yume', expected: 'Yūme', preserve: false },
+  ]);
+  const note = correctionNote(violations);
+  assert.ok(note.includes("line 6: 'Yume' -> 'Yūme'"));
 });
 
 test('correctionNote lists violations with line numbers', () => {

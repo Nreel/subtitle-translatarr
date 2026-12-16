@@ -84,6 +84,7 @@ class Queue {
       trackId: fields.trackId ?? null,
       trackLabel: fields.trackLabel ?? null,
       manual: Boolean(fields.manual),
+      userQueued: Boolean(fields.userQueued),
       state: 'queued',
       progress: this.defaultProgress(fields.message ?? 'Queued'),
       error: null,
@@ -142,20 +143,33 @@ class Queue {
     trackId,
     trackLabel = null,
     manual = false,
+    userQueued = false,
   }) {
     const normalizedSeason = normalizeSeasonNumber(seasonNumber);
     const resolvedSeasonLabel = seasonLabelFor(normalizedSeason, kind);
     const existing = this.findActiveForFile(filePath);
     if (existing) {
+      const markExisting = () => {
+        let changed = false;
+        if (manual && !existing.manual) {
+          existing.manual = true;
+          changed = true;
+        }
+        if (userQueued && !existing.userQueued) {
+          existing.userQueued = true;
+          changed = true;
+        }
+        if (changed) this.save();
+      };
       if (existing.state === 'running' && !existing.cancelRequested) {
         if (existing.trackId === trackId) {
-          if (manual && !existing.manual) {
-            existing.manual = true;
-            this.save();
-          }
+          markExisting();
           return { job: existing, created: false };
         }
-        if (!manual && existing.manual) return { job: existing, created: false };
+        if (!manual && existing.manual) {
+          markExisting();
+          return { job: existing, created: false };
+        }
         // A new track selection supersedes the running job: request its abort
         // and queue the replacement so the worker picks it up afterwards.
         existing.cancelRequested = true;
@@ -174,16 +188,17 @@ class Queue {
         this.onRunningCancel(existing);
       } else if (!existing.cancelRequested) {
         if (existing.trackId === trackId) {
-          if (manual && !existing.manual) {
-            existing.manual = true;
-            this.save();
-          }
+          markExisting();
           return { job: existing, created: false };
         }
-        if (!manual && existing.manual) return { job: existing, created: false };
+        if (!manual && existing.manual) {
+          markExisting();
+          return { job: existing, created: false };
+        }
         existing.trackId = trackId;
         existing.trackLabel = trackLabel;
         existing.manual = Boolean(existing.manual || manual);
+        existing.userQueued = Boolean(existing.userQueued || userQueued);
         existing.episodeLabel = episodeLabel ?? existing.episodeLabel;
         existing.seasonNumber = normalizedSeason;
         existing.seasonLabel = resolvedSeasonLabel;
@@ -207,6 +222,7 @@ class Queue {
       trackId,
       trackLabel,
       manual,
+      userQueued: Boolean(userQueued || existing?.userQueued),
     });
     this.state.queue.push(job);
     this.save();
@@ -435,11 +451,18 @@ class Queue {
     return changed;
   }
 
-  removeForFile(filePath, { reason = 'File is no longer available' } = {}) {
+  removeForFile(filePath, { reason = 'File is no longer available', keepManual = false } = {}) {
     return this.removeMatching(
-      (job) => job.type === 'translate' && job.filePath === filePath && !job.cancelRequested,
+      (job) => job.type === 'translate'
+        && job.filePath === filePath
+        && !job.cancelRequested
+        && !(keepManual && (job.manual || job.userQueued)),
       { reason },
     );
+  }
+
+  clearAll({ reason = 'Queue cleared by user', state = 'cancelled' } = {}) {
+    return this.removeMatching(() => true, { reason, state });
   }
 
   removeForTitle(titleId, { reason = 'Title was removed', includeContext = true } = {}) {
@@ -557,6 +580,7 @@ class Queue {
       filePath: job.filePath ?? null,
       trackLabel: job.trackLabel ?? null,
       manual: Boolean(job.manual),
+      userQueued: Boolean(job.userQueued),
       progress: {
         phase: progress.phase ?? 'queued',
         percent: typeof progress.percent === 'number' ? progress.percent : null,

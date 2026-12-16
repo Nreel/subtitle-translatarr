@@ -29,9 +29,19 @@ test('first load seeds credentials, tokens and defaults', () => {
   assert.equal(snapshot.output.format, 'ass');
   assert.equal(snapshot.languageProfile.preferDialogue, true);
   assert.equal(snapshot.languageProfile.trackPreference, 'standard');
-  assert.equal(snapshot.queue.autoTranslate, true);
+  assert.equal('autoTranslate' in snapshot.queue, false);
   assert.equal(snapshot.queue.autoContext, true);
-  assert.equal(snapshot.queue.backendCheckSeconds, 10);
+  assert.equal(snapshot.queue.backendCheckSeconds, 300);
+  assert.deepEqual(snapshot.library, { monitorMode: 'monitored' });
+  assert.deepEqual(snapshot.statusBar.show, {
+    jobs: true,
+    scans: true,
+    status: true,
+    webhooks: true,
+    integrations: true,
+    queue: true,
+    notifications: true,
+  });
   assert.ok(snapshot.arr.webhooks.sonarr.startsWith('/hooks/sonarr/'));
   assert.ok(Array.isArray(snapshot.languages) && snapshot.languages.length > 10);
   assert.equal(snapshot.auth, undefined);
@@ -42,11 +52,13 @@ test('first load seeds credentials, tokens and defaults', () => {
 test('legacy queue.retrySeconds settings migrate to backendCheckSeconds on load', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-legacy-check-'));
   const settingsPath = path.join(dir, 'settings.json');
-  fs.writeFileSync(settingsPath, JSON.stringify({ version: 2, queue: { retrySeconds: 30 } }), 'utf8');
+  fs.writeFileSync(settingsPath, JSON.stringify({ version: 2, queue: { retrySeconds: 30, autoTranslate: false } }), 'utf8');
   const store = new SettingsStore({ path: settingsPath, env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' } });
   store.load();
   assert.equal(store.getQueueSettings().backendCheckSeconds, 30);
   assert.equal(store.getQueueSettings().retrySeconds, undefined);
+  assert.equal('autoTranslate' in store.getQueueSettings(), false);
+  assert.equal('autoTranslate' in JSON.parse(fs.readFileSync(settingsPath, 'utf8')).queue, false);
 });
 
 test('default credentials fall back to admin/admin when env is missing', () => {
@@ -144,6 +156,8 @@ test('queue, output and context settings clamp and sanitize', () => {
   assert.equal(store.getQueueSettings().concurrency, 1);
   assert.equal(store.getQueueSettings().backendCheckSeconds, 5);
   assert.equal(store.getQueueSettings().retrySeconds, undefined);
+  store.save({ queue: { backendCheckSeconds: 'invalid' } });
+  assert.equal(store.getQueueSettings().backendCheckSeconds, 300);
   assert.equal(store.getQueueSettings().autoContext, false);
   assert.equal(store.getContextSettings().temperature, 1);
   assert.equal(new SettingsStore({ path: path.join(require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'st-cfg-')), 'settings.json'), env: {} }).load().context.temperature, 0.2);
@@ -255,6 +269,28 @@ test('arr API connections preserve stored keys and are redacted in snapshots', (
   );
 });
 
+test('library monitor mode defaults, validates, clones and persists', () => {
+  const { store, dir } = tmpStore();
+  const initial = store.getLibrarySettings();
+  assert.deepEqual(initial, { monitorMode: 'monitored' });
+  initial.monitorMode = 'all';
+  assert.equal(store.getLibrarySettings().monitorMode, 'monitored', 'getter returns a clone');
+
+  store.save({ library: { monitorMode: 'all' } });
+  assert.equal(store.snapshot().library.monitorMode, 'all');
+  store.save({ library: { monitorMode: 'none' } });
+  assert.equal(store.snapshot().library.monitorMode, 'none');
+  store.save({ library: { monitorMode: 'bogus' } });
+  assert.equal(store.snapshot().library.monitorMode, 'monitored');
+  store.save({ library: { monitorMode: 'none' } });
+  store.save({ library: {} });
+  assert.equal(store.getLibrarySettings().monitorMode, 'none', 'omitted field preserves current mode');
+
+  const reloaded = new SettingsStore({ path: path.join(dir, 'settings.json'), env: {} });
+  reloaded.load();
+  assert.deepEqual(reloaded.getLibrarySettings(), { monitorMode: 'none' });
+});
+
 test('preview line setting defaults, normalizes and persists', () => {
   const { store, dir } = tmpStore();
   assert.equal(store.snapshot().preview.lines, 100);
@@ -289,6 +325,61 @@ test('status bar notification duration defaults, normalizes and persists', () =>
   const reloaded = new SettingsStore({ path: path.join(dir, 'settings.json'), env: {} });
   reloaded.load();
   assert.equal(reloaded.getStatusBarSettings().notificationSeconds, 25);
+});
+
+test('status bar category visibility defaults on, merges partial updates and persists', () => {
+  const { store, dir, path: settingsPath } = tmpStore();
+  const allTrue = {
+    jobs: true,
+    scans: true,
+    status: true,
+    webhooks: true,
+    integrations: true,
+    queue: true,
+    notifications: true,
+  };
+  assert.deepEqual(store.getStatusBarSettings().show, allTrue);
+
+  store.save({ statusBar: { show: { webhooks: false, scans: false } } });
+  assert.deepEqual(store.getStatusBarSettings().show, { ...allTrue, webhooks: false, scans: false });
+
+  // Partial update merges over the current show object.
+  store.save({ statusBar: { show: { jobs: false } } });
+  assert.deepEqual(store.getStatusBarSettings().show, {
+    ...allTrue, webhooks: false, scans: false, jobs: false,
+  });
+
+  // Invalid values fall back to visible; omitted keys stay true.
+  store.save({ statusBar: { show: { status: 'no', queue: 0, notifications: null } } });
+  assert.equal(store.getStatusBarSettings().show.status, true);
+  assert.equal(store.getStatusBarSettings().show.queue, true);
+  assert.equal(store.getStatusBarSettings().show.notifications, true);
+  assert.equal(store.getStatusBarSettings().show.webhooks, false, 'unmentioned keys are preserved');
+
+  store.save({ statusBar: { notificationSeconds: 30, show: { integrations: false } } });
+  assert.equal(store.getStatusBarSettings().notificationSeconds, 30);
+  assert.equal(store.getStatusBarSettings().show.integrations, false);
+
+  const reloaded = new SettingsStore({ path: settingsPath, env: {} });
+  reloaded.load();
+  assert.equal(reloaded.getStatusBarSettings().show.integrations, false);
+  assert.equal(reloaded.getStatusBarSettings().show.jobs, false);
+
+  // Old settings files without a show object load with every category visible.
+  const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-statusbar-legacy-'));
+  const legacyPath = path.join(legacyDir, 'settings.json');
+  fs.writeFileSync(legacyPath, JSON.stringify({ version: 2, statusBar: { notificationSeconds: 15 } }), 'utf8');
+  const legacy = new SettingsStore({ path: legacyPath, env: {} });
+  legacy.load();
+  assert.equal(legacy.getStatusBarSettings().notificationSeconds, 15);
+  assert.deepEqual(legacy.getStatusBarSettings().show, allTrue);
+});
+
+test('status bar show values that are non-objects reset to all visible', () => {
+  const { store } = tmpStore();
+  store.save({ statusBar: { show: { jobs: false } } });
+  store.save({ statusBar: { show: 'invalid' } });
+  assert.equal(store.getStatusBarSettings().show.jobs, true);
 });
 
 test('Bazarr API connection is stored separately from the Bazarr webhook token', () => {

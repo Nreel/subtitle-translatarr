@@ -18,6 +18,78 @@ export function seasonLabelOf(value, kind = 'series') {
   return `Season ${season}`;
 }
 
+function termTokens(text) {
+  return String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function containsTokenSequence(haystackTokens, needleTokens) {
+  if (needleTokens.length === 0) return false;
+  const limit = haystackTokens.length - needleTokens.length;
+  for (let start = 0; start <= limit; start += 1) {
+    let match = true;
+    for (let offset = 0; offset < needleTokens.length; offset += 1) {
+      if (haystackTokens[start + offset] !== needleTokens[offset]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+function termCoveredBySource(term, source) {
+  return containsTokenSequence(termTokens(source), termTokens(term));
+}
+
+export function profileTermConflicts(profile) {
+  if (!profile || typeof profile !== 'object') return [];
+  const glossary = [];
+  const glossarySeen = new Set();
+  for (const entry of Array.isArray(profile.glossary) ? profile.glossary : []) {
+    if (!entry || typeof entry !== 'object') continue;
+    const source = typeof entry.source === 'string' ? entry.source.trim() : '';
+    const rawTarget = typeof entry.target === 'string' ? entry.target.trim() : '';
+    if (!source || !rawTarget) continue;
+    const key = source.toLowerCase();
+    if (glossarySeen.has(key)) continue;
+    glossarySeen.add(key);
+    glossary.push({ source, target: entry.preserve === true ? source : rawTarget });
+  }
+  const characters = [];
+  const characterSeen = new Set();
+  for (const character of Array.isArray(profile.characters) ? profile.characters : []) {
+    if (!character || typeof character !== 'object') continue;
+    const source = typeof character.source === 'string' ? character.source.trim() : '';
+    const target = typeof character.target === 'string' ? character.target.trim() : '';
+    if (!source || !target) continue;
+    const key = source.toLowerCase();
+    if (characterSeen.has(key)) continue;
+    characterSeen.add(key);
+    characters.push({ source, target });
+  }
+  const conflicts = [];
+  const seen = new Set();
+  for (const item of Array.isArray(profile.noTranslate) ? profile.noTranslate : []) {
+    if (typeof item !== 'string') continue;
+    const term = item.trim();
+    if (!term) continue;
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const glossaryMatch = glossary.find((entry) => termCoveredBySource(term, entry.source));
+    if (glossaryMatch) {
+      conflicts.push({ term, kind: 'glossary', target: glossaryMatch.target });
+      continue;
+    }
+    const characterMatch = characters.find((entry) => termCoveredBySource(term, entry.source));
+    if (characterMatch) {
+      conflicts.push({ term, kind: 'character', target: characterMatch.target });
+    }
+  }
+  return conflicts;
+}
+
 export function emptyContextRecord() {
   return { profile: null, updatedAt: null, generatedAt: null, metadata: null };
 }
@@ -178,6 +250,16 @@ export function buildContextPanel(detail, onEdit, options = {}) {
     const metaLine = formatMetadata(context.metadata);
     if (metaLine) panel.appendChild(h('p', { class: 'small muted' }, `Metadata: ${metaLine}`));
     return card;
+  }
+
+  const termConflicts = profileTermConflicts(profile);
+  if (termConflicts.length > 0) {
+    const details = termConflicts
+      .map((conflict) => `"${conflict.term}" (${conflict.kind}: ${conflict.target})`)
+      .join(', ');
+    panel.appendChild(h('p', { class: 'banner banner-warning', id: 'context-term-conflicts' },
+      `No-translate term${termConflicts.length === 1 ? '' : 's'} conflict with Glossary/Characters: ${details}. `
+      + `Glossary and Characters take precedence; remove the conflicting no-translate term${termConflicts.length === 1 ? '' : 's'}.`));
   }
 
   panel.appendChild(h('div', { class: 'context-block' },

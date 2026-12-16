@@ -28,8 +28,8 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, statusBar, activeJobs, history, titles, events, libraryScan, metadataHealth, arrHealth, backendHealthCheck). Job and queue-event entries include `target` (`titleId`, `type`, `seasonKey`, `fileId`, `filePath`, `href`) for direct navigation to the episode file card or season glossary. |
-| GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `queue`, `context`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
+| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, statusBar, activeJobs, history, titles, events (all retained, up to 100), libraryScan, metadataHealth, arrHealth, backendHealthCheck). Job and queue-event entries include `target` (`titleId`, `type`, `seasonKey`, `fileId`, `filePath`, `href`) for direct navigation to the episode file card or season glossary. Events with a stored `target` (e.g. scan/notification links) expose `{ href }` when no job target applies. |
+| GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `library`, `queue`, `context`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
 | PUT | `/api/settings` | Partial settings patch | `{ ok: true, settings }`. Saves, invalidates pool/reconciles titles, kicks worker. |
 | POST | `/api/backends/test` | `{ backend: { baseUrl, apiKey?, model?, ... } }` | `{ ok, model, models: [{id,loaded,contextLength}], error, latencyMs }`. |
 | POST | `/api/arr/tokens/regenerate` | `{ source: "sonarr"\|"radarr"\|"bazarr" }` | `{ ok: true, settings }` with new webhook URL/token. |
@@ -46,17 +46,38 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
   configured flags; credentials are not returned.
 - `metadata.checkIntervalSeconds` and `arr.checkIntervalSeconds` are the background
   availability check intervals (default `300`, `0` disables, `60–86400`).
+  `arr.checkIntervalSeconds` also drives the periodic Sonarr/Radarr monitored-state
+  refresh when a Sonarr/Radarr URL + API key is configured; `0` disables both the health
+  probes and periodic monitor sync.
 - `metadata.health[providerId]` and `arr.health[source]` expose last probe health:
   `{ ok, error, latencyMs, checkedAt, failures, nextCheckAt, detail }` or `null` if never
   checked. Health contains no secrets.
 - `modelPresets` serializes server-side model presets (regex source/flags, sampling values,
   note).
+- `library` is `{ monitorMode }` with `monitored` (default), `all`, or `none`; unknown
+  values normalize to `monitored`. Automatic translation queueing follows this setting
+  (there is no `queue.autoTranslate` setting); `queue.autoContext` remains a separate
+  setting and also respects monitor eligibility.
+- `statusBar` is `{ notificationSeconds, show }`; `show` contains boolean categories
+  `jobs`, `scans`, `status`, `webhooks`, `integrations`, `queue`, and `notifications`
+  (all default `true`; missing/invalid loads as `true`).
 
 `PUT /api/settings` patch examples:
 
 ```json
 { "queue": { "backendCheckSeconds": 15 } }
 ```
+
+```json
+{ "library": { "monitorMode": "monitored" } }
+```
+
+Saving a changed language profile (`languageProfile.targetLang`, `sourceLanguages`,
+`preferDialogue`, `trackPreference`) persists it, reconciles titles, records a
+`language-profile-changed` notification event, and keeps existing auto-context behavior
+(target-language change or auto context enabled). Saving `library.monitorMode` reconciles
+all titles, pruning automatic translation jobs for now-ineligible files while preserving
+manual and `userQueued` bulk jobs, and recalculating auto context for eligible files.
 
 ```json
 {
@@ -69,7 +90,7 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
       "enabled": true,
       "contextMode": "system",
       "maxLines": 12,
-      "backendCheckSeconds": 10,
+      "backendCheckSeconds": 300,
       "temperature": 1,
       "topP": 0.95,
       "topK": 64,
@@ -91,9 +112,9 @@ clears it. Backend fields are normalized/clamped; unknown fields are ignored. Us
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/library/scan` | `{ force?: boolean }` | `{ ok, started, force, files, total, unscanned }` — starts background fast scan of unscanned files (or all with force). |
+| POST | `/api/library/scan` | `{ force?: boolean }` | `{ ok, started, force, files, total, unscanned }` — starts background fast scan of unscanned files (or all files with `force: true`, used by the Titles page **Rescan all files** button). Start/completion/cancellation are recorded as `kind: "scan"` events. |
 | POST | `/api/library/scan/cancel` | — | Scan cancellation state object. |
-| POST | `/api/arr/sync` | `{ source?: "sonarr"\|"radarr" }` (optional) | Sync summary: `{ ok, sonarr:{...}, radarr:{...}, added, updated, removed, total }`. |
+| POST | `/api/arr/sync` | `{ source?: "sonarr"\|"radarr" }` (optional) | Sync summary: `{ ok, sonarr:{...}, radarr:{...}, added, updated, removed, total }`. Pulls title/file metadata and `monitored` flags, prunes automatic work for items that became unmonitored, auto-queues translations (and auto context when `queue.autoContext` is enabled) for newly eligible scanned files, and records a `monitor-sync` integration event per source when monitored state changed. Returns `400` when no Sonarr/Radarr API connection is configured. |
 | POST | `/api/bazarr/test` | — | `{ ok, total, error }` for configured Bazarr API connection. |
 
 ### Titles, context, files & queue
@@ -101,13 +122,16 @@ clears it. Backend fields are normalized/clamped; unknown fields are ignored. Us
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/titles/:id` | — | `{ title }` full title view (metadata, context, files/tracks/selection, active jobs). |
-| POST | `/api/titles/:id/rescan` | — | `{ ok: true, files }` full track scan for title. |
+| POST | `/api/titles/:id/rescan` | — | `{ ok: true, files }` full track scan for title; records `title-scan-started` / `title-scan-completed` / `title-scan-failed` scan events and appears in `overview.libraryScan.titleScans` while running. |
 | PUT | `/api/titles/:id/context` | `{ profile, season? }` | `{ ok: true, title }`; saves normalized profile for that season (omitted `season` = title's default/first season, `null` = movie/title-wide) and cancels queued context jobs for that season only. |
 | POST | `/api/titles/:id/context/generate` | `{ season? }` | `{ ok: true, jobId, queued, seasonNumber, seasonLabel, reason? }` (queues manual context job for that season; same-season jobs dedupe). |
 | POST | `/api/titles/:id/queue` | `{ files: [{ fileId, trackId? }] }` | Queue selected files for one title using explicit/selected/profile tracks; returns the same summary counters as `/api/queue/missing`. |
 | POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId }` | `{ ok: true, jobId }`; validates file/scanned/track/target-not-present, marks manual track, queues job. |
 | GET | `/api/titles/:id/files/:fileId/tracks/:trackId/preview` | — | `{ ok: true, ...preview }`; preview lines/cache for a translatable track. |
-| POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing }`. |
+| POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`. Manual queueing ignores the library monitor mode (including in `none` mode) and marks jobs `userQueued` so they survive monitor-mode pruning until cancelled, a target subtitle appears, or the file/title is deleted; `unmonitored` is `0` unless a monitored-only pass is requested. |
+| POST | `/api/queue/clear` | — | `{ ok: true, cleared }`; removes all active jobs via `Queue.clearAll` (queued jobs become history `cancelled` with reason `Queue cleared by user`; running jobs are cancelled). |
+| POST | `/api/queue/history/clear` | — (no body required) | `{ ok: true, removedJobs, removedEvents }`; clears completed/failed/cancelled/skipped job history (`state.history`) and the event feed (`state.events`, including webhook/integration/queue/scan/notification events). The active queue, titles, contexts, and active jobs are untouched; persisted immediately. |
+| POST | `/api/queue/requeue` | — (no body required) | `{ ok: true, cleared, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`; clears all active jobs (`skipped`, reason `Requeued for the current library monitor mode and language profile`), queues monitored missing translations for the current monitor mode/profile, evaluates all titles for auto context when `queue.autoContext` is enabled, persists, and kicks the worker. |
 | POST | `/api/queue/:jobId/cancel` | — | `{ ok: true }`; cancels queued/running job. |
 
 Title IDs and file IDs are URL-encoded path segments (title IDs like `sonarr:101`,
@@ -133,7 +157,27 @@ Processing continues asynchronously and is recorded in `state.events`.
 
 ```json
 {
-  "libraryScan": { "running": false, "cancelling": false, "cancelled": false, "done": 0, "total": 0 },
+  "libraryScan": {
+    "running": false,
+    "cancelling": false,
+    "cancelled": false,
+    "done": 0,
+    "total": 0,
+    "force": false,
+    "titleScans": []
+  },
+  "statusBar": {
+    "notificationSeconds": 10,
+    "show": {
+      "jobs": true,
+      "scans": true,
+      "status": true,
+      "webhooks": true,
+      "integrations": true,
+      "queue": true,
+      "notifications": true
+    }
+  },
   "worker": {
     "running": false,
     "waitingForBackend": false,
@@ -150,9 +194,42 @@ Processing continues asynchronously and is recorded in `state.events`.
   "activeJobs": [ /* job views */ ],
   "history": [ /* latest 50 job views */ ],
   "titles": [ /* title summaries with counts/poster */ ],
-  "events": [ /* latest 50 webhook/activity events */ ]
+  "events": [ /* all retained webhook/activity events, newest first (up to 100) */ ]
 }
 ```
+
+`libraryScan.titleScans` lists active per-title rescans as
+`[{ titleId, titleName, startedAt }]` and is always an array; `force` indicates whether
+the background scan is a forced rescan of all files. `statusBar` mirrors the status bar
+settings: `notificationSeconds` and `show` toggles (`jobs`, `scans`, `status`,
+`webhooks`, `integrations`, `queue`, `notifications`) that let the UI hide those
+categories in the bottom-right status bar.
+
+Event objects (overview `events`, `state.events`) include `kind` (`webhook`,
+`integration`, `queue`, `scan`, `notification`), `source`, `eventType`,
+`summary`, `ok`, `error`, and optional `jobId`. Events may also include a string `variant`
+(e.g. `info`) and a stored `target` object; the overview serialization exposes `variant`
+when present and `target`: the resolved job target when `jobId` resolves, otherwise the
+stored `event.target` when it has a string `href`. Overview `events` returns all retained
+events (up to 100) so older events stay available in Queue History. Queue → History has an
+`Arr events` category that groups every event whose `source` is `sonarr`, `radarr`, or
+`bazarr` across all `kind`s (`webhook`, `integration`, `scan`, `notification`), with event
+type options and counts derived from those Arr events.
+
+Examples:
+
+- `kind: "scan"`, `source: "library"`: `scan-started`, `scan-completed`,
+  `scan-cancelled`, `title-scan-started`, `title-scan-completed`, `title-scan-failed`.
+- `kind: "integration"`, `source: "sonarr"|"radarr"`: `monitor-sync` (summary
+  `<Sonarr|Radarr> monitor sync — N newly monitored, M unmonitored, queued X translation(s)`),
+  recorded once per sync when monitored flags changed or titles/files appeared; Bazarr
+  `scan-disk` results also use integration events.
+- `kind: "notification"`: `file-updated` (summary `Media file updated: <basename>`, plus
+  ` — previous target subtitle moved aside` when a target sidecar was moved;
+  `target.href: "#/titles/<encoded id>"`) and `language-profile-changed` after a changed
+  profile save (summary `Language profile changed — use "Requeue items" on the Queue page
+  to requeue work for the current library monitor mode and language profile.`;
+  `variant: "info"`, `target.href: "#/queue"`).
 
 Job view (`progress` plus metadata):
 

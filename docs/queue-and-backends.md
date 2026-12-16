@@ -9,15 +9,17 @@ A job (`src/core/queue.js`) is one of two types:
   samples from that season's files (movies/unseasoned titles use `seasonNumber: null` /
   `seasonLabel: "Movie"` or `"Title"`, keyed as `default`). Series files without an
   explicit `seasonNumber` are matched by `relativePath`/`path`. Automatic context jobs
-  are queued only for seasons that need translation and lack a profile for the current
-  target language; enabling auto context or changing the target language sweeps all
-  titles/seasons, and startup reconciles them as well.
+  are queued only for seasons that need translation, have eligible files under the
+  library monitor mode, and lack a profile for the current target language; enabling auto
+  context or changing the target language sweeps all titles/seasons, and startup
+  reconciles them as well.
 
 Fields include `id`, `type`, `titleId`, `titleName`, `kind`, `filePath` (translate),
 `episodeLabel`, `seasonNumber`/`seasonLabel` (both context and translation jobs; translation
 jobs use the resolved file season so the queue can link to that season's context),
-`trackId`/`trackLabel`, `manual`, `state`, `progress`, `error`, `reason`, `outputPath`,
-cancel flags, and timestamps.
+`trackId`/`trackLabel`, `manual`, `userQueued` (manual bulk queueing from **Queue missing
+translations** / **Queue missing** / **Queue selected**), `state`, `progress`, `error`,
+`reason`, `outputPath`, cancel flags, and timestamps.
 
 States:
 
@@ -34,6 +36,12 @@ Scheduling rules:
 - Only one active translate job per file path; manual selection can supersede a running
   auto job (old job canceled/skipped and replacement queued); duplicate enqueues dedupe.
 - At most one active context job per title and season (different seasons queue separately).
+- Automatic translation queueing has no separate setting; it follows
+  `library.monitorMode` (`monitored`/`all` queue eligible items, `none` is manual-only).
+  **Auto context** (`queue.autoContext`) remains its own toggle and still respects
+  monitor-mode eligibility. Manual bulk jobs are marked `userQueued` and are protected
+  from monitor-mode pruning until cancelled, a target subtitle appears, or the
+  file/title is deleted.
 
 ### When settings changes take effect
 
@@ -60,9 +68,11 @@ Scheduling rules:
   show `Recovering` / `Redoing` / `Recovered` recovery states after an unexpected restart.
 - Extraction temps live under `DATA_DIR/cache`; stale sidecar, embed, mux-probe, cache, and
   atomic state/settings temp files are cleaned at startup and before output writes.
-- Webhook, integration, and queue-change events (`state.events`, up to 100) are listed in
-  Queue → History with time, source, event type, what happened, and result; new events also
-  appear as transient status-bar notifications. Notifications are queued when more than
+- Webhook, integration, and queue-change events (`state.events`, up to 100 retained) are
+  listed in Queue → History with time, source, event type, what happened, and result;
+  `overview.events` returns all retained events (up to 100), so older Arr events remain
+  visible in history. New events also appear as transient status-bar notifications.
+  Notifications are queued when more than
   three are active and shown with a shrinking countdown bar and remaining seconds for
   `statusBar.notificationSeconds` (Settings → Status bar, 1–300 s, default 10 s). Bursts do
   not drop notifications, recent events on initial load within that window are shown, and
@@ -71,11 +81,21 @@ Scheduling rules:
   cover queued, started, requeued, updated, cancelling, done, failed, cancelled, skipped, and
   warning entries (translation warnings, quarantined suspicious sidecars, recovery failures).
   Done events and completed job details include translation warnings, and outbound Bazarr
-  `scan-disk` results appear as `kind: "integration"` events. History filters narrow the
-  view by category (`All history`, `All events`, `Webhooks`, `Integrations`, `Queue events`,
-  `Errors`, `Translation jobs`, `Context jobs`) and by the selected category's event type
-  or job status; `Errors` shows failed/error events and failed jobs, and options include
-  counts.
+  `scan-disk` results appear as `kind: "integration"` events. Library scan events use
+  `kind: "scan"` and notifications (such as `file-updated` and
+  `language-profile-changed`) use `kind: "notification"`; events may carry optional
+  `variant` and `target: { href }` fields for clickable status-bar/event links. History
+  filters narrow the view by category (`All history`, `All events`, `Arr events`,
+  `Webhooks`, `Integrations`, `Queue events`, `Disk scans`, `Notifications`, `Errors`,
+  `Translation jobs`, `Context jobs`) and by the selected category's event type or job
+  status; `Errors` shows failed/error events and failed jobs, and options include counts.
+  `Arr events` groups every event whose `source` is `sonarr`, `radarr`, or `bazarr`
+  regardless of `kind` (`webhook`, `integration` such as `monitor-sync` / `scan-disk`,
+  `scan`, `notification`) and its event type options/counts cover those Arr events;
+  queue, library, and app events are excluded. The **What happened** cell in event rows is
+  selectable text with its own **Copy** button; clicking or dragging inside that cell
+  never follows the row link, so messages can be copied without being redirected (clicking
+  other parts of a linked row still opens the title card).
 - Active job cards, completed/failed job rows, queue event rows tied to a job, and status
   bar rows with a job target are clickable (or Enter/Space when focused). They open the
   title card at the job target: translation jobs (including failed/active ones) scroll to
@@ -85,6 +105,34 @@ Scheduling rules:
   href }`; deleted titles have no target.
 - `progress.live` is cleared when a job finishes; active progress is persisted with
   debounced writes (700ms).
+
+### Status bar visibility
+
+Settings → Status bar provides category checkboxes (`statusBar.show`, all `true` by
+default) that hide matching rows in the bottom-right status bar without changing
+underlying jobs/events:
+
+| Key | Checkbox | Hides |
+| --- | --- | --- |
+| `jobs` | Active job & recovery progress | Active/running job rows and recovery rows. |
+| `scans` | Disk scans | Background scan and per-title rescan progress rows. |
+| `status` | Waiting / queued / idle status | Persistent waiting/queued/idle and backend-retry status rows. |
+| `webhooks` | Webhook events | Transient webhook acceptance/processing notifications (including Arr events with missing/`unknown` kind, which fall back to `webhooks`). |
+| `integrations` | Integration events | Transient integration notifications (e.g. Sonarr/Radarr `monitor-sync`, Bazarr `scan-disk`). |
+| `queue` | Queue events | Transient queue-change notifications (`queued`, `done`, pruned, etc.). |
+| `notifications` | App notifications | App/library notifications (`file-updated`, `language-profile-changed`, UI action/error). |
+
+Missing or invalid toggle values load as `true`; existing settings files migrate with all
+categories enabled. `statusBar.notificationSeconds` still controls how long transient
+rows remain visible when their category is enabled. Overview exposes the same settings in
+`overview.statusBar`.
+
+Sonarr, Radarr, and Bazarr events all appear as transient status-bar rows with their
+source label and event type (`Source · eventType`), subject to the category toggles above:
+`webhook` maps to `webhooks`, `integration` to `integrations`, `scan` to `scans`,
+`notification` to `notifications`, and missing/`unknown` kind on an Arr source falls back
+to `webhooks` rather than `queue`. Bursts are queued (up to three active rows, the rest
+pending) without dropping Arr events.
 
 ## Waiting for backends
 
@@ -102,11 +150,11 @@ priority order:
 
 ### Backend online check interval
 
-Setting: **Settings → Queue → Backend online check interval (seconds)**,
-`queue.backendCheckSeconds`:
+Setting: **Settings → Backends → Backend online check interval (seconds)**,
+`queue.backendCheckSeconds` (the settings key remains under `queue`):
 
-- Default **10 seconds**, allowed 5–300 seconds; legacy `queue.retrySeconds` migrates on
-  load.
+- Default **300 seconds**, allowed 5–300 seconds; legacy `queue.retrySeconds` migrates on
+  load (clamped 5–300, fallback 300).
 - While jobs are waiting, the timer invalidates pool health and re-runs resolution at this
   interval. New jobs trigger an immediate attempt when queued.
 - While idle, enabled backends are also probed sequentially on this interval (single-flight
@@ -177,7 +225,8 @@ Overview (`GET /api/overview`) polling every 1.5s drives:
 - active job cards with in-place progress/live updates;
 - queue badge, header backend status, waiting banner with next check time;
 - activity bar (bottom-right) up to 4 rows: active jobs/scan, state, subtask/phase, model,
-  progress, elapsed time, cancel controls;
+  progress, elapsed time, cancel controls, filtered by the `statusBar.show` category
+  toggles;
 - title detail active job progress and context job progress.
 
 ## Bulk queueing all missing translations
@@ -194,12 +243,77 @@ Overview (`GET /api/overview`) polling every 1.5s drives:
 - Both call `POST /api/queue/missing` (optionally `{ "titleId": "sonarr:101" }`). Response
   summary:
   `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned,
-  noSourceTrack, missing }`.
+  noSourceTrack, missing, unmonitored }`.
 - Unscanned files are skipped (run **Scan all files** / **Rescan title** first); existing
-  jobs are deduped or updated; manual queue/selection is respected. Toasts report queued,
-  already-queued, already-target, unscanned, no-source and missing counts.
+  jobs are deduped or updated; manual queue/selection is respected. These manual bulk
+  actions ignore the library monitor mode (including in `none` mode) and mark their jobs
+  `userQueued`, so they are protected from monitor-mode pruning until cancelled, a target
+  subtitle appears, or the file/title is deleted. They report `unmonitored: 0`;
+  monitored-only passes (used by **Requeue items**) skip ineligible files and count them
+  under `unmonitored`. Toasts report queued, already-queued, already-target, unscanned,
+  no-source and missing counts.
 - Bulk queueing only creates translation jobs; automatic context generation still follows
-  your queue settings (use **Generate context** or enable auto context on events/titles).
+  the **Auto context** setting (use **Generate context** or enable Auto context on
+  events/titles), limited to files eligible under the monitor mode.
+
+## Queue actions
+
+The Queue page provides maintenance actions in addition to **Queue missing
+translations**:
+
+- **Clear queue** (`POST /api/queue/clear`) — removes all active jobs (queued and
+  running, including manual and `userQueued` jobs). Queued jobs move to history with
+  state `cancelled` and reason `Queue cleared by user`; running jobs are cancelled via the
+  abort/cancel mechanism and settle in history. Returns `{ ok: true, cleared }`.
+- **Clear history** (`POST /api/queue/history/clear`) — clears the History sections:
+  completed/failed/cancelled/skipped job history (`state.history`) and the event feed
+  (`state.events`, including webhook, integration, queue, scan, and notification events).
+  The active queue, active/running jobs, titles, contexts, and saved settings are
+  untouched. No request body is required; persists immediately and returns
+  `{ ok: true, removedJobs, removedEvents }`.
+- **Requeue items** (`POST /api/queue/requeue`) — clears all active jobs with state
+  `skipped` and reason `Requeued for the current library monitor mode and language
+  profile`, then:
+  1. runs a monitored-only missing-translation pass honoring the current
+     `library.monitorMode` (ineligible files are counted under `unmonitored`), and
+  2. evaluates every title so auto context queues missing/stale context for eligible
+     seasons when the **Auto context** setting (`queue.autoContext`) is enabled.
+  
+  It persists state, kicks the worker, and returns `{ ok: true, cleared, titles, files,
+  queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing,
+  unmonitored }`. The Queue page toast reports the cleared count together with the
+  missing-translation summary (including `unmonitored`).
+
+Requeue is the recommended action after changing the language profile or the library
+monitor mode; changing the language profile records a `language-profile-changed`
+notification event and shows an inline requeue prompt in Settings → Language profile.
+**Queue missing translations** / per-title **Queue missing** remain manual and ignore the
+monitor mode; **Requeue items** honors it.
+
+## Disk scan events and status
+
+- **Scan all files** on the Titles page scans only unscanned files; **Rescan all files**
+  sends `POST /api/library/scan` with `{ "force": true }` to re-probe every file.
+- After each successfully scanned file, the background scan evaluates its title for that
+  file path so newly monitored (or newly scanned) eligible files are auto-queued for
+  translation according to `library.monitorMode`, and auto context is queued for their
+  season when `queue.autoContext` is enabled. Aborted/cancelled probes are not evaluated;
+  the worker is kicked when the scan loop completes. This also handles files imported by
+  Arr sync that start unscanned.
+- Background scans record `kind: "scan"`, `source: "library"` events: `scan-started`
+  (`File scan started — N file(s)`, with ` (force rescan)` for forced scans) when work
+  starts, then `scan-completed` (`File scan completed — done/total files`) or
+  `scan-cancelled` (`File scan cancelled — done/total files`, `ok: true`). No scan events
+  are recorded when there are no files to scan.
+- Per-title **Rescan title** records `title-scan-started`
+  (`Rescanning title files: <title>`), then `title-scan-completed`
+  (`Rescanned <title> — N file(s)`) or `title-scan-failed` with the error, with a
+  `target.href` to the title card.
+- `overview.libraryScan` includes `{ running, cancelling, cancelled, done, total, force,
+  titleScans }`, where `titleScans` lists active per-title rescans
+  (`[{ titleId, titleName, startedAt }]`). The bottom-right status bar and Queue tab show
+  scan/progress rows and notifications for scan start/completion/cancellation/failure
+  alongside job progress, not only a completion toast.
 
 ## Dynamic queue management
 
@@ -210,7 +324,21 @@ Arr/Bazarr updates actively trim/adapt the queue:
   translation.
 - Sonarr/Radarr title delete → remove all title jobs (translation + context); file delete
   → remove file jobs; rename → remove old-path jobs and queue/retain based on new path.
-- Arr API sync deletion → remove titles missing upstream and their queued jobs.
+- Arr API sync/delete → remove titles missing upstream and their queued jobs; periodic
+  Sonarr/Radarr monitor refresh (on `arr.checkIntervalSeconds`, alongside startup sync and
+  manual **Pull from Sonarr/Radarr**) reacts to monitored-state changes just like webhooks.
+- Monitored flag changes or library monitor mode changes → automatic translation/auto
+  context skip unmonitored files; active automatic translation jobs for unmonitored
+  files are removed (`File is not monitored`) while manual jobs and `userQueued` bulk jobs
+  stay protected until cancelled, a target subtitle arrives, or the file/title is
+  deleted. Newly eligible scanned files found during Arr sync are auto-queued (plus auto
+  context when enabled); newly eligible unscanned files are background-scanned first and
+  then queued. Each source sync that changed monitored state records one
+  `kind: "integration"` `monitor-sync` event (no event on unchanged polls).
+- Same-path media update/upgrade/redownload → old target-language sidecars are moved
+  aside to `.stale-<timestamp>[-n].bak`, active jobs for the path are removed (reason
+  `Media file was updated`; running job aborted), a `file-updated` notification is
+  recorded, the new media is probed, and a replacement is queued if eligible.
 - Track selection changes/file missing/manual context edit → adapt/remove affected jobs.
 - Worker also double-checks target sidecars before starting and after writing; target
   subtitles appearing mid-run cause the job to be skipped rather than duplicate output.
@@ -225,7 +353,7 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 | Backend fails mid-job (retryable/unavailable) | Backend cooldown; job requeued with reason; worker tries again/waits. |
 | Job-level translation/context error | Job finishes `failed` with message; history preserves error. |
 | User cancel | Queued job removed to history `cancelled`; running job aborted and settled. |
-| Pruned by Arr/Bazarr | Job moved to history `skipped` with reason; running aborted. |
+| Pruned by Arr/Bazarr, unmonitored automatic job, or media update | Job moved to history `skipped` with reason; running aborted. Manual and `userQueued` bulk jobs are not pruned by monitor reconciliation. |
 | Restart during running job | Persisted; next load requeues as `queued`, rechecks committed output/context and temp/sidecar integrity, then finishes or redoes the job; status bar shows the recovery state. |
 | Cancelled during extraction/write | Temp files are cleaned; a committed output/context is verified and finished properly, otherwise the job settles `cancelled` with no partial target. |
 | Bazarr scan-disk request fails | Recorded as a failed `bazarr` `scan-disk` integration event and logged; translation still succeeds. |

@@ -1,7 +1,7 @@
 // Queue page: active jobs (in-place progress updates) and history table.
 
 import {
-  h, clear, badge, formatDate, buildProgress, queueMissingSummary, toast,
+  h, clear, badge, formatDate, buildProgress, queueMissingSummary, toast, copyText,
   typeLabel, typeBadgeClass, stateLabel, stateBadgeClass, kindLabel,
 } from '../dom.js';
 import { api } from '../api.js';
@@ -12,18 +12,29 @@ let refs = null;
 const HISTORY_CATEGORIES = [
   ['all', 'All history'],
   ['events', 'All events'],
+  ['arr', 'Arr events'],
   ['webhook', 'Webhooks'],
   ['integration', 'Integrations'],
   ['queue', 'Queue events'],
+  ['scan', 'Disk scans'],
+  ['notification', 'Notifications'],
   ['errors', 'Errors'],
   ['translate', 'Translation jobs'],
   ['context', 'Context jobs'],
 ];
 
+function isArrEvent(event) {
+  return Boolean(event && (event.source === 'sonarr' || event.source === 'radarr' || event.source === 'bazarr'));
+}
+
 function eventKind(event) {
   if (!event) return 'webhook';
   if (event.kind === 'queue') return 'queue';
   if (event.kind === 'integration') return 'integration';
+  if (event.kind === 'scan') return 'scan';
+  if (event.kind === 'notification' || event.kind === 'notice') return 'notification';
+  if (event.source === 'library') return 'scan';
+  if (event.source === 'app') return 'notification';
   return 'webhook';
 }
 
@@ -48,7 +59,7 @@ function jobTargetHref(job) {
 function isInteractiveEvent(event) {
   const target = event && event.target;
   return Boolean(target && typeof target.closest === 'function'
-    && target.closest('a, button, input, select, textarea, label, summary'));
+    && target.closest('a, button, input, select, textarea, label, summary, [data-no-nav]'));
 }
 
 function makeNavigable(element, href, className) {
@@ -62,6 +73,8 @@ function makeNavigable(element, href, className) {
   };
   element.addEventListener('click', (event) => {
     if (isInteractiveEvent(event)) return;
+    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (selection && !selection.isCollapsed && String(selection).trim()) return;
     go();
   });
   element.addEventListener('keydown', (event) => {
@@ -101,10 +114,11 @@ function historyTypeOptions(category, events, history) {
     }
   } else {
     for (const event of events) {
-      const kind = eventKind(event);
-      if (category === 'webhook' && kind !== 'webhook') continue;
-      if (category === 'queue' && kind !== 'queue') continue;
-      if (category === 'integration' && kind !== 'integration') continue;
+      if (category === 'arr') {
+        if (!isArrEvent(event)) continue;
+      } else if (category !== 'events' && eventKind(event) !== category) {
+        continue;
+      }
       const value = eventTypeValue(event);
       add(value, event.eventType || '(none)');
     }
@@ -165,10 +179,13 @@ function filterHistory(events, history) {
     }
     return { visibleEvents, visibleJobs, category, type };
   }
-  if (category === 'all' || category === 'events' || category === 'webhook' || category === 'integration' || category === 'queue') {
+  if (category === 'all' || category === 'events' || category === 'arr' || category === 'webhook'
+    || category === 'integration' || category === 'queue' || category === 'scan' || category === 'notification') {
     visibleEvents = events.filter((event) => {
-      if (category === 'webhook' || category === 'integration' || category === 'queue') {
-        if (eventKind(event) !== category) return false;
+      if (category === 'arr') {
+        if (!isArrEvent(event)) return false;
+      } else if (category !== 'all' && category !== 'events' && eventKind(event) !== category) {
+        return false;
       }
       if (type !== 'all' && eventTypeValue(event) !== type) return false;
       return true;
@@ -214,6 +231,134 @@ export function renderQueueView(ctx) {
       }
     }
   });
+  let clearConfirmArmed = false;
+  let clearConfirmTimer = null;
+  let clearHistoryConfirmArmed = false;
+  let clearHistoryConfirmTimer = null;
+  const clearBtn = h('button', {
+    type: 'button', class: 'btn btn-danger', id: 'queue-clear-btn',
+    title: 'Cancel and remove all active queued and running jobs',
+  }, 'Clear queue');
+  const clearHistoryBtn = h('button', {
+    type: 'button', class: 'btn btn-danger', id: 'queue-clear-history-btn',
+    title: 'Clear completed job history and event history (active queue is not affected)',
+  }, 'Clear history');
+  const resetClearHistoryConfirm = () => {
+    clearHistoryConfirmArmed = false;
+    clearTimeout(clearHistoryConfirmTimer);
+    clearHistoryConfirmTimer = null;
+    if (clearHistoryBtn.isConnected && !clearHistoryBtn.disabled) clearHistoryBtn.textContent = 'Clear history';
+  };
+  clearHistoryBtn.addEventListener('click', async () => {
+    if (clearHistoryBtn.disabled) return;
+    if (!clearHistoryConfirmArmed) {
+      resetClearConfirm();
+      clearHistoryConfirmArmed = true;
+      clearHistoryBtn.textContent = 'Confirm clear history';
+      clearTimeout(clearHistoryConfirmTimer);
+      clearHistoryConfirmTimer = setTimeout(() => {
+        resetClearHistoryConfirm();
+      }, 5000);
+      return;
+    }
+    clearTimeout(clearHistoryConfirmTimer);
+    clearHistoryConfirmTimer = null;
+    clearHistoryConfirmArmed = false;
+    clearHistoryBtn.disabled = true;
+    clearHistoryBtn.textContent = 'Clearing…';
+    try {
+      const result = await api('/api/queue/history/clear', { method: 'POST', body: {} });
+      const removedJobs = Number(result?.removedJobs || 0);
+      const removedEvents = Number(result?.removedEvents || 0);
+      const total = removedJobs + removedEvents;
+      if (total > 0) {
+        toast(
+          `Cleared ${total} history item${total === 1 ? '' : 's'} (${removedJobs} job${removedJobs === 1 ? '' : 's'}, ${removedEvents} event${removedEvents === 1 ? '' : 's'})`,
+          'success',
+        );
+      } else {
+        toast('History is already empty', 'info');
+      }
+      if (refs) {
+        refs.historyCategory = 'all';
+        refs.historyType = 'all';
+        refs.historyFiltersSig = null;
+        refs.historySig = null;
+      }
+      await ctx.refreshOverview();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (clearHistoryBtn.isConnected) {
+        clearHistoryBtn.disabled = false;
+        clearHistoryBtn.textContent = 'Clear history';
+      }
+    }
+  });
+  const resetClearConfirm = () => {
+    clearConfirmArmed = false;
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+    if (clearBtn.isConnected && !clearBtn.disabled) clearBtn.textContent = 'Clear queue';
+  };
+  clearBtn.addEventListener('click', async () => {
+    if (clearBtn.disabled) return;
+    if (!clearConfirmArmed) {
+      resetClearHistoryConfirm();
+      clearConfirmArmed = true;
+      clearBtn.textContent = 'Confirm clear queue';
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = setTimeout(() => {
+        resetClearConfirm();
+      }, 5000);
+      return;
+    }
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+    clearConfirmArmed = false;
+    clearBtn.disabled = true;
+    clearBtn.textContent = 'Clearing…';
+    try {
+      const result = await api('/api/queue/clear', { method: 'POST', body: {} });
+      const cleared = Number(result?.cleared || 0);
+      toast(`Cleared ${cleared} active job${cleared === 1 ? '' : 's'}`, cleared > 0 ? 'success' : 'info');
+      await ctx.refreshOverview();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (clearBtn.isConnected) {
+        clearBtn.disabled = false;
+        clearBtn.textContent = 'Clear queue';
+      }
+    }
+  });
+
+  const requeueBtn = h('button', {
+    type: 'button', class: 'btn', id: 'queue-requeue-btn',
+    title: 'Requeue items according to the library monitor mode setting and current language profile — clears active jobs and queues missing translations for monitored library items',
+    'aria-label': 'Requeue items according to the library monitor mode setting and current language profile',
+  }, 'Requeue items (monitor mode & profile)');
+  requeueBtn.addEventListener('click', async () => {
+    if (requeueBtn.disabled) return;
+    requeueBtn.disabled = true;
+    requeueBtn.textContent = 'Requeueing…';
+    try {
+      const result = await api('/api/queue/requeue', { method: 'POST', body: {} });
+      const summary = queueMissingSummary(result);
+      const cleared = Number(result?.cleared || 0);
+      const parts = [`Cleared ${cleared} active job${cleared === 1 ? '' : 's'}`, summary.text];
+      toast(parts.join(' · '), summary.variant);
+      await ctx.refreshOverview();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (requeueBtn.isConnected) {
+        requeueBtn.disabled = false;
+        requeueBtn.textContent = 'Requeue items (monitor mode & profile)';
+      }
+    }
+  });
+
   const refreshBtn = h('button', {
     type: 'button', class: 'btn', id: 'queue-refresh-btn',
     onclick: async () => {
@@ -264,7 +409,7 @@ export function renderQueueView(ctx) {
       h('div', null,
         h('h1', null, 'Queue'),
         h('p', { class: 'subtitle' }, 'Active translation, context, and file scan tasks, plus recent history.')),
-      h('div', { class: 'actions' }, queueMissingBtn, refreshBtn)),
+      h('div', { class: 'actions' }, queueMissingBtn, requeueBtn, clearBtn, clearHistoryBtn, refreshBtn)),
     h('section', { class: 'form-section' }, h('h2', null, 'Active jobs'), scanHost, activeHost),
     h('section', { class: 'form-section' }, h('h2', null, 'History'),
       historyFiltersHost, historyHost)));
@@ -328,12 +473,44 @@ function buildScanTaskCard(scan) {
           h('span', null, 'Library files')),
         h('div', { class: 'badge-row' }, badge(cancelling ? 'Cancelling' : 'Running', 'badge-running')),
         h('div', { class: 'job-details' },
-          h('span', null, 'Fast ffprobe + sidecar scan for all unscanned media files'))),
+          h('span', null, scan.force
+            ? 'Force rescan — ffprobe + sidecar scan for all media files'
+            : 'Fast ffprobe + sidecar scan for all unscanned media files'))),
       h('div', { class: 'actions' }, cancelBtn)),
     h('div', { class: 'job-card-progress' },
       h('div', { class: 'job-progress' },
         barWrap,
         h('div', { class: 'progress-meta' }, metaBits.join(' · ')))));
+}
+
+function buildTitleScanCard(titleScan) {
+  const titleId = titleScan && titleScan.titleId != null ? String(titleScan.titleId) : '';
+  const titleName = (titleScan && titleScan.titleName) || 'Rescanning title';
+  const barWrap = h('div', {
+    class: 'progress indeterminate',
+    role: 'progressbar',
+    'aria-valuemin': '0',
+    'aria-valuemax': '100',
+    'aria-label': `Title rescan progress: ${titleName}`,
+  }, h('div', { class: 'progress-bar' }));
+  const card = h('article', {
+    class: 'card job-card scan-card title-scan-card',
+    dataset: { jobId: `title-scan:${titleId}` },
+  },
+  h('div', { class: 'job-head' },
+    h('div', { class: 'job-head-main' },
+      h('div', { class: 'job-title' },
+        badge('Title rescan', 'badge-info'),
+        h('span', null, titleName)),
+      h('div', { class: 'badge-row' }, badge('Scanning', 'badge-running')),
+      h('div', { class: 'job-details' },
+        h('span', null, 'Rescanning title files and probing subtitle tracks')))),
+  h('div', { class: 'job-card-progress' },
+    h('div', { class: 'job-progress' },
+      barWrap,
+      h('div', { class: 'progress-meta' }, 'Rescanning title files and probing subtitle tracks'))));
+  if (titleId) makeNavigable(card, `#/titles/${encodeURIComponent(titleId)}`, 'job-card-link');
+  return card;
 }
 
 function usedContextText(job) {
@@ -411,20 +588,32 @@ function updateQueueView() {
   const history = Array.isArray(overview.history) ? overview.history : [];
   const scan = overview.libraryScan || { running: false, cancelling: false, done: 0, total: 0 };
   const scanRunning = Boolean(scan.running);
+  const titleScans = Array.isArray(scan.titleScans) ? scan.titleScans : [];
   const scanSig = JSON.stringify({
     running: scanRunning,
     cancelling: Boolean(scan.cancelling),
     done: scan.done,
     total: scan.total,
+    force: Boolean(scan.force),
+    titleScans: titleScans.map((entry) => ({
+      titleId: entry && entry.titleId != null ? String(entry.titleId) : '',
+      titleName: entry && entry.titleName ? entry.titleName : '',
+    })),
   });
   if (scanSig !== refs.scanSig) {
     refs.scanSig = scanSig;
     clear(refs.scanHost);
     if (scanRunning) refs.scanHost.appendChild(buildScanTaskCard(scan));
+    for (const titleScan of titleScans) {
+      refs.scanHost.appendChild(buildTitleScanCard(titleScan));
+    }
   }
 
   // Active jobs: rebuild only when structure changes; update progress in place.
-  const activeSig = JSON.stringify({ scanRunning, jobs: activeJobs.map((job) => ({
+  const activeSig = JSON.stringify({
+    scanRunning,
+    titleScans: titleScans.map((entry) => (entry && entry.titleId != null ? String(entry.titleId) : '')),
+    jobs: activeJobs.map((job) => ({
     id: job.id, type: job.type, state: job.state, titleId: job.titleId, titleName: job.titleName,
     kind: job.kind, episodeLabel: job.episodeLabel, seasonNumber: job.seasonNumber, seasonLabel: job.seasonLabel,
     filePath: job.filePath, trackLabel: job.trackLabel,
@@ -440,7 +629,7 @@ function updateQueueView() {
     clear(refs.activeHost);
     refs.jobRefs = new Map();
     if (activeJobs.length === 0) {
-      if (!scanRunning) {
+      if (!scanRunning && titleScans.length === 0) {
         refs.activeHost.appendChild(h('div', { class: 'card empty-state' }, h('p', null, 'No active jobs.')));
       }
     } else {
@@ -476,18 +665,40 @@ function updateQueueView() {
   if (visibleEvents.length > 0) {
     const sourceLabel = (source) => ({
       sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue',
+      library: 'Library', app: 'App',
     }[source] || source || '—');
     const eventRows = visibleEvents.map((event) => {
       const ok = event.ok !== false;
+      const notification = event.kind === 'notification' || event.kind === 'notice';
+      const variant = event.variant || (ok ? 'success' : 'error');
+      const isError = !ok || (notification && variant === 'error');
+      const resultLabel = notification
+        ? (isError ? 'Error' : (variant === 'success' ? 'Success' : 'Notice'))
+        : (isError ? 'Error' : 'OK');
       const result = h('td', { class: 'nowrap' });
-      result.appendChild(badge(ok ? 'OK' : 'Error', ok ? 'badge-success' : 'badge-danger'));
+      result.appendChild(badge(resultLabel, isError ? 'badge-danger' : 'badge-success'));
       if (event.error) result.appendChild(h('div', { class: 'small form-error' }, event.error));
       const href = event.target && event.target.href ? event.target.href : null;
+      const summaryText = event.summary || '—';
+      const copyBtn = event.summary
+        ? h('button', {
+            type: 'button', class: 'btn btn-sm copy-message-btn', 'data-no-nav': 'true',
+            title: 'Copy message', 'aria-label': 'Copy what happened message',
+            onclick: (clickEvent) => {
+              clickEvent.stopPropagation();
+              copyText(summaryText);
+            },
+          }, 'Copy')
+        : null;
+      const summaryCell = h('td', { class: 'details history-message-cell', 'data-no-nav': 'true' },
+        h('div', { class: 'history-message-row' },
+          h('span', { class: 'history-message' }, summaryText),
+          copyBtn));
       const row = h('tr', null,
         h('td', { class: 'nowrap' }, formatDate(event.at)),
         h('td', { class: 'nowrap' }, badge(sourceLabel(event.source), event.kind === 'queue' ? 'badge-muted' : 'badge-info')),
         h('td', { class: 'nowrap' }, event.eventType || '—'),
-        h('td', { class: 'details' }, event.summary || '—'),
+        summaryCell,
         result);
       return makeNavigable(row, href, 'history-row-link');
     });
@@ -495,7 +706,7 @@ function updateQueueView() {
       h('thead', null, h('tr', null,
         ['Time', 'Source', 'Event', 'What happened', 'Result'].map((label) => h('th', { scope: 'col' }, label)))),
       h('tbody', null, eventRows));
-    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Webhooks, integrations & queue events'));
+    refs.historyHost.appendChild(h('h3', { class: 'history-subhead' }, 'Events'));
     refs.historyHost.appendChild(h('div', { class: 'table-wrap' }, eventsTable));
   }
   if (visibleJobs.length > 0) {

@@ -73,8 +73,23 @@ export function ensureDraftShape() {
   if (!Number.isFinite(Number(draft.preview.lines))) draft.preview.lines = 100;
   if (!draft.statusBar || typeof draft.statusBar !== 'object') draft.statusBar = { notificationSeconds: 10 };
   if (!Number.isFinite(Number(draft.statusBar.notificationSeconds))) draft.statusBar.notificationSeconds = 10;
-  if (!draft.queue) draft.queue = { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 10 };
-  if (draft.queue.backendCheckSeconds == null) draft.queue.backendCheckSeconds = 10;
+  if (!draft.statusBar.show || typeof draft.statusBar.show !== 'object') draft.statusBar.show = {};
+  for (const key of ['jobs', 'scans', 'status', 'webhooks', 'integrations', 'queue', 'notifications']) {
+    if (typeof draft.statusBar.show[key] !== 'boolean') draft.statusBar.show[key] = true;
+  }
+  if (!draft.queue || typeof draft.queue !== 'object') {
+    draft.queue = { autoContext: false, concurrency: 1, backendCheckSeconds: 300 };
+  }
+  if (typeof draft.queue.autoContext !== 'boolean') draft.queue.autoContext = false;
+  if (draft.queue.concurrency === undefined || draft.queue.concurrency === null) draft.queue.concurrency = 1;
+  if (draft.queue.backendCheckSeconds === undefined || draft.queue.backendCheckSeconds === null) {
+    draft.queue.backendCheckSeconds = 300;
+  } else {
+    const backendCheckSeconds = Number(draft.queue.backendCheckSeconds);
+    draft.queue.backendCheckSeconds = Number.isFinite(backendCheckSeconds)
+      ? Math.max(5, Math.min(300, Math.round(backendCheckSeconds)))
+      : 300;
+  }
   if (!draft.context || typeof draft.context !== 'object') {
     draft.context = {
       temperature: 0.2, topP: null, topK: null, presencePenalty: null,
@@ -101,6 +116,10 @@ export function ensureDraftShape() {
     }
     if (draft.arr[source].url === undefined) draft.arr[source].url = null;
     if (draft.arr[source].hasApiKey === undefined) draft.arr[source].hasApiKey = false;
+  }
+  if (!draft.library || typeof draft.library !== 'object') draft.library = { monitorMode: 'monitored' };
+  if (!['monitored', 'all', 'none'].includes(draft.library.monitorMode)) {
+    draft.library.monitorMode = 'monitored';
   }
   if (!Array.isArray(draft.languages)) draft.languages = [];
   return draft;

@@ -157,7 +157,7 @@ Verify the workflow (`gh run list --workflow "Release Container"`) and test pull
 | Symptom | Checks |
 | --- | --- |
 | Container unhealthy / UI unreachable | `docker ps`, logs, `curl http://host:5760/api/health`; ffmpeg/ffprobe must resolve in image. |
-| Jobs stuck queued/waiting | Header backend status; backend URL reachable from container; model loaded; **Settings → Queue → Backend online check interval**; check `worker.nextRetryAt`. |
+| Jobs stuck queued/waiting | Header backend status; backend URL reachable from container; model loaded; **Settings → Backends → Backend online check interval**; check `worker.nextRetryAt`. |
 | Translation very slow | Use `system` context mode, thinking off; apply Gemma 4 preset if applicable; check backend `n_ctx`/VRAM/GPU offload; increase `maxLines` cautiously. The app batches across scene gaps in system/none modes. |
 | Bazarr notification cannot prune queue | Bazarr template must send real paths (not literal `{bazarr_*}` placeholders); configure path mappings if host paths differ; inspect `state.events` for `path not found`. |
 | Arr webhooks rejected | Check webhook URL token from Settings → Connections matches source; tokens are separate from Arr API keys; regenerating invalidates old URL. |

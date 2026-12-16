@@ -48,6 +48,10 @@ credentials; use **Settings → Account** or reset the data directory.
   video.
 - **Track preview lines** — number of lines requested by the UI track preview (default
   100; `0` means all; bounded to 100,000).
+- Saving a changed language profile records a `language-profile-changed` notification
+  event and shows an inline **Requeue items** prompt in Settings → Language profile so
+  existing work can be requeued for the new target language/profile (see
+  [Queue actions](queue-and-backends.md#queue-actions)).
 
 ### Backends
 
@@ -114,22 +118,39 @@ Small **?** badges next to Context mode, History lines, Max lines per request an
 JSON explain these settings on hover/keyboard focus. The System prompt editor includes a
 plain-language placeholder guide and a **How to edit the system prompt** expandable note.
 
+**Backend online check interval** (UI: **Settings → Backends → Backend online check
+interval (seconds)**, setting key `queue.backendCheckSeconds`) — 5–300 seconds, default
+**300 seconds**. Used both for background idle backend availability probes and for
+re-probing when all backends are unavailable and jobs are waiting; waiting jobs resume
+automatically when a backend comes online. New queued jobs are tried immediately.
+Legacy `retrySeconds` values migrate on load (clamped 5–300, fallback 300). The setting
+key stays under `queue` in `settings.json` even though it is edited on the Backends tab.
+
 ### Queue
 
-- **Auto translate** — automatically queue translation for missing target-language
-  subtitles on title/file events and scans (when enabled).
-- **Auto context** — automatically queue context/glossary generation for every title and
-  season that needs translation and lacks a saved profile for the **current target
-  language** (no profile, `profile.targetLang` missing, or it differs from
-  `languageProfile.targetLang`). Runs on title/file events and scans, startup
-  reconciliation, and when the target language changes or auto context is enabled.
-  Movies/unseasoned titles use the title-wide `default` profile.
+Automatic translation queueing has no separate toggle: it follows the
+[library monitor mode](#connections) (`monitored`/`all` queue automatic work for eligible
+items; `none` is manual-only). **Auto context** remains its own setting and still respects
+monitor-mode eligibility.
+
+- **Auto context** (`queue.autoContext`) — automatically queue context/glossary
+  generation for every title and season that needs translation and lacks a saved profile
+  for the **current target language** (no profile, `profile.targetLang` missing, or it
+  differs from `languageProfile.targetLang`). Runs on title/file events, Arr sync and
+  scans, startup reconciliation, and when the target language changes or auto context is
+  enabled. Movies/unseasoned titles use the title-wide `default` profile. Seasons whose
+  files are all excluded by the library monitor mode are not queued by auto context;
+  manual context generation still works.
+- **Queue actions** — **Clear queue** removes all active jobs; **Clear history** clears
+  completed job history and the event feed while leaving the active queue, titles, and
+  contexts untouched; **Requeue items** clears active jobs and queues missing translations
+  for the current library monitor mode and current language profile (including an
+  auto-context sweep when Auto context is enabled). Manual **Queue missing translations**
+  / per-file queueing still work in `none` mode, and those manual bulk jobs
+  (`userQueued`) are protected from monitor-mode pruning until cancelled, a target
+  subtitle appears, or the file/title is deleted. See
+  [Queue actions](queue-and-backends.md#queue-actions).
 - **Concurrency** — fixed at `1`: one LLM job/request at a time.
-- **Backend online check interval** — `queue.backendCheckSeconds`, 5–300 seconds, default
-  **10 seconds**. Used both for background idle backend availability probes and for
-  re-probing when all backends are unavailable and jobs are waiting; waiting jobs resume
-  automatically when a backend comes online. New queued jobs are tried immediately.
-  Legacy `retrySeconds` values migrate on load.
 
 ### Status bar
 
@@ -139,8 +160,24 @@ plain-language placeholder guide and a **How to edit the system prompt** expanda
   warnings, and UI action/error notifications. Each notification row shows a shrinking
   countdown bar and remaining seconds; bursts queue behind the visible rows instead of
   being dropped, and recent events already in the overview when the page loads within this
-  duration are shown too. Persistent progress/status rows (running job, library scan,
-  recovery, waiting/queued/idle states) are not affected by this setting.
+  duration are shown too. Persistent progress/status rows (running job, background file
+  scan, per-title rescan, recovery, waiting/queued/idle states) are not affected by this
+  duration setting. Scan start/completion/cancellation/failure events also feed the
+  bottom-right status bar and Queue tab indicators.
+- **Visibility toggles** (`statusBar.show`) — each defaults to `true`; turning one off
+  hides that category in the bottom-right status bar (underlying events/jobs still exist
+  and the duration setting still applies to transient notifications):
+  - `jobs` — **Active job & recovery progress**
+  - `scans` — **Disk scans** (background and per-title scans)
+  - `status` — **Waiting / queued / idle status**
+  - `webhooks` — **Webhook events**
+  - `integrations` — **Integration events** (e.g. Bazarr `scan-disk`)
+  - `queue` — **Queue events**
+  - `notifications` — **App notifications** (e.g. `file-updated`,
+    `language-profile-changed`, UI action/error notifications)
+  
+  Missing or invalid values load as `true`; existing settings files migrate with all
+  categories enabled.
 
 ### Metadata sources
 
@@ -171,6 +208,37 @@ Test limited to once per 5 s per provider.
 
 ### Connections
 
+- **Library monitor mode** (`library.monitorMode`, select `arr-monitor-mode` in
+  Settings → Connections, saved by `arr-monitor-mode-save`) — controls which
+  Sonarr/Radarr items are eligible for automatic work. This replaces the former
+  **Auto translate** toggle: automatic translation queueing now relies solely on this
+  setting, while **Auto context** remains its own setting and also respects monitor-mode
+  eligibility:
+  - `monitored` (**Only items monitored in Sonarr/Radarr (default)**) — only titles and
+    files marked monitored in Sonarr/Radarr are auto-queued. A title or file explicitly
+    marked unmonitored is excluded; a missing/unknown monitored flag is treated as
+    monitored for backward compatibility.
+  - `all` (**All items in Sonarr/Radarr**) — every title/file is eligible regardless of
+    the monitored flags.
+  - `none` (**None — manual queueing only**) — automatic translation/auto context do not
+    queue, and automatic active jobs for unmonitored work are pruned. Manual actions
+    (per-file manual track queueing, **Queue missing translations**, title **Queue
+    missing**, **Queue selected**, explicit context generation) still work in `none` mode.
+  
+  Webhooks and API sync carry `monitored` flags from Sonarr/Radarr. When a file or title
+  becomes ineligible, automatic active translation jobs for its files are pruned (`File
+  is not monitored`) while manual jobs and user-queued bulk jobs (`userQueued`) are
+  protected from monitor-mode pruning until cancelled, a target subtitle appears, or the
+  file/title is deleted. When an item becomes newly monitored/eligible, scanned files are
+  auto-queued for translation (and auto context when enabled); unscanned files are
+  fast-scanned first and then queued. Saving a new monitor mode reconciles all titles.
+  `POST /api/queue/requeue` and the Queue page **Requeue items** honor the current mode
+  and language profile. Automatic work also reacts to file updates/upgrades/redownloads
+  and monitoring changes in both Sonarr and Radarr.
+  While a Sonarr/Radarr API connection is configured, monitored-state changes are also
+  detected periodically by syncing with both apps on `arr.checkIntervalSeconds` (the same
+  interval as Arr health checks; no extra setting; `0` disables). Each sync that changes
+  monitored state records a `monitor-sync` integration event.
 - **Sonarr/Radarr/Bazarr API connections** — URL + API key used for library sync
   (Sonarr/Radarr) and Bazarr `scan-disk` notifications; keys are stored separately from
   webhook tokens.
@@ -186,6 +254,11 @@ Test limited to once per 5 s per provider.
   Background checks use `arr.checkIntervalSeconds` (default `300`, `0` disables, clamped
   `60–86400`) with the same anti-spam guards as metadata monitoring (single-flight,
   sequential 150 ms gap, jitter, failure backoff up to 24 h, manual Test cooldown 5 s).
+  The same interval also schedules the periodic Sonarr/Radarr library monitor refresh
+  when a Sonarr/Radarr URL + API key is configured (`0` disables it; it does not run
+  without a configured connection). Startup sync, manual **Pull from Sonarr/Radarr**, and
+  the periodic refresh all prune automatic work for newly unmonitored items, auto-queue
+  newly eligible scanned files, and fast-scan newly eligible unscanned files first.
 - **Bazarr API test** — `POST /api/bazarr/test` also validates URL/key with
   `GET /api/series?start=0&length=1` and returns `{ ok, total, error }` (kept for
   compatibility).
@@ -211,12 +284,23 @@ Defaults (normalized on load/save):
   },
   "output": { "format": "ass" },
   "preview": { "lines": 100 },
-  "statusBar": { "notificationSeconds": 10 },
+  "library": { "monitorMode": "monitored" },
+  "statusBar": {
+    "notificationSeconds": 10,
+    "show": {
+      "jobs": true,
+      "scans": true,
+      "status": true,
+      "webhooks": true,
+      "integrations": true,
+      "queue": true,
+      "notifications": true
+    }
+  },
   "queue": {
-    "autoTranslate": true,
     "autoContext": true,
     "concurrency": 1,
-    "backendCheckSeconds": 10
+    "backendCheckSeconds": 300
   },
   "context": {
     "temperature": 0.2,
@@ -248,7 +332,11 @@ Normalization rules include:
 
 - Language codes uppercase; source languages de-duplicated and never equal to target.
 - Output format allowed `ass` or `srt`; preview lines clamped 0–100,000; status bar
-  notification duration clamped 1–300 seconds (default 10).
+  notification duration clamped 1–300 seconds (default 10); `statusBar.show` categories
+  (`jobs`, `scans`, `status`, `webhooks`, `integrations`, `queue`, `notifications`) are
+  booleans defaulting to `true` when missing/invalid.
+- Library monitor mode allowed `monitored`, `all`, or `none`; unknown/invalid values
+  normalize to `monitored`.
 - Queue concurrency always 1; backend check interval clamped 5–300 seconds.
 - Availability check intervals (`metadata.checkIntervalSeconds` and
   `arr.checkIntervalSeconds`) default to 300 seconds; `0` disables background checks;

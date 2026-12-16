@@ -158,6 +158,23 @@
   font-size: 0.82rem;
 }
 
+.checkbox-column {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.lp-requeue-notice {
+  gap: 10px;
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
+.lp-requeue-notice p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
 /* Language profile */
 
 .lang-list {

@@ -54,7 +54,7 @@ function trackLabel(track) {
 function isBackendUnavailableError(error) {
   if (!error) return false;
   if (error.retryableBackend === true) return true;
-  if (error.name === 'OpenAICompatibleError' && (error.retryable === true || error.status == null)) return true;
+  if (error.name === 'OpenAICompatibleError') return error.retryable === true;
   const message = String(error.message ?? '');
   return /Cannot reach|request timed out|fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|socket hang up|network/i.test(message);
 }

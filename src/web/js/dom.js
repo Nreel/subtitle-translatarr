@@ -210,6 +210,7 @@ export function queueMissingSummary(result) {
   if (result?.alreadyQueued) parts.push(`${result.alreadyQueued} already queued`);
   if (result?.alreadyTarget) parts.push(`${result.alreadyTarget} already have target subs`);
   if (result?.unscanned) parts.push(`${result.unscanned} unscanned skipped`);
+  if (result?.unmonitored) parts.push(`${result.unmonitored} unmonitored skipped`);
   if (result?.noSourceTrack) parts.push(`${result.noSourceTrack} without source track skipped`);
   if (result?.missing) parts.push(`${result.missing} missing file${result.missing === 1 ? '' : 's'} skipped`);
   return { text: parts.join(' · '), variant: queued > 0 ? 'success' : 'info' };

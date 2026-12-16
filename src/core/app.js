@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { SettingsStore } = require('./config');
+const { SettingsStore, normalizeLanguageProfile } = require('./config');
 const { StateStore } = require('./state');
 const { Queue } = require('./queue');
 const { BackendPool, probeBackend, normalizeBackend } = require('./backends');
@@ -83,6 +83,13 @@ class App {
     this.backendHealthNextAt = null;
     this.backendHealthRunning = false;
     this.backendHealthClosed = false;
+    this.arrMonitorSyncTimer = null;
+    this.arrMonitorSyncNextAt = null;
+    this.arrMonitorSyncRunning = false;
+    this.arrMonitorSyncClosed = false;
+    this.arrMonitorSyncPromise = null;
+    this.arrMonitorSyncToken = null;
+    this.arrSyncInFlight = null;
     this.scanRunning = false;
     this.scanPending = false;
     this.scanClosed = false;
@@ -100,6 +107,7 @@ class App {
     this.previewChain = Promise.resolve();
     this.pendingBazarr = new Set();
     this.bazarrScans = new Map();
+    this.titleScans = new Map();
     this.queue = new Queue({
       state: this.state,
       nextId: (prefix) => this.stateStore.nextId(prefix),
@@ -119,6 +127,7 @@ class App {
       logger: this.logger,
       persistNow: () => this.persistNow(),
       kick,
+      recordEvent: (event) => this.recordEvent(event),
       cacheDir: this.loader.cacheDir,
     });
     this.queue.onRunningCancel = (job) => this.worker?.abortJob(job.id);
@@ -284,6 +293,67 @@ class App {
     }
   }
 
+  arrSyncConfigured() {
+    return ['sonarr', 'radarr'].some((source) => {
+      const connection = this.settings.getArrConnection(source);
+      return Boolean(connection.url && connection.apiKey);
+    });
+  }
+
+  clearArrMonitorSyncTimer() {
+    if (this.arrMonitorSyncTimer) {
+      clearTimeout(this.arrMonitorSyncTimer);
+      this.arrMonitorSyncTimer = null;
+    }
+    this.arrMonitorSyncNextAt = null;
+  }
+
+  restartArrMonitorSync(initial = false) {
+    this.clearArrMonitorSyncTimer();
+    this.scheduleArrMonitorSync(initial);
+  }
+
+  scheduleArrMonitorSync(initial = false) {
+    this.clearArrMonitorSyncTimer();
+    if (this.arrMonitorSyncClosed) return;
+    const intervalSeconds = this.settings.getArrCheckIntervalSeconds();
+    if (intervalSeconds <= 0) return;
+    if (!this.arrSyncConfigured()) return;
+    const delay = intervalSeconds * 1000;
+    this.arrMonitorSyncNextAt = Date.now() + delay;
+    this.arrMonitorSyncTimer = setTimeout(() => {
+      this.arrMonitorSyncTimer = null;
+      this.arrMonitorSyncNextAt = null;
+      this.runArrMonitorSync()
+        .catch((error) => this.logger.warn?.(`arr monitor sync failed: ${errorText(error)}`))
+        .finally(() => { this.scheduleArrMonitorSync(false); });
+    }, delay);
+    if (typeof this.arrMonitorSyncTimer.unref === 'function') this.arrMonitorSyncTimer.unref();
+  }
+
+  async runArrMonitorSync() {
+    if (this.arrMonitorSyncClosed) return null;
+    if (this.arrMonitorSyncRunning) return this.arrMonitorSyncPromise ?? null;
+    if (this.settings.getArrCheckIntervalSeconds() <= 0) return null;
+    if (!this.arrSyncConfigured()) return null;
+    this.arrMonitorSyncRunning = true;
+    const token = {};
+    this.arrMonitorSyncToken = token;
+    const run = (async () => {
+      try {
+        return await this.syncArr({ silent: true });
+      } finally {
+        this.arrMonitorSyncRunning = false;
+        if (this.arrMonitorSyncToken === token) {
+          this.arrMonitorSyncToken = null;
+          this.arrMonitorSyncPromise = null;
+        }
+      }
+    })();
+    if (this.arrMonitorSyncToken === token) this.arrMonitorSyncPromise = run;
+    return run;
+  }
+
   async testMetadataProvider(providerId, credentialsOverride = null) {
     const provider = getProvider(providerId);
     if (!provider) throw httpError(404, 'Unknown metadata provider');
@@ -328,8 +398,10 @@ class App {
     this.worker.closed = false;
     this.scanClosed = false;
     this.backendHealthClosed = false;
+    this.arrMonitorSyncClosed = false;
     this.metadataMonitor.start();
     this.arrMonitor.start();
+    this.restartArrMonitorSync();
     this.restartBackendHealthMonitor(true);
     this.cleanupStaleTempFiles();
     const queueSettings = this.settings.getQueueSettings();
@@ -341,11 +413,7 @@ class App {
     }
     this.persistNow();
     this.worker.kick();
-    const arrConfigured = ['sonarr', 'radarr'].some((source) => {
-      const connection = this.settings.getArrConnection(source);
-      return Boolean(connection.url && connection.apiKey);
-    });
-    if (arrConfigured) {
+    if (this.arrSyncConfigured()) {
       this.syncArr({ silent: true }).catch((error) => {
         this.logger.warn?.(`startup title sync failed: ${error.message}`);
       });
@@ -460,6 +528,17 @@ class App {
       };
       return 0;
     }
+    try {
+      this.recordEvent({
+        kind: 'scan',
+        source: 'library',
+        eventType: 'scan-started',
+        summary: `File scan started — ${tasks.length} file(s)${force ? ' (force rescan)' : ''}`,
+        ok: true,
+      });
+    } catch {
+      // Event history is diagnostic; never block a scan.
+    }
     let cursor = 0;
     let processed = 0;
     const setProgress = (extra = {}) => {
@@ -499,6 +578,16 @@ class App {
         }
         try {
           await this.library.scanFileFast(title, file, { force, signal });
+          const latestTitle = this.state.titles[titleId];
+          const latestFile = latestTitle?.files?.[fileId];
+          if (latestTitle && latestFile && !signal?.aborted) {
+            this.library.evaluateTitle(latestTitle, {
+              kick: false,
+              autoQueue: true,
+              autoQueuePaths: new Set([latestFile.path]),
+              autoContextQueue: true,
+            });
+          }
           // A completed file is durable even if cancellation arrived in the
           // same tick; count it so progress matches stored state exactly.
           processed += 1;
@@ -538,7 +627,19 @@ class App {
         force,
       };
     }
+    try {
+      this.recordEvent({
+        kind: 'scan',
+        source: 'library',
+        eventType: wasCancelled ? 'scan-cancelled' : 'scan-completed',
+        summary: `${wasCancelled ? 'File scan cancelled' : 'File scan completed'} — ${processed}/${tasks.length} files`,
+        ok: true,
+      });
+    } catch {
+      // Event history is diagnostic; never block a scan.
+    }
     this.persistNow();
+    this.worker.kick();
     return processed;
   }
 
@@ -677,8 +778,21 @@ class App {
   /**
    * Pull title metadata from configured Sonarr/Radarr APIs. Existing titles
    * keep their files/context; new titles are added to the library list.
+   * Calls are serialized so periodic monitor syncing never overlaps a manual
+   * Pull or startup sync.
    */
-  async syncArr({ sources = null, silent = false } = {}) {
+  async syncArr(options = {}) {
+    if (this.arrSyncInFlight) return this.arrSyncInFlight;
+    const run = this.performSyncArr(options);
+    this.arrSyncInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.arrSyncInFlight === run) this.arrSyncInFlight = null;
+    }
+  }
+
+  async performSyncArr({ sources = null, silent = false } = {}) {
     const requested = Array.isArray(sources) && sources.length > 0
       ? sources.filter((source) => source === 'sonarr' || source === 'radarr')
       : ['sonarr', 'radarr'];
@@ -692,6 +806,8 @@ class App {
       total: 0,
     };
     let configuredCount = 0;
+    const monitorMode = this.library.monitorMode();
+    let anyQueued = false;
     for (const source of requested) {
       const connection = this.settings.getArrConnection(source);
       const entry = summary[source];
@@ -701,6 +817,10 @@ class App {
         continue;
       }
       configuredCount += 1;
+      let sourceChanged = false;
+      let sourceNewlyMonitored = 0;
+      let sourceUnmonitored = 0;
+      let sourceQueuedTranslations = 0;
       try {
         const library = await fetchArrLibrary({
           source,
@@ -712,6 +832,21 @@ class App {
         entry.warnings = Array.isArray(library.warnings) ? library.warnings.slice(0, 20) : [];
         for (const title of titles) {
           const existed = Boolean(this.state.titles[title.sourceId]);
+          const oldTitle = existed ? this.state.titles[title.sourceId] : null;
+          const oldFilesByPath = new Map();
+          const oldEligibleByPath = new Map();
+          const oldCombinedByPath = new Map();
+          if (oldTitle) {
+            for (const oldFile of Object.values(oldTitle.files || {})) {
+              if (!oldFile || !oldFile.path) continue;
+              oldFilesByPath.set(oldFile.path, oldFile);
+              oldEligibleByPath.set(oldFile.path, this.library.isFileMonitored(oldTitle, oldFile));
+              oldCombinedByPath.set(
+                oldFile.path,
+                oldTitle.monitored !== false && oldFile.monitored !== false,
+              );
+            }
+          }
           const saved = this.library.upsertTitle(title);
           if (!saved) continue;
           if (existed) summary.updated += 1;
@@ -720,10 +855,66 @@ class App {
           for (const fileMeta of files) {
             if (this.library.upsertFileMetadata(saved, fileMeta)) entry.files += 1;
           }
+          if (!oldTitle || oldTitle.monitored !== saved.monitored) sourceChanged = true;
+          const savedFiles = Object.values(saved.files || {});
+          let fileTransitions = 0;
+          const newlyEligibleFiles = [];
+          for (const file of savedFiles) {
+            if (!file || !file.path) continue;
+            const oldFile = oldFilesByPath.get(file.path) || null;
+            const oldEligible = oldFile ? oldEligibleByPath.get(file.path) === true : false;
+            const newEligible = this.library.isFileMonitored(saved, file);
+            if (newEligible && !oldEligible) newlyEligibleFiles.push(file);
+            const oldCombined = oldFile ? oldCombinedByPath.get(file.path) === true : false;
+            const newCombined = saved.monitored !== false && file.monitored !== false;
+            if (!oldFile) {
+              sourceChanged = true;
+              fileTransitions += 1;
+              if (newCombined) sourceNewlyMonitored += 1;
+              else sourceUnmonitored += 1;
+            } else {
+              if (oldFile.monitored !== file.monitored) sourceChanged = true;
+              if (oldCombined !== newCombined) {
+                sourceChanged = true;
+                fileTransitions += 1;
+                if (newCombined) sourceNewlyMonitored += 1;
+                else sourceUnmonitored += 1;
+              }
+            }
+          }
+          if (oldTitle && oldTitle.monitored !== saved.monitored && fileTransitions === 0) {
+            if (saved.monitored !== false) sourceNewlyMonitored += 1;
+            else sourceUnmonitored += 1;
+          }
+          if (!oldTitle && savedFiles.length === 0) {
+            if (saved.monitored !== false) sourceNewlyMonitored += 1;
+            else sourceUnmonitored += 1;
+          }
+          // Always evaluate so newly-unmonitored automatic work is pruned
+          // (manual/userQueued jobs stay protected).
+          this.library.evaluateTitle(saved, { kick: false });
+          const scannedNewlyEligible = newlyEligibleFiles
+            .filter((file) => file.exists && file.scanned !== false)
+            .map((file) => file.path);
+          if (monitorMode !== 'none' && scannedNewlyEligible.length > 0) {
+            const beforeIds = new Set(this.state.queue.map((job) => job.id));
+            this.library.evaluateTitle(saved, {
+              kick: false,
+              autoQueue: true,
+              autoQueuePaths: new Set(scannedNewlyEligible),
+              autoContextQueue: true,
+            });
+            const newJobs = this.state.queue.filter((job) => !beforeIds.has(job.id));
+            if (newJobs.length > 0) {
+              anyQueued = true;
+              sourceQueuedTranslations += newJobs.filter((job) => job.type === 'translate').length;
+            }
+          }
         }
         // A successful full sync is authoritative for that source: titles
         // deleted in Sonarr/Radarr disappear here and their queued work is pruned.
         const syncedIds = new Set(titles.map((title) => title.sourceId));
+        let removedForSource = 0;
         for (const [titleId, title] of Object.entries(this.state.titles)) {
           if (!title || title.source !== source || syncedIds.has(titleId)) continue;
           this.queue.removeForTitle(titleId, {
@@ -731,8 +922,27 @@ class App {
           });
           delete this.state.titles[titleId];
           summary.removed += 1;
+          removedForSource += 1;
+        }
+        if (removedForSource > 0) {
+          sourceChanged = true;
+          sourceUnmonitored += removedForSource;
         }
         entry.count = titles.length;
+        if (sourceChanged) {
+          const label = source === 'sonarr' ? 'Sonarr' : 'Radarr';
+          try {
+            this.recordEvent({
+              kind: 'integration',
+              source,
+              eventType: 'monitor-sync',
+              summary: `${label} monitor sync — ${sourceNewlyMonitored} newly monitored, ${sourceUnmonitored} unmonitored, queued ${sourceQueuedTranslations} translation(s)`,
+              ok: true,
+            });
+          } catch {
+            // Event history is diagnostic; never fail a sync over it.
+          }
+        }
       } catch (error) {
         entry.error = error.message;
         summary.ok = false;
@@ -744,6 +954,7 @@ class App {
       throw httpError(400, 'Configure Sonarr/Radarr API connections in Settings → Connections first');
     }
     this.persistNow();
+    if (anyQueued) this.worker.kick();
     this.scheduleFileScan();
     return summary;
   }
@@ -764,6 +975,8 @@ class App {
   async stop() {
     this.metadataMonitor.stop();
     this.arrMonitor.stop();
+    this.arrMonitorSyncClosed = true;
+    this.clearArrMonitorSyncTimer();
     this.backendHealthClosed = true;
     this.clearBackendHealthTimer();
     this.scanClosed = true;
@@ -832,7 +1045,15 @@ class App {
       pool: this.pool,
       tools: this.tools,
       worker: this.worker,
-      libraryScan: this.scanProgress,
+      libraryScan: {
+        ...this.scanProgress,
+        force: Boolean(this.scanProgress.force),
+        titleScans: [...this.titleScans.values()].map((entry) => ({
+          titleId: entry.titleId,
+          titleName: entry.titleName,
+          startedAt: entry.startedAt,
+        })),
+      },
     });
     if (view) {
       view.metadataHealth = this.metadataMonitor.view();
@@ -865,6 +1086,8 @@ class App {
       error: event.error ?? null,
       jobId: event.jobId ?? null,
     };
+    if (typeof event.variant === 'string' && event.variant) entry.variant = event.variant;
+    if (isPlainObject(event.target)) entry.target = { ...event.target };
     this.state.events.unshift(entry);
     if (this.state.events.length > 100) this.state.events.length = 100;
     this.persistNow();
@@ -937,10 +1160,13 @@ class App {
       beforeArr[source] = JSON.stringify(this.settings.getArrConnection(source));
     }
     const beforeTargetLang = before.languageProfile?.targetLang ?? null;
+    const beforeProfile = JSON.stringify(normalizeLanguageProfile(before.languageProfile));
     const beforeAutoContext = before.queue?.autoContext !== false;
     this.settings.save(patch);
     const after = this.settings.getSettings();
     const afterTargetLang = after.languageProfile?.targetLang ?? null;
+    const afterProfile = JSON.stringify(normalizeLanguageProfile(after.languageProfile));
+    const profileChanged = beforeProfile !== afterProfile;
     const afterAutoContext = after.queue?.autoContext !== false;
     const targetLangChanged = beforeTargetLang !== afterTargetLang;
     const autoContextEnabled = !beforeAutoContext && afterAutoContext;
@@ -966,6 +1192,9 @@ class App {
     if (isPlainObject(patch.arr)) {
       if (arrChanged || patch.arr.checkIntervalSeconds !== undefined) this.arrMonitor.refreshSchedule();
     }
+    if (arrChanged || (isPlainObject(patch.arr) && patch.arr.checkIntervalSeconds !== undefined)) {
+      this.restartArrMonitorSync();
+    }
     if (Object.prototype.hasOwnProperty.call(patch, 'backends')
       || Object.prototype.hasOwnProperty.call(patch, 'context')) {
       this.pool.invalidate();
@@ -975,6 +1204,17 @@ class App {
       this.restartBackendHealthMonitor(Object.prototype.hasOwnProperty.call(patch, 'backends'));
     }
     this.reconcileAll({ autoContextQueue });
+    if (profileChanged) {
+      this.recordEvent({
+        kind: 'notification',
+        source: 'app',
+        eventType: 'language-profile-changed',
+        summary: 'Language profile changed — use "Requeue items" on the Queue page to requeue work for the current library monitor mode and language profile.',
+        ok: true,
+        variant: 'info',
+        target: { href: '#/queue' },
+      });
+    }
     this.worker.kick();
     return this.settingsView();
   }
@@ -990,8 +1230,65 @@ class App {
   // Library / queue actions
   // ---------------------------------------------------------------------------
 
-  refreshTitle(id) {
-    return this.library.refreshTitle(id);
+  async refreshTitle(id) {
+    const title = this.state.titles[id];
+    if (!title) throw httpError(404, 'Title not found');
+    const titleId = title.id;
+    const titleName = title.title || titleId;
+    const target = { href: `#/titles/${encodeURIComponent(titleId)}` };
+    this.titleScans.set(titleId, {
+      titleId,
+      titleName,
+      startedAt: new Date().toISOString(),
+    });
+    try {
+      try {
+        this.recordEvent({
+          kind: 'scan',
+          source: 'library',
+          eventType: 'title-scan-started',
+          summary: `Rescanning title files: ${titleName}`,
+          ok: true,
+          target,
+        });
+      } catch {
+        // Event history is diagnostic; never block a title rescan.
+      }
+      const files = await this.library.refreshTitle(id);
+      const count = Number.isFinite(files) ? files : 0;
+      try {
+        this.recordEvent({
+          kind: 'scan',
+          source: 'library',
+          eventType: 'title-scan-completed',
+          summary: `Rescanned ${titleName} — ${count} file(s)`,
+          ok: true,
+          target,
+        });
+      } catch {
+        // Event history is diagnostic; never fail a completed rescan over it.
+      }
+      return files;
+    } catch (error) {
+      try {
+        const message = errorText(error);
+        this.recordEvent({
+          kind: 'scan',
+          source: 'library',
+          eventType: 'title-scan-failed',
+          summary: `Title rescan failed: ${titleName} — ${message}`,
+          ok: false,
+          error: message,
+          target,
+        });
+      } catch {
+        // Event history is diagnostic; rethrow the original rescan error.
+      }
+      throw error;
+    } finally {
+      this.titleScans.delete(titleId);
+      this.persistNow();
+    }
   }
 
   queueTranslation(titleId, fileId, trackId) {
@@ -1006,7 +1303,8 @@ class App {
     const titleId = options && typeof options.titleId === 'string' && options.titleId.trim()
       ? options.titleId.trim()
       : null;
-    return this.library.queueMissingTranslations({ titleId });
+    const monitoredOnly = Boolean(options && options.monitoredOnly === true);
+    return this.library.queueMissingTranslations({ titleId, monitoredOnly });
   }
 
   queueSelectedTranslations(titleId, files) {
@@ -1023,6 +1321,40 @@ class App {
     if (!job) throw httpError(404, 'Job not found');
     this.persistNow();
     return { ok: true };
+  }
+
+  clearQueue() {
+    const cleared = this.queue.clearAll({
+      reason: 'Queue cleared by user',
+      state: 'cancelled',
+    });
+    this.persistNow();
+    return { ok: true, cleared };
+  }
+
+  clearHistory() {
+    const history = Array.isArray(this.state.history) ? this.state.history : [];
+    const events = Array.isArray(this.state.events) ? this.state.events : [];
+    const removedJobs = history.length;
+    const removedEvents = events.length;
+    this.state.history = [];
+    this.state.events = [];
+    this.persistNow();
+    return { ok: true, removedJobs, removedEvents };
+  }
+
+  requeueQueue() {
+    const cleared = this.queue.clearAll({
+      reason: 'Requeued for the current library monitor mode and language profile',
+      state: 'skipped',
+    });
+    const summary = this.library.queueMissingTranslations({ monitoredOnly: true });
+    for (const title of Object.values(this.state.titles)) {
+      this.library.evaluateTitle(title, { kick: false, autoContextQueue: true });
+    }
+    this.persistNow();
+    this.worker.kick();
+    return { ok: true, cleared, ...summary };
   }
 }
 

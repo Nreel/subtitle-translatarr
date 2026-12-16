@@ -286,10 +286,46 @@ function effectiveGlossary(profile) {
   for (const character of p.characters) {
     add(character.source, character.target, false, false);
   }
+  const reservedTokens = out.map((entry) => termTokens(entry.source));
   for (const term of p.noTranslate) {
+    if (reservedTokens.some((tokens) => containsTokenSequence(tokens, termTokens(term)))) continue;
     add(term, term, false, true);
   }
   return out;
+}
+
+function profileTermConflicts(profile) {
+  const p = normalizeContextProfile(profile);
+  const conflicts = [];
+  const glossary = [];
+  const glossarySeen = new Set();
+  for (const entry of p.glossary) {
+    const key = entry.source.toLowerCase();
+    if (glossarySeen.has(key)) continue;
+    glossarySeen.add(key);
+    glossary.push({ source: entry.source, target: entry.preserve ? entry.source : entry.target });
+  }
+  const characters = [];
+  const characterSeen = new Set();
+  for (const character of p.characters) {
+    if (!character.target) continue;
+    const key = character.source.toLowerCase();
+    if (characterSeen.has(key)) continue;
+    characterSeen.add(key);
+    characters.push({ source: character.source, target: character.target });
+  }
+  for (const term of p.noTranslate) {
+    const glossaryMatch = glossary.find((entry) => termCoveredBySource(term, entry.source));
+    if (glossaryMatch) {
+      conflicts.push({ term, kind: 'glossary', target: glossaryMatch.target });
+      continue;
+    }
+    const characterMatch = characters.find((entry) => termCoveredBySource(term, entry.source));
+    if (characterMatch) {
+      conflicts.push({ term, kind: 'character', target: characterMatch.target });
+    }
+  }
+  return conflicts;
 }
 
 function truncateLineAware(text, maxChars) {
@@ -360,9 +396,17 @@ function formatLLMContext(profile, { previousLines = [], followingLines = [], ma
     sections.push(lines.join('\n'));
   }
 
-  if (p.noTranslate.length > 0) {
+  const coveredSources = p.glossary.map((entry) => entry.source);
+  for (const character of p.characters) {
+    if (character.target) coveredSources.push(character.source);
+  }
+  const coveredTokens = coveredSources.map((source) => termTokens(source));
+  const noTranslate = p.noTranslate.filter(
+    (term) => !coveredTokens.some((tokens) => containsTokenSequence(tokens, termTokens(term))),
+  );
+  if (noTranslate.length > 0) {
     const lines = ['Do not translate:'];
-    for (const term of p.noTranslate) lines.push(`- ${term}`);
+    for (const term of noTranslate) lines.push(`- ${term}`);
     sections.push(lines.join('\n'));
   }
 
@@ -668,29 +712,117 @@ function glossaryToTSV(entries) {
   return lines.join('\n');
 }
 
-function validateGlossary(profile, sourceTexts, translatedTexts) {
+function termTokens(text) {
+  return String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+/** True when needleTokens appears contiguously inside haystackTokens. */
+function containsTokenSequence(haystackTokens, needleTokens) {
+  if (!Array.isArray(needleTokens) || needleTokens.length === 0) return false;
+  const limit = haystackTokens.length - needleTokens.length;
+  for (let start = 0; start <= limit; start += 1) {
+    let match = true;
+    for (let offset = 0; offset < needleTokens.length; offset += 1) {
+      if (haystackTokens[start + offset] !== needleTokens[offset]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+/** A no-translate term is covered when its token sequence is contained in the source name. */
+function termCoveredBySource(term, source) {
+  const needleTokens = termTokens(term);
+  if (needleTokens.length === 0) return false;
+  return containsTokenSequence(termTokens(source), needleTokens);
+}
+
+const TERM_START_WORD = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{N}]/u;
+const TERM_END_WORD = /[\p{Script=Latin}\p{Script=Cyrillic}\p{N}]$/u;
+const UNICODE_WORD_CHAR = /[\p{L}\p{N}]/u;
+
+function codePointAtStart(text, index) {
+  if (index < 0 || index >= text.length) return '';
+  return String.fromCodePoint(text.codePointAt(index));
+}
+
+function codePointBefore(text, index) {
+  if (index <= 0) return '';
+  let start = index - 1;
+  const low = text.charCodeAt(start);
+  if (low >= 0xDC00 && low <= 0xDFFF && start > 0) {
+    const high = text.charCodeAt(start - 1);
+    if (high >= 0xD800 && high <= 0xDBFF) start -= 1;
+  }
+  return String.fromCodePoint(text.codePointAt(start));
+}
+
+/**
+ * True when term occurs in text. Terms bounded by Latin/Cyrillic letters or digits
+ * require token boundaries (so 'Lia' does not match inside 'Emilia' and 'API' does
+ * not match inside 'APIv2'); other scripts (e.g. CJK) keep plain substring matching.
+ */
+function termOccursInText(text, term, caseSensitive = false) {
+  const rawText = String(text ?? '');
+  const rawTerm = String(term ?? '');
+  if (!rawTerm) return false;
+  const haystack = caseSensitive ? rawText : rawText.toLowerCase();
+  const needle = caseSensitive ? rawTerm : rawTerm.toLowerCase();
+  const checkStart = TERM_START_WORD.test(needle);
+  const checkEnd = TERM_END_WORD.test(needle);
+  if (!checkStart && !checkEnd) return haystack.includes(needle);
+  let from = 0;
+  while (from <= haystack.length) {
+    const index = haystack.indexOf(needle, from);
+    if (index === -1) return false;
+    const before = codePointBefore(haystack, index);
+    const end = index + needle.length;
+    const after = codePointAtStart(haystack, end);
+    const startOk = !checkStart || !before || !UNICODE_WORD_CHAR.test(before);
+    const endOk = !checkEnd || !after || !UNICODE_WORD_CHAR.test(after);
+    if (startOk && endOk) return true;
+    from = index + 1;
+  }
+  return false;
+}
+
+function inflectionMatches(expected, translated) {
+  const expectedTokens = termTokens(expected);
+  if (expectedTokens.length === 0) return false;
+  const translatedTokens = termTokens(translated);
+  if (translatedTokens.length === 0) return false;
+  return expectedTokens.every((token) => {
+    if (token.length <= 3) return translatedTokens.includes(token);
+    const stem = token.slice(0, Math.max(3, token.length - 2));
+    return translatedTokens.some((candidate) => candidate.startsWith(stem) && candidate.length <= token.length + 3);
+  });
+}
+
+function validateGlossary(profile, sourceTexts, translatedTexts, { lineOffset = 0 } = {}) {
   const entries = effectiveGlossary(profile);
   if (entries.length === 0) return [];
   const sources = Array.isArray(sourceTexts) ? sourceTexts : [];
   const translations = Array.isArray(translatedTexts) ? translatedTexts : [];
+  const offset = Number.isFinite(lineOffset) ? Math.trunc(lineOffset) : 0;
   const violations = [];
-  sources.forEach((rawSource, lineIndex) => {
+  sources.forEach((rawSource, localIndex) => {
     const sourceLine = String(rawSource ?? '');
     if (!sourceLine) return;
-    const sourceLower = sourceLine.toLowerCase();
-    const translatedLine = String(translations[lineIndex] ?? '');
+    const translatedLine = String(translations[localIndex] ?? '');
     const translatedLower = translatedLine.toLowerCase();
     for (const entry of entries) {
       const expected = entry.preserve ? entry.source : entry.target;
-      const occurs = entry.caseSensitive
-        ? sourceLine.includes(entry.source)
-        : sourceLower.includes(entry.source.toLowerCase());
+      const occurs = termOccursInText(sourceLine, entry.source, entry.caseSensitive);
       if (!occurs) continue;
       const present = entry.caseSensitive
         ? translatedLine.includes(expected)
         : translatedLower.includes(expected.toLowerCase());
       if (present) continue;
-      violations.push({ lineIndex, source: entry.source, expected, preserve: entry.preserve });
+      if (!entry.preserve && !entry.caseSensitive && inflectionMatches(expected, translatedLine)) continue;
+      violations.push({ lineIndex: offset + localIndex, source: entry.source, expected, preserve: entry.preserve });
     }
   });
   return violations;
@@ -704,7 +836,7 @@ function correctionNote(violations) {
     const line = Number.isFinite(violation.lineIndex) ? violation.lineIndex + 1 : 1;
     return `line ${line}: '${source}' -> '${expected}'`;
   });
-  return `Terminology check: the translation must preserve these terms exactly: ${parts.join('; ')}.`;
+  return `Terminology check: keep these source terms translated consistently (correct grammar/inflection is allowed): ${parts.join('; ')}.`;
 }
 
 function profileStats(profile) {
@@ -725,6 +857,7 @@ module.exports = {
   contextMatchesTargetLang,
   isContextEmpty,
   effectiveGlossary,
+  profileTermConflicts,
   formatLLMContext,
   contextWindowLines,
   groupIntoScenes,
@@ -732,6 +865,7 @@ module.exports = {
   parseGlossaryFile,
   glossaryToTSV,
   validateGlossary,
+  termOccursInText,
   correctionNote,
   profileStats,
 };

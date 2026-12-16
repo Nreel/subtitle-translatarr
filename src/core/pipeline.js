@@ -274,20 +274,20 @@ async function runTranslation(options) {
           });
           let response = await callClient(request);
           if (glossary.length > 0 && !contextDisabled) {
-            let violations = validateGlossary(profile, sourceTexts, response.texts);
-            let note = '';
+            const validationOffsets = { lineOffset: batch.startIndex };
+            let violations = validateGlossary(profile, sourceTexts, response.texts, validationOffsets);
             if (violations.length > 0) {
-              note = correctionNote(violations);
+              const note = correctionNote(violations);
               const retryContext = batchContext ? `${batchContext}\n\n${note}` : note;
               response = await callClient({ ...request, context: retryContext });
-              violations = validateGlossary(profile, sourceTexts, response.texts);
+              violations = validateGlossary(profile, sourceTexts, response.texts, validationOffsets);
             }
             if (violations.length > 0) {
               const warning = {
                 id: track.id,
                 label,
                 phase: 'terms',
-                message: `Terminology not preserved after retry: ${note || correctionNote(violations)}`,
+                message: `Terminology not preserved after retry: ${correctionNote(violations)}`,
               };
               warnings.push(warning);
               emit({ type: 'track:warning', ...warning });

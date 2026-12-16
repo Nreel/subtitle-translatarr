@@ -14,15 +14,26 @@ recorded in `state.events` (up to 100) with source, event type, summary of what 
 success/error. Queue transitions (`queued`, `started`, `done`, `failed`, `cancelled`,
 `skipped`, `requeued`, `warning`, etc.) are recorded in the same event feed, including
 translation warnings (terminology not preserved), quarantined suspicious sidecars, and
-recovery/crash failures. Outbound integration notifications such as Bazarr `scan-disk`
+recovery/crash failures. Library notifications and scan events are recorded there too:
+`kind: "notification"` (for example `file-updated` when an upgraded media file moves its
+old target sidecar aside, and `language-profile-changed` after a changed profile save) and
+`kind: "scan"` (background scan and per-title rescan start/completed/cancelled/failed).
+Events may carry an optional `variant` (e.g. `info`) and `target: { href }` link. Outbound integration notifications such as Bazarr `scan-disk`
 requests are recorded too, with `kind: "integration"`, `source: "bazarr"`, event type
-`scan-disk`, and success/error outcome. Webhook and integration events appear in
+`scan-disk`, and success/error outcome. Sonarr/Radarr library syncs record
+`kind: "integration"`, `source: "sonarr"|"radarr"`, event type `monitor-sync` with summary
+`<Sonarr|Radarr> monitor sync — N newly monitored, M unmonitored, queued X translation(s)`
+whenever monitored flags changed or titles/files appeared in that sync (unchanged polls
+record nothing). Webhook and integration events appear in
 **Settings → Connections → Recent events** and in the **Queue → History** event table
 alongside queue changes (Queue → History can filter by category and specific event type or
 job status). Every event (and UI action notification) also appears as a transient status-bar
 notification with source, time, outcome, a shrinking countdown bar, and remaining seconds;
 its display duration is configured by **Settings → Status bar** (`statusBar.notificationSeconds`,
-1–300 s, default 10 s), while progress-based rows stay persistent.
+1–300 s, default 10 s), while progress-based rows stay persistent. Settings → Status bar
+also has per-category visibility checkboxes (`statusBar.show`: `jobs`, `scans`, `status`,
+`webhooks`, `integrations`, `queue`, `notifications`; all enabled by default) that hide a
+category in the bottom-right status bar without affecting the underlying events/jobs.
 
 ## Webhook endpoints and tokens
 
@@ -45,9 +56,9 @@ the Bazarr token; the server detects this content type route.
 
 | Event | Actions |
 | --- | --- |
-| `SeriesAdd` | Upsert series title, scan title folder, evaluate/queue if auto settings allow. |
+| `SeriesAdd` | Upsert series title (including `monitored`), scan title folder only when the title is eligible under the library monitor mode, then evaluate and auto-queue eligible files. Evaluation always runs so jobs for newly-unmonitored titles are pruned. |
 | `SeriesDelete` | Remove title and all its waiting/running queue jobs (translation + context). |
-| `Download` | Upsert series, upsert episode file(s), delete files listed in `deletedFiles` (upgrades), evaluate/queue affected path(s). |
+| `Download` | Upsert series, upsert episode file(s) (carrying `episode.monitored` / `series.monitored`), delete files listed in `deletedFiles` (upgrades), detect same-path media changes, evaluate/queue affected path(s). |
 | `Rename` | Upsert series, remove old-path queued jobs for renamed files, upsert new file path with preserved episode metadata, evaluate/queue new path if needed. |
 | `EpisodeFileDelete` | Remove matching file from title and drop its queued jobs by file/arrFileId/relativePath. |
 | `Test` | Record a test event; no state mutation. |
@@ -56,9 +67,9 @@ the Bazarr token; the server detects this content type route.
 
 | Event | Actions |
 | --- | --- |
-| `MovieAdded` | Upsert movie title, scan folder, evaluate/queue if auto settings allow. |
+| `MovieAdded` | Upsert movie title (including `monitored`), scan folder only when the title is eligible under the library monitor mode, then evaluate and auto-queue eligible files. Evaluation always runs so jobs for newly-unmonitored titles are pruned. |
 | `MovieDelete` | Remove title and all its queued jobs. |
-| `Download` | Upsert movie, upsert `movieFile`, delete `deletedFiles` (upgrades), evaluate/queue. |
+| `Download` | Upsert movie, upsert `movieFile` (carrying `movie.monitored`), delete `deletedFiles` (upgrades), detect same-path media changes, evaluate/queue. |
 | `Rename` | Remove old-path job, upsert new movie file path, evaluate/queue new path. |
 | `MovieFileDelete` | Remove matching movie file and its queued jobs. |
 | `Test` | Record a test event. |
@@ -66,6 +77,23 @@ the Bazarr token; the server detects this content type route.
 Ignored by design: `Grab`, `Health`, `HealthRestored`, `ApplicationUpdate`,
 `ManualInteractionRequired` (recorded as ignored). Unknown event types are ignored with a
 reason.
+
+### Library monitor mode and monitored flags
+
+Sonarr/Radarr webhook payloads carry `monitored` on titles (`series.monitored` /
+`movie.monitored`) and files (`episode.monitored` with fallback to `series.monitored` for
+Sonarr; `movie.monitored` for Radarr; otherwise `null`). The setting
+**Settings → Connections → Library monitor mode** (`library.monitorMode`) controls
+automatic translation eligibility — it replaces the removed **Auto translate** toggle.
+**Auto context** remains a separate setting and also respects this eligibility:
+`monitored` (default — skip items explicitly marked unmonitored, treat unknown/missing
+flags as monitored), `all` (every item), or `none` (manual queueing only). When a
+monitored flag changes, title/file upserts still probe and evaluate so automatic active
+jobs for now-ineligible files are pruned (`File is not monitored`) while manual jobs and
+`userQueued` bulk jobs remain protected until cancelled, a target subtitle appears, or the
+file/title is deleted; newly-monitored eligible items are auto-queued by webhooks, API
+sync (startup, manual Pull, and the periodic `arr.checkIntervalSeconds` monitor refresh),
+and the background fast scan. Saving a different mode reconciles every title.
 
 ### Bazarr events
 
@@ -102,15 +130,36 @@ notification template uses real path variables/fields.
 Configure Sonarr/Radarr in **Settings → Connections** (URL + API key). On startup, if any
 of those are configured, the app runs a silent library sync; **Pull from Sonarr/Radarr**
 triggers the same via `POST /api/arr/sync` (optionally `{ "source": "sonarr" | "radarr" }`).
+The app also runs a silent periodic sync on `arr.checkIntervalSeconds` (default 300 s,
+`0` disables, minimum 60 s) whenever a Sonarr/Radarr URL + API key is configured, so
+monitored-state changes made in Sonarr/Radarr are noticed without waiting for a webhook.
+Startup sync, manual Pull, and periodic sync all react identically; periodic runs are
+single-flight and never overlap an in-flight sync.
 
 Sync behavior:
 
 - Fetches all series/movies via Sonarr/Radarr v3 APIs.
 - For Sonarr, also fetches `episodefile?seriesId=...` and `episode?seriesId=...` per series;
   Radarr movie resources include `movieFile`.
-- Upserts title metadata and file metadata (paths mapped via path mappings). Imported files
+- Upserts title metadata and file metadata (paths mapped via path mappings), persisting
+  the `monitored` flags reported by Sonarr/Radarr on both titles and files. Imported files
   start as **unscanned** until a fast background scan or rescan/webhook probes tracks.
-- Existing files/context are preserved on sync.
+- After each title/files upsert, sync evaluates the title so queued automatic work for
+  items that became unmonitored is pruned according to the current monitor mode; manual
+  and `userQueued` bulk jobs are preserved.
+- For files that became newly eligible under the current monitor mode during the sync,
+  scanned existing files missing a target subtitle are auto-queued for translation (and
+  auto context for their season when `queue.autoContext` is enabled). Newly eligible
+  unscanned files are queued by the scheduled background fast scan after probes commit.
+  Translator queueing is solely controlled by `library.monitorMode`; the worker is kicked
+  when sync enqueues work, and state is persisted.
+- When a source changed monitored flags or gained titles/files (or removed titles during
+  this sync), sync records one `kind: "integration"`, `eventType: "monitor-sync"` event
+  with counts and queued translations. Unchanged polls record no event.
+- Existing files/context are preserved on sync (monitored flags update from the API).
+  Metadata import updates monitored/mtime/size without probing media or moving sidecars;
+  only webhook-driven file upserts probe and perform same-path upgrade backup/requeue.
+  Folder scans preserve existing file `monitored` flags unless metadata carries a boolean.
 - **A successful full sync for a source is authoritative for that source**: titles whose
   source matches (`sonarr`/`radarr`) and that are no longer present in the API response are
   deleted from state, and `queue.removeForTitle` skips their queued translation/context
@@ -139,7 +188,7 @@ The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:
 
 | External event | Queue behavior |
 | --- | --- |
-| Backend unavailable | Jobs stay queued with progress phase `waiting`; worker re-checks every `queue.backendCheckSeconds` (default 10s); banners show next check. |
+| Backend unavailable | Jobs stay queued with progress phase `waiting`; worker re-checks every `queue.backendCheckSeconds` (default 300s); banners show next check. |
 | Bazarr target subtitle arrives | Waiting translation job for that file is removed (`skipped`, reason `Target-language subtitle is already present`); a running translation is cancelled via abort and writes no output; a season's automatic context job is removed if no files in that season still need translation or scanning (manual context jobs remain). |
 | Sonarr `SeriesDelete` / Radarr `MovieDelete` | `title-delete`: title removed; all queued translation and context jobs for that title are skipped/cancelled (running job aborted). |
 | Sonarr `EpisodeFileDelete` / Radarr `MovieFileDelete` | Matching file removed; queue jobs for that file removed by arrFileId, path, or relative path. |
@@ -147,7 +196,9 @@ The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:
 | Track selection changes | Queued auto job track updated; running auto job canceled and requeued if new track selected; manual jobs not silently replaced. |
 | Manual context edit | Waiting/running auto or manual context job for that title and season removed; context profile saved for that season. |
 | File becomes missing on disk | File marked missing and its queued jobs removed. |
-| Full API sync | Titles deleted upstream removed with their queued jobs; new/updated titles/files imported. |
+| Monitored flag changes / monitor mode changes | Automatic translation queueing and auto context skip ineligible files; active automatic translation jobs for unmonitored files are removed (`File is not monitored`); manual and `userQueued` bulk jobs remain protected until cancelled, a target subtitle arrives, or the file/title is deleted. Saving a mode reconciles all titles (manual bulk queue actions still work in `none` mode). |
+| Same-path media update, upgrade, or redownload | Existing target-language sidecars are moved aside to `.stale-<timestamp>[-n].bak`, active jobs for the path are removed (`Media file was updated`; running aborted), a `file-updated` notification event is recorded, the new media is probed, and a replacement is queued when eligible. A manual track selection is preserved. |
+| Full/periodic API sync | Titles deleted upstream removed with their queued jobs; new/updated titles/files imported (monitored flags persisted); automatic work for now-unmonitored items pruned while manual/`userQueued` jobs stay protected; newly eligible scanned files auto-queued for translation (plus auto context when enabled); newly eligible unscanned files background-scanned then queued; changed syncs record a `monitor-sync` integration event. |
 
 Target-subtitle detection is consistent across webhook rescans, manual translation checks,
 worker start checks, and Bazarr path rescans: an existing target subtitle in tracks or

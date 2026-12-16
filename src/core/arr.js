@@ -28,6 +28,10 @@ function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function monitoredFlag(value) {
+  return typeof value?.monitored === 'boolean' ? value.monitored : null;
+}
+
 function cleanMapping(value) {
   if (typeof value !== 'string') return '';
   let s = value.trim().replace(/\\/g, '/');
@@ -130,10 +134,12 @@ function resolveEpisode(episodes, relativePath, path) {
   return found || null;
 }
 
-function buildFile(fileObj, { folder, episodes = null }) {
+function buildFile(fileObj, { folder, episodes = null, title = null }) {
   if (!isPlainObject(fileObj)) return null;
   const base = filePathFor(fileObj, folder);
   const episode = episodes ? resolveEpisode(episodes, base.relativePath, base.path) : null;
+  const episodeMonitored = monitoredFlag(episode);
+  const titleMonitored = monitoredFlag(title);
   return {
     arrFileId: base.arrFileId,
     path: base.path,
@@ -141,6 +147,7 @@ function buildFile(fileObj, { folder, episodes = null }) {
     seasonNumber: episode?.seasonNumber ?? null,
     episodeNumber: episode?.episodeNumber ?? null,
     episodeTitle: episode?.title ?? null,
+    monitored: episodeMonitored !== null ? episodeMonitored : titleMonitored,
     quality: fileObj.quality ?? null,
     size: fileObj.size ?? null,
     sceneName: fileObj.sceneName ?? null,
@@ -178,6 +185,7 @@ function buildTitle(source, kind, item) {
     genres: Array.isArray(item.genres) ? item.genres : [],
     images: Array.isArray(item.images) ? item.images : [],
     originalLanguage: item.originalLanguage ?? null,
+    monitored: monitoredFlag(item),
   };
 }
 
@@ -201,8 +209,8 @@ function fileDeleteAction(source, sourceId, fileObj, folder) {
   };
 }
 
-function fileRenameAction(source, sourceId, entry, { folder, episodes }) {
-  const file = buildFile(entry, { folder, episodes });
+function fileRenameAction(source, sourceId, entry, { folder, episodes, title = null }) {
+  const file = buildFile(entry, { folder, episodes, title });
   if (!file) return null;
   const previousDirect = typeof entry.previousPath === 'string' && entry.previousPath
     ? entry.previousPath
@@ -269,7 +277,7 @@ function normalizeSonarr(payload) {
         files = [payload.episodeFile];
       }
       for (const entry of files) {
-        const file = buildFile(entry, { folder, episodes });
+        const file = buildFile(entry, { folder, episodes, title: series });
         if (file) actions.push(fileUpsertAction('sonarr', sourceId, file));
       }
       if (Array.isArray(payload.deletedFiles)) {
@@ -286,7 +294,7 @@ function normalizeSonarr(payload) {
       const renamed = Array.isArray(payload.renamedEpisodeFiles) ? payload.renamedEpisodeFiles : [];
       for (const entry of renamed) {
         if (!isPlainObject(entry)) continue;
-        const action = fileRenameAction('sonarr', sourceId, entry, { folder, episodes });
+        const action = fileRenameAction('sonarr', sourceId, entry, { folder, episodes, title: series });
         if (action) actions.push(action);
       }
       return { source: 'sonarr', eventType, actions, ignored: false, test: false };
@@ -340,7 +348,7 @@ function normalizeRadarr(payload) {
       const title = buildTitle('radarr', 'movie', movie);
       if (title) actions.push(titleUpsertAction(title, false));
       if (isPlainObject(payload.movieFile)) {
-        const file = buildFile(payload.movieFile, { folder });
+        const file = buildFile(payload.movieFile, { folder, title: movie });
         if (file) actions.push(fileUpsertAction('radarr', sourceId, file));
       }
       if (Array.isArray(payload.deletedFiles)) {
@@ -357,7 +365,7 @@ function normalizeRadarr(payload) {
       const renamed = Array.isArray(payload.renamedMovieFiles) ? payload.renamedMovieFiles : [];
       for (const entry of renamed) {
         if (!isPlainObject(entry)) continue;
-        const action = fileRenameAction('radarr', sourceId, entry, { folder, episodes: null });
+        const action = fileRenameAction('radarr', sourceId, entry, { folder, episodes: null, title: movie });
         if (action) actions.push(action);
       }
       return { source: 'radarr', eventType, actions, ignored: false, test: false };

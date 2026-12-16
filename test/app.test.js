@@ -57,7 +57,6 @@ function baseSettings(overrides = {}) {
       preferDialogue: true,
     },
     queue: {
-      autoTranslate: true,
       autoContext: true,
       concurrency: 1,
       backendCheckSeconds: 5,
@@ -183,7 +182,7 @@ test('offline backends leave jobs queued without failing and start them when a b
   const mock = await startMockOpenAICompatible({ catalogue: false });
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline PC', baseUrl: offlineUrl, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -209,7 +208,7 @@ test('offline backends leave jobs queued without failing and start them when a b
 
     // Bring a healthy backend into the priority list; the queued job starts automatically.
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Online PC', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     const done = await app.waitFor(
@@ -236,7 +235,7 @@ test('offline queue accumulates jobs and Bazarr target-sub updates prune only th
   const mock = await startMockOpenAICompatible({ catalogue: false });
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline PC', baseUrl: offlineUrl, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video1, seriesId: 1, tvdbId: 101, title: 'Show One' }));
@@ -264,7 +263,7 @@ test('offline queue accumulates jobs and Bazarr target-sub updates prune only th
 
     // A healthy backend starts only the remaining job; the pruned file is never translated.
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Online PC', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     assert.equal(await app.waitFor(
@@ -287,7 +286,7 @@ test('Bazarr target subtitle also prunes an auto context job when no files still
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline PC', baseUrl: offlineUrl, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -320,7 +319,7 @@ test('active translation reports live current line and latest translated results
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{
         name: 'Slow Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b',
         enabled: true, maxLines: 1,
@@ -367,7 +366,7 @@ test('Bazarr target subtitle cancels an in-progress translation and prevents out
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Slow Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -402,7 +401,8 @@ test('queueMissingTranslations queues scanned missing files globally and by titl
   const app = makeApp(dir1);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video1, seriesId: 1, tvdbId: 101, title: 'Missing One' }));
@@ -446,7 +446,8 @@ test('queueSelectedTranslations queues chosen files/tracks for a title and valid
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, seriesId: 1, tvdbId: 101, episodeFileId: 10 }));
@@ -476,6 +477,10 @@ test('queueSelectedTranslations queues chosen files/tracks for a title and valid
     assert.equal(firstJob.manual, true, 'explicit track choice is recorded as manual');
     const secondJob = app.state.queue.find((job) => job.filePath === second.path);
     assert.equal(secondJob.trackId, second.selectedTrackId);
+    assert.equal(firstJob.userQueued, true);
+    assert.equal(secondJob.userQueued, true);
+    app.reconcileAll();
+    assert.equal(app.state.queue.length, 2, 'selected bulk jobs survive monitor reconciliation');
 
     assert.throws(
       () => app.queueSelectedTranslations(titleId, 'not-an-array'),
@@ -502,7 +507,7 @@ test('priority list fails over from an unavailable backend to the next healthy o
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [
         { name: 'Primary', baseUrl: offlineUrl, model: 'translate-gemma-4-sub-e4b', enabled: true },
         { name: 'Backup', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true },
@@ -530,7 +535,7 @@ test('manual cancel removes queued jobs and aborts a running job', { skip: integ
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: offlineUrl }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -546,7 +551,7 @@ test('manual cancel removes queued jobs and aborts a running job', { skip: integ
     const mock = await startMockOpenAICompatible({ catalogue: false, chatDelayMs: 400, models: [{ id: 'translate-gemma-4-sub-e4b', loaded: true, contextLength: 8192 }] });
     try {
       await app.updateSettings(baseSettings({
-        queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+        queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
         backends: [{ name: 'Slow', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b' }],
       }));
       const titleView = app.titleView('sonarr:101');
@@ -577,7 +582,7 @@ test('queue adapts to Bazarr target subs, manual track selection, file deletion 
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: offlineUrl }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -655,7 +660,8 @@ test('language profile prefers dialogue tracks, falls back to first track, and m
   try {
     await app.updateSettings(baseSettings({
       languageProfile: { targetLang: 'RU', sourceLanguages: ['FR'], preferDialogue: true },
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
     const titleId = 'sonarr:101';
@@ -694,7 +700,7 @@ test('Radarr Download creates a movie and translates; Rename moves the queued jo
   try {
     await app.updateSettings(baseSettings({
       languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], preferDialogue: true },
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b' }],
     }));
     await sendWebhook(app, 'radarr', {
@@ -771,7 +777,7 @@ test('queued jobs survive a restart and srt output format is honored', { skip: i
   try {
     await app1.updateSettings(baseSettings({
       output: { format: 'srt' },
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: offlineUrl }],
     }));
     await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -817,7 +823,8 @@ test('context can be edited manually and manual context jobs dedupe and replace 
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -859,7 +866,8 @@ test('context is stored, edited and queued independently per season', { skip: in
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
@@ -913,7 +921,7 @@ test('auto context queues separate context jobs for seasons that need translatio
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
@@ -942,7 +950,7 @@ test('auto context regenerates every show and season missing the current target 
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     // Show A: season 1 context is current RU, season 2 context is stale EN.
@@ -970,7 +978,7 @@ test('auto context regenerates every show and season missing the current target 
 
     // Turning auto context on sweeps every season of every title that needs translation.
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     const jobs = () => app.state.queue
@@ -987,7 +995,7 @@ test('auto context regenerates every show and season missing the current target 
     // and queues it without duplicating already queued seasons.
     await app.updateSettings(baseSettings({
       languageProfile: { targetLang: 'DE', sourceLanguages: ['FR', 'JA', 'EN'], preferDialogue: true },
-      queue: { autoTranslate: false, autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     assert.equal(await app.waitFor(() => jobs().includes('sonarr:101:1'), { timeoutMs: 10_000 }), true);
@@ -1006,7 +1014,8 @@ test('context generation targets the requested season and translation jobs use i
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
@@ -1071,7 +1080,8 @@ test('queued translation jobs expose their used season context and title-card li
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
@@ -1119,7 +1129,8 @@ test('translation jobs use the context profile of the file season', { skip: inte
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
@@ -1263,7 +1274,8 @@ test('syncArr pulls Sonarr/Radarr titles while preserving existing files and con
   const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -1341,7 +1353,7 @@ test('syncArr prunes titles deleted in Sonarr and removes their waiting queue jo
   const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: await closedBackendUrl() }],
       arr: { sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
     }));
@@ -1364,6 +1376,500 @@ test('syncArr prunes titles deleted in Sonarr and removes their waiting queue jo
   } finally {
     await new Promise((resolve) => arrServer.close(resolve));
     await app.stop();
+  }
+});
+
+test('syncArr updates monitored flags and prunes queued auto work for unmonitored items', async () => {
+  const dir = tempDir('translatarr-sync-monitored-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  let monitored = false;
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{
+        id: 6, title: 'Show', tvdbId: 101, path: dir, monitored,
+      }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([{
+        id: 70, seasonNumber: 1, relativePath: path.basename(media), path: mediaPath, size: 5,
+      }]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([{
+        episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One',
+      }]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    const now = new Date().toISOString();
+    app.state.titles['sonarr:101'] = {
+      id: 'sonarr:101', source: 'sonarr', kind: 'series', title: 'Show', monitored: true,
+      path: dir.replace(/\\/g, '/'), contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: mediaPath, exists: true, scanned: true, hasTargetSub: false,
+          monitored: true, manualTrackId: null, selectedTrackId: 't1', selectedSource: 'auto',
+          selectionReason: null,
+          tracks: [{ id: 't1', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' }],
+        },
+      },
+    };
+    const job = app.queue.enqueueTranslate({
+      titleId: 'sonarr:101', titleName: 'Show', kind: 'series',
+      filePath: mediaPath, trackId: 't1', trackLabel: 'EN',
+    });
+    assert.equal(job.created, true);
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    assert.equal(app.state.titles['sonarr:101'].monitored, false);
+    const file = Object.values(app.state.titles['sonarr:101'].files)[0];
+    assert.equal(file.monitored, false);
+    const history = app.state.history.find((entry) => entry.id === job.job.id);
+    assert.ok(history, 'queued auto job is pruned after sync marks the item unmonitored');
+    assert.equal(history.state, 'skipped');
+    assert.equal(history.reason, 'File is not monitored');
+    assert.equal(app.state.queue.length, 0, 'sync does not auto queue');
+
+    let monitorEvents = app.state.events.filter((event) => (
+      event.kind === 'integration' && event.source === 'sonarr' && event.eventType === 'monitor-sync'
+    ));
+    assert.equal(monitorEvents.length, 1, 'one monitor-sync event for the changed sync');
+    assert.equal(monitorEvents[0].summary, 'Sonarr monitor sync — 0 newly monitored, 1 unmonitored, queued 0 translation(s)');
+
+    monitored = true;
+    await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(app.state.titles['sonarr:101'].monitored, true);
+    assert.equal(Object.values(app.state.titles['sonarr:101'].files)[0].monitored, true);
+    assert.equal(app.state.queue.length, 1, 'newly monitored scanned files queue translations');
+    assert.equal(app.state.queue[0].type, 'translate');
+    assert.equal(app.state.queue[0].filePath, mediaPath);
+    assert.equal(app.state.queue[0].manual, false);
+    assert.equal(app.state.queue.some((job) => job.type === 'context'), false, 'autoContext false queues translations only');
+    monitorEvents = app.state.events.filter((event) => (
+      event.kind === 'integration' && event.source === 'sonarr' && event.eventType === 'monitor-sync'
+    ));
+    assert.equal(monitorEvents.length, 2);
+    assert.equal(monitorEvents[0].summary, 'Sonarr monitor sync — 1 newly monitored, 0 unmonitored, queued 1 translation(s)');
+
+    // Unchanged poll does not auto-queue duplicates or record another event.
+    await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(app.state.queue.length, 1);
+    monitorEvents = app.state.events.filter((event) => (
+      event.kind === 'integration' && event.source === 'sonarr' && event.eventType === 'monitor-sync'
+    ));
+    assert.equal(monitorEvents.length, 2, 'unchanged poll records no monitor-sync event');
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('syncArr queues translation and auto context for newly monitored scanned files', async () => {
+  const dir = tempDir('translatarr-sync-monitored-queue-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Show', tvdbId: 101, path: dir, monitored: true }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([{
+        id: 70, seasonNumber: 1, relativePath: path.basename(media), path: mediaPath, size: 5,
+      }]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([{
+        episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: true,
+      }]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 0, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    const now = new Date().toISOString();
+    app.state.titles['sonarr:101'] = {
+      id: 'sonarr:101', source: 'sonarr', kind: 'series', title: 'Show', monitored: false,
+      path: dir.replace(/\\/g, '/'), contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: mediaPath, exists: true, scanned: true, hasTargetSub: false, monitored: false,
+          manualTrackId: null, selectedTrackId: 't1', selectedSource: 'auto', selectionReason: null,
+          tracks: [{ id: 't1', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' }],
+        },
+      },
+    };
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    assert.equal(app.state.titles['sonarr:101'].monitored, true);
+    const translateJobs = app.state.queue.filter((job) => job.type === 'translate');
+    const contextJobs = app.state.queue.filter((job) => job.type === 'context');
+    assert.equal(translateJobs.length, 1);
+    assert.equal(translateJobs[0].filePath, mediaPath);
+    assert.equal(translateJobs[0].manual, false);
+    assert.equal(contextJobs.length, 1);
+    assert.equal(contextJobs[0].seasonNumber, 1);
+    assert.equal(contextJobs[0].manual, false);
+    const monitorEvent = app.state.events.find((event) => (
+      event.kind === 'integration' && event.source === 'sonarr' && event.eventType === 'monitor-sync'
+    ));
+    assert.ok(monitorEvent, 'monitor-sync integration event recorded');
+    assert.equal(monitorEvent.summary, 'Sonarr monitor sync — 1 newly monitored, 0 unmonitored, queued 1 translation(s)');
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('syncArr prunes automatic translation and context jobs when unmonitored while keeping manual and userQueued jobs', async () => {
+  const dir = tempDir('translatarr-sync-monitored-prune-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'auto.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  const manualPath = path.join(dir, 'manual.mkv').replace(/\\/g, '/');
+  const bulkPath = path.join(dir, 'bulk.mkv').replace(/\\/g, '/');
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Show', tvdbId: 101, path: dir, monitored: false }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([{
+        id: 70, seasonNumber: 1, relativePath: path.basename(media), path: mediaPath, size: 5,
+      }]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([{
+        episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: false,
+      }]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 0, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    const now = new Date().toISOString();
+    const track = { id: 't1', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' };
+    const file = (id, filePath) => ({
+      id, path: filePath, exists: true, scanned: true, hasTargetSub: false, monitored: true,
+      manualTrackId: null, selectedTrackId: 't1', selectedSource: 'auto', selectionReason: null,
+      tracks: [track],
+    });
+    app.state.titles['sonarr:101'] = {
+      id: 'sonarr:101', source: 'sonarr', kind: 'series', title: 'Show', monitored: true,
+      path: dir.replace(/\\/g, '/'), contexts: {}, updatedAt: now,
+      files: {
+        fAuto: file('fAuto', mediaPath),
+        fManual: file('fManual', manualPath),
+        fBulk: file('fBulk', bulkPath),
+      },
+    };
+    const autoTranslate = app.queue.enqueueTranslate({
+      titleId: 'sonarr:101', titleName: 'Show', kind: 'series',
+      filePath: mediaPath, seasonNumber: 1, trackId: 't1', trackLabel: 'EN',
+    }).job;
+    const autoContext = app.queue.enqueueContext({
+      titleId: 'sonarr:101', titleName: 'Show', kind: 'series', seasonNumber: 1,
+    }).job;
+    const manualContext = app.queue.enqueueContext({
+      titleId: 'sonarr:101', titleName: 'Show', kind: 'series', seasonNumber: 2, manual: true,
+    }).job;
+    const manualJob = app.queue.enqueueTranslate({
+      titleId: 'sonarr:101', titleName: 'Show', kind: 'series',
+      filePath: manualPath, trackId: 't1', trackLabel: 'EN', manual: true,
+    }).job;
+    const bulkJob = app.queue.enqueueTranslate({
+      titleId: 'sonarr:101', titleName: 'Show', kind: 'series',
+      filePath: bulkPath, trackId: 't1', trackLabel: 'EN', userQueued: true,
+    }).job;
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    assert.equal(app.state.titles['sonarr:101'].monitored, false);
+    const activeIds = app.state.queue.map((job) => job.id);
+    assert.equal(activeIds.includes(autoTranslate.id), false, 'automatic translation pruned');
+    assert.equal(activeIds.includes(autoContext.id), false, 'automatic context pruned');
+    assert.equal(activeIds.includes(manualJob.id), true, 'manual translation preserved');
+    assert.equal(activeIds.includes(manualContext.id), true, 'manual context preserved');
+    assert.equal(activeIds.includes(bulkJob.id), true, 'userQueued bulk translation preserved');
+    const pruned = app.state.history.find((job) => job.id === autoTranslate.id);
+    assert.equal(pruned.state, 'skipped');
+    assert.equal(pruned.reason, 'File is not monitored');
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('syncArr monitor mode none queues nothing even when an item becomes monitored', async () => {
+  const dir = tempDir('translatarr-sync-monitor-none-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Show', tvdbId: 101, path: dir, monitored: true }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([{
+        id: 70, seasonNumber: 1, relativePath: path.basename(media), path: mediaPath, size: 5,
+      }]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([{
+        episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: true,
+      }]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'none' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 0, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    const now = new Date().toISOString();
+    app.state.titles['sonarr:101'] = {
+      id: 'sonarr:101', source: 'sonarr', kind: 'series', title: 'Show', monitored: false,
+      path: dir.replace(/\\/g, '/'), contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: mediaPath, exists: true, scanned: true, hasTargetSub: false, monitored: false,
+          manualTrackId: null, selectedTrackId: 't1', selectedSource: 'auto', selectionReason: null,
+          tracks: [{ id: 't1', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' }],
+        },
+      },
+    };
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    assert.equal(app.state.titles['sonarr:101'].monitored, true);
+    assert.equal(app.state.queue.length, 0, 'monitor mode none suppresses automatic queueing');
+    const monitorEvent = app.state.events.find((event) => (
+      event.kind === 'integration' && event.source === 'sonarr' && event.eventType === 'monitor-sync'
+    ));
+    assert.ok(monitorEvent);
+    assert.match(monitorEvent.summary, /1 newly monitored/);
+    assert.match(monitorEvent.summary, /queued 0 translation/);
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('syncArr queues newly monitored unscanned files through the background fast scan', async () => {
+  const dir = tempDir('translatarr-sync-unscanned-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Show', tvdbId: 101, path: dir, monitored: true }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([{
+        id: 70, seasonNumber: 1, relativePath: path.basename(media), path: mediaPath, size: 5,
+      }]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([{
+        episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: true,
+      }]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 0, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    app.library.scanFileFast = async (title, file) => {
+      file.scanned = true;
+      file.lastScannedAt = new Date().toISOString();
+      file.hasTargetSub = false;
+      file.tracks = [{ id: 't1', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' }];
+      return file;
+    };
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    const file = Object.values(app.state.titles['sonarr:101'].files)[0];
+    assert.equal(file.scanned, false, 'metadata import starts unscanned');
+    assert.equal(await app.waitFor(
+      () => app.state.queue.some((job) => job.type === 'translate') && file.scanned === true,
+      { timeoutMs: 5000 },
+    ), true, 'background scan then queues the newly monitored file');
+    assert.equal(app.state.queue.filter((job) => job.type === 'translate').length, 1);
+    assert.equal(app.state.queue.filter((job) => job.type === 'context').length, 1);
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('syncArr monitor mode all queues an unmonitored file after its background scan', async () => {
+  const dir = tempDir('translatarr-sync-monitor-all-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Show', tvdbId: 101, path: dir, monitored: false }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([{
+        id: 70, seasonNumber: 1, relativePath: path.basename(media), path: mediaPath, size: 5,
+      }]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([{
+        episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: false,
+      }]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'all' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 0, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    app.library.scanFileFast = async (title, file) => {
+      file.scanned = true;
+      file.lastScannedAt = new Date().toISOString();
+      file.hasTargetSub = false;
+      file.tracks = [{ id: 't1', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' }];
+      return file;
+    };
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    assert.equal(app.state.titles['sonarr:101'].monitored, false);
+    assert.equal(await app.waitFor(
+      () => app.state.queue.some((job) => job.type === 'translate'),
+      { timeoutMs: 5000 },
+    ), true, 'mode all ignores unmonitored flags for auto queueing');
+    assert.equal(app.state.queue.filter((job) => job.type === 'translate').length, 1);
+    assert.equal(app.state.queue.filter((job) => job.type === 'context').length, 0);
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('runArrMonitorSync is single-flight and periodic scheduling follows Arr connections and interval', async () => {
+  const dir = tempDir('translatarr-arr-monitor-timer-');
+  let release = () => {};
+  let gate = new Promise((resolve) => { release = resolve; });
+  let seriesRequests = 0;
+  const arrServer = http.createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/api/v3/series') {
+      seriesRequests += 1;
+      await gate;
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify([]));
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify([]));
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  const app = makeApp(dir);
+  let stopped = false;
+  try {
+    assert.equal(app.arrMonitorSyncTimer, null, 'no timer without Arr connections');
+    assert.equal(app.arrMonitorSyncNextAt, null);
+    await app.updateSettings(baseSettings({
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 60, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    assert.ok(app.arrMonitorSyncTimer, 'timer scheduled when Arr connection configured');
+    assert.ok(app.arrMonitorSyncNextAt > Date.now() + 50_000, 'first periodic sync waits for the interval');
+
+    const first = app.runArrMonitorSync();
+    assert.equal(await app.waitFor(() => seriesRequests >= 1, { timeoutMs: 3000 }), true);
+    const second = app.runArrMonitorSync();
+    assert.equal(app.arrMonitorSyncRunning, true);
+    assert.equal(seriesRequests, 1, 'second call joins the in-flight sync instead of overlapping');
+    release();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    assert.equal(firstResult.ok, true);
+    assert.equal(secondResult.ok, true);
+    assert.equal(seriesRequests, 1, 'periodic sync is single-flight');
+    assert.equal(app.arrMonitorSyncRunning, false);
+
+    await app.updateSettings({ arr: { checkIntervalSeconds: 0 } });
+    assert.equal(app.arrMonitorSyncTimer, null, '0 disables the periodic monitor sync');
+    assert.equal(app.arrMonitorSyncNextAt, null);
+    assert.equal(await app.runArrMonitorSync(), null);
+    assert.equal(seriesRequests, 1, 'disabled interval skips runArrMonitorSync');
+
+    await app.updateSettings({ arr: { checkIntervalSeconds: 60, sonarr: { url: '' } } });
+    assert.equal(app.arrMonitorSyncTimer, null, 'no timer without a configured Sonarr/Radarr connection');
+    assert.equal(app.arrMonitorSyncNextAt, null);
+    assert.equal(await app.runArrMonitorSync(), null);
+    assert.equal(seriesRequests, 1);
+
+    await app.updateSettings({ arr: { sonarr: { url: arrUrl, apiKey: 'sonarr-key' } } });
+    assert.ok(app.arrMonitorSyncTimer);
+    await app.stop();
+    stopped = true;
+    assert.equal(app.arrMonitorSyncClosed, true);
+    assert.equal(app.arrMonitorSyncTimer, null);
+    assert.equal(app.arrMonitorSyncNextAt, null);
+  } finally {
+    release();
+    await new Promise((resolve) => arrServer.close(resolve));
+    if (!stopped) await app.stop();
   }
 });
 
@@ -1428,6 +1934,11 @@ test('cancelling a library scan stops cleanly, leaves unfinished files unscanned
       { running: scan.running, cancelling: scan.cancelling, cancelled: scan.cancelled, done: scan.done, total: scan.total },
       { running: false, cancelling: false, cancelled: true, done: 1, total: 3 },
     );
+    assert.equal(scan.force, false);
+    assert.deepEqual(scan.titleScans, []);
+    const scanEvents = app.overview().events.filter((event) => event.kind === 'scan' && event.source === 'library');
+    assert.ok(scanEvents.some((event) => event.eventType === 'scan-started' && event.summary === 'File scan started — 3 file(s)'));
+    assert.ok(scanEvents.some((event) => event.eventType === 'scan-cancelled' && event.ok === true && event.summary === 'File scan cancelled — 1/3 files'));
     assert.equal(files.f1.scanned, true);
     assert.equal(files.f2.scanned, false, 'the cancelled in-progress file stays unscanned');
     assert.equal(files.f2.error ?? null, null);
@@ -1456,6 +1967,9 @@ test('cancelling a library scan stops cleanly, leaves unfinished files unscanned
       { running: after.running, cancelling: after.cancelling, cancelled: after.cancelled, done: after.done, total: after.total },
       { running: false, cancelling: false, cancelled: false, done: 2, total: 2 },
     );
+    assert.ok(app.overview().events.some((event) => (
+      event.eventType === 'scan-completed' && event.summary === 'File scan completed — 2/2 files'
+    )));
     assert.equal(files.f2.scanned, true);
     assert.equal(files.f3.scanned, true);
   } finally {
@@ -1655,7 +2169,7 @@ test('translation triggers Bazarr scan-disk and Bazarr API failures never fail t
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Mock', baseUrl: mockLm.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
       arr: { bazarr: { url: bzUrl, apiKey: 'bz-secret' } },
     }));
@@ -1780,7 +2294,8 @@ test('translation warnings are stored on the job and surfaced in queue history',
   const app = makeApp(dir);
   try {
     await app.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -1832,7 +2347,7 @@ test('restart during an active translation fetch requeues and finishes the job c
   try {
     app1 = makeApp(dir);
     await app1.updateSettings(baseSettings({
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Slow', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -1895,7 +2410,7 @@ test('restart finishes an interrupted translation when a valid sidecar was alrea
   try {
     await app1.updateSettings(baseSettings({
       output: { format: 'srt' },
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: offlineUrl }],
     }));
     await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -1956,7 +2471,7 @@ test('restart quarantines a suspicious sidecar and redoes the translation', { sk
   try {
     await app1.updateSettings(baseSettings({
       output: { format: 'srt' },
-      queue: { autoTranslate: true, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: offlineUrl }],
     }));
     await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -2022,7 +2537,8 @@ test('restart finishes an interrupted context job when the profile was already c
   try {
     await app1.updateSettings(baseSettings({
       output: { format: 'srt' },
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Offline', baseUrl: offlineUrl }],
     }));
     await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -2099,7 +2615,8 @@ test('restart during active context generation requeues and completes without pa
   try {
     app1 = makeApp(dir);
     await app1.updateSettings(baseSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
       backends: [{ name: 'Slow', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
     }));
     await sendWebhook(app1, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
@@ -2214,7 +2731,7 @@ test('stop waits for accepted webhook processing before persisting restart state
     fetchImpl: localOnlyFetch,
     logger: silentLogger,
   });
-  app.settings.save({ queue: { autoTranslate: false, autoContext: false } });
+  app.settings.save({ queue: { autoContext: false } });
   app.library.upsertFileFromMeta = async (title, meta) => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     const now = new Date().toISOString();
@@ -2246,6 +2763,611 @@ test('stop waits for accepted webhook processing before persisting restart state
   assert.ok(app2.state.events.some((event) => event.source === 'sonarr'), 'webhook event recorded');
 });
 
+
+test('library monitor mode filters auto work, preserves manual jobs, and manual queueing ignores the mode', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-monitor-mode-');
+  const { video } = await makeVideoFixtures(dir);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const payload = sonarrDownloadPayload({ videoPath: video, seriesId: 1, tvdbId: 101 });
+    payload.series.monitored = false;
+    payload.episodes[0].monitored = false;
+    await sendWebhook(app, 'sonarr', payload);
+    const title = app.state.titles['sonarr:101'];
+    assert.equal(title.monitored, false);
+    const file = Object.values(title.files)[0];
+    assert.equal(file.monitored, false);
+    assert.equal(app.state.queue.length, 0, 'unmonitored files are not auto-queued in monitored mode');
+
+    await app.updateSettings({ library: { monitorMode: 'all' } });
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(await app.waitFor(() => app.state.queue.length === 1, { timeoutMs: 5000 }), true, 'mode all ignores monitored flags');
+
+    await app.updateSettings({ library: { monitorMode: 'monitored' } });
+    assert.equal(app.state.queue.length, 0, 'mode change prunes the automatic job');
+    const pruned = app.state.history.find((entry) => entry.state === 'skipped');
+    assert.equal(pruned.reason, 'File is not monitored');
+
+    const view = app.titleView('sonarr:101');
+    const track = view.files[0].tracks.find((entry) => entry.translatable);
+    app.queueTranslation('sonarr:101', view.files[0].id, track.id);
+    assert.equal(app.state.queue.length, 1);
+    assert.equal(app.state.queue[0].manual, true);
+
+    await app.updateSettings({ library: { monitorMode: 'none' } });
+    assert.equal(app.state.queue.length, 1, 'manual jobs stay when the file becomes ineligible');
+    assert.equal(app.state.queue[0].manual, true);
+
+    app.clearQueue();
+    Object.values(app.state.titles['sonarr:101'].files)[0].manualTrackId = null;
+    const manual = app.queueMissingTranslations();
+    assert.equal(manual.unmonitored, 0);
+    assert.equal(manual.queued, 1, 'manual queueMissingTranslations ignores monitor mode none');
+    assert.equal(app.state.queue.length, 1);
+    const bulkJob = app.state.queue[0];
+    assert.equal(bulkJob.userQueued, true, 'manual bulk queue marks jobs userQueued');
+    assert.equal(bulkJob.manual, false);
+
+    await app.updateSettings({ library: { monitorMode: 'monitored' } });
+    assert.equal(app.state.queue.some((entry) => entry.id === bulkJob.id), true, 'userQueued bulk job survives monitor reconciliation');
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(app.state.queue.some((entry) => entry.id === bulkJob.id), true, 'userQueued bulk job survives webhook evaluateTitle');
+    app.reconcileAll();
+    assert.equal(app.state.queue.some((entry) => entry.id === bulkJob.id), true, 'userQueued bulk job survives reconcileAll');
+
+    app.clearQueue();
+    const monitoredManual = app.queueMissingTranslations();
+    assert.equal(monitoredManual.queued, 1, 'manual bulk queueing works for unmonitored files in monitored mode');
+    const monitoredBulkJob = app.state.queue[0];
+    assert.equal(monitoredBulkJob.userQueued, true);
+    app.reconcileAll();
+    assert.equal(
+      app.state.queue.some((entry) => entry.id === monitoredBulkJob.id),
+      true,
+      'userQueued bulk job for an unmonitored file survives reconciliation in monitored mode',
+    );
+  } finally {
+    await app.stop();
+  }
+});
+
+test('automatic translation follows monitor mode while auto context stays an independent toggle', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-monitor-auto-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const payload = sonarrDownloadPayload({ videoPath: video, seriesId: 1, tvdbId: 101 });
+    payload.series.monitored = false;
+    payload.episodes[0].monitored = false;
+
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(app.state.queue.length, 0, 'unmonitored files skip automatic translation and context in monitored mode');
+
+    await app.updateSettings({ library: { monitorMode: 'all' } });
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(await app.waitFor(
+      () => app.state.queue.some((job) => job.type === 'translate')
+        && app.state.queue.some((job) => job.type === 'context'),
+      { timeoutMs: 10_000 },
+    ), true, 'mode all ignores monitored flags for automatic translation and context');
+    const autoTranslation = app.state.queue.find((job) => job.type === 'translate');
+    assert.equal(autoTranslation.manual, false);
+    assert.equal(autoTranslation.userQueued, false);
+
+    await app.updateSettings({ library: { monitorMode: 'monitored' } });
+    assert.equal(app.state.queue.length, 0, 'switching to monitored prunes automatic work for unmonitored files');
+
+    app.queueContext('sonarr:101', 1);
+    assert.equal(app.state.queue.filter((job) => job.type === 'context').length, 1);
+    await app.updateSettings({ library: { monitorMode: 'none' } });
+    assert.equal(
+      app.state.queue.filter((job) => job.type === 'context').length,
+      1,
+      'manual context generation survives monitor pruning',
+    );
+
+    app.clearQueue();
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(
+      app.state.queue.length,
+      0,
+      'monitor mode none suppresses automatic translation and context even with autoContext enabled',
+    );
+
+    await app.updateSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+    });
+    payload.series.monitored = true;
+    payload.episodes[0].monitored = true;
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(await app.waitFor(
+      () => app.state.queue.some((job) => job.type === 'translate'),
+      { timeoutMs: 10_000 },
+    ), true, 'automatic translation runs with autoContext disabled');
+    assert.equal(
+      app.state.queue.filter((job) => job.type === 'context').length,
+      0,
+      'autoContext false suppresses automatic context jobs',
+    );
+    app.queueContext('sonarr:101', 1);
+    assert.equal(
+      app.state.queue.filter((job) => job.type === 'context').length,
+      1,
+      'manual context generation still works with autoContext disabled',
+    );
+  } finally {
+    await app.stop();
+  }
+});
+
+test('webhook title upsert skips folder scan for unmonitored titles and scans once monitored', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-title-scan-monitor-');
+  const { video } = await makeVideoFixtures(dir);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const series = {
+      id: 2,
+      title: 'Unmonitored Show',
+      path: dir,
+      tvdbId: 202,
+      monitored: false,
+    };
+    await sendWebhook(app, 'sonarr', { eventType: 'SeriesAdd', series });
+    let title = app.state.titles['sonarr:202'];
+    assert.equal(title.monitored, false);
+    assert.equal(Object.keys(title.files).length, 0, 'unmonitored title folder is not scanned');
+
+    await sendWebhook(app, 'sonarr', { eventType: 'SeriesAdd', series: { ...series, monitored: true } });
+    title = app.state.titles['sonarr:202'];
+    assert.equal(title.monitored, true);
+    assert.equal(Object.keys(title.files).length, 1);
+    assert.equal(Object.values(title.files)[0].path, video.replace(/\\/g, '/'));
+  } finally {
+    await app.stop();
+  }
+});
+
+test('requeue clears active jobs and queues monitored missing files under the current language profile', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-requeue-');
+  const { video } = await makeVideoFixtures(dir);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, seriesId: 1, tvdbId: 101 }));
+    const monitoredTitle = app.state.titles['sonarr:101'];
+    const file = Object.values(monitoredTitle.files)[0];
+    const trackId = file.selectedTrackId;
+    assert.ok(trackId);
+    monitoredTitle.files.f_unscanned = {
+      id: 'f_unscanned',
+      path: path.join(dir, 'unscanned.mkv'),
+      exists: true,
+      scanned: false,
+      tracks: [],
+      monitored: null,
+    };
+    app.state.titles['sonarr:202'] = {
+      id: 'sonarr:202',
+      source: 'sonarr',
+      kind: 'series',
+      title: 'Unmonitored Show',
+      monitored: false,
+      path: dir,
+      contexts: {},
+      files: {
+        f2: {
+          id: 'f2',
+          path: path.join(dir, 'never.mkv'),
+          exists: true,
+          scanned: true,
+          hasTargetSub: false,
+          monitored: false,
+          tracks: [{ id: 't2', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' }],
+          manualTrackId: null,
+          selectedTrackId: null,
+          selectedSource: null,
+          selectionReason: null,
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+
+    await app.updateSettings({ library: { monitorMode: 'monitored' } });
+
+    const oldJob = app.queue.enqueueTranslate({
+      titleId: 'sonarr:101',
+      titleName: monitoredTitle.title,
+      kind: 'series',
+      filePath: video,
+      trackId,
+      trackLabel: 'EN',
+      manual: false,
+    });
+    assert.equal(oldJob.created, true);
+
+    const result = app.requeueQueue();
+    assert.equal(result.ok, true);
+    assert.equal(result.cleared, 1);
+    assert.equal(result.queued, 1);
+    assert.equal(result.unmonitored, 1);
+    assert.equal(result.unscanned, 1);
+    assert.equal(result.files, 1);
+    assert.equal(result.titles, 1);
+    const oldHistory = app.state.history.find((entry) => entry.id === oldJob.job.id);
+    assert.equal(oldHistory.state, 'skipped');
+    assert.match(oldHistory.reason, /Requeued for the current library monitor mode and language profile/);
+    const active = app.state.queue.filter((entry) => entry.type === 'translate');
+    assert.equal(active.length, 1);
+    assert.equal(active[0].filePath, video.replace(/\\/g, '/'));
+    assert.equal(active[0].userQueued, true);
+    assert.notEqual(active[0].id, oldJob.job.id);
+    assert.equal(
+      app.state.queue.filter((entry) => entry.type === 'context').length,
+      0,
+      'requeue respects autoContext false',
+    );
+
+    const cleared = app.clearQueue();
+    assert.deepEqual(cleared, { ok: true, cleared: 1 });
+    assert.equal(app.state.queue.length, 0);
+    const cancelled = app.state.history.find((entry) => entry.id === active[0].id);
+    assert.equal(cancelled.state, 'cancelled');
+    assert.equal(cancelled.reason, 'Queue cleared by user');
+
+    await app.updateSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+    });
+    const withContext = app.requeueQueue();
+    assert.equal(withContext.queued, 1);
+    const contextJobs = app.state.queue.filter((entry) => entry.type === 'context');
+    assert.equal(contextJobs.length, 1, 'requeue sweeps auto context when enabled');
+    assert.equal(contextJobs[0].titleId, 'sonarr:101');
+    assert.equal(contextJobs[0].seasonNumber, 1);
+    assert.equal(contextJobs[0].manual, false);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('clearQueue cancels queued jobs and requests abort for running jobs', () => {
+  const dir = tempDir('translatarr-clear-queue-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools: { ffmpeg: null, ffprobe: null, error: 'unused' },
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  try {
+    const queued = app.queue.createJob({
+      type: 'translate', titleId: 'sonarr:1', titleName: 'X', kind: 'series',
+      filePath: '/media/a.mkv', trackId: 't1', trackLabel: 'EN',
+    });
+    app.state.queue.push(queued);
+    const running = app.queue.createJob({
+      type: 'translate', titleId: 'sonarr:1', titleName: 'X', kind: 'series',
+      filePath: '/media/b.mkv', trackId: 't2', trackLabel: 'EN',
+    });
+    running.state = 'running';
+    running.startedAt = new Date().toISOString();
+    app.state.queue.push(running);
+    let abortedId = null;
+    app.queue.onRunningCancel = (job) => { abortedId = job.id; };
+
+    const result = app.clearQueue();
+    assert.deepEqual(result, { ok: true, cleared: 2 });
+    assert.equal(app.state.queue.length, 1);
+    assert.equal(app.state.queue[0].id, running.id);
+    assert.equal(running.cancelRequested, true);
+    assert.equal(running.cancelState, 'cancelled');
+    assert.equal(running.cancelReason, 'Queue cleared by user');
+    assert.equal(abortedId, running.id);
+    assert.equal(queued.state, 'cancelled');
+    assert.equal(queued.reason, 'Queue cleared by user');
+    assert.ok(app.state.history.some((entry) => entry.id === queued.id && entry.state === 'cancelled'));
+  } finally {
+    app.stop();
+  }
+});
+
+test('clearHistory clears completed job history and events while keeping active queue and titles', () => {
+  const dir = tempDir('translatarr-clear-history-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools: { ffmpeg: null, ffprobe: null, error: 'unused' },
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  try {
+    const active = app.queue.createJob({
+      type: 'translate', titleId: 'sonarr:1', titleName: 'X', kind: 'series',
+      filePath: '/media/a.mkv', trackId: 't1', trackLabel: 'EN',
+    });
+    app.state.queue.push(active);
+    app.state.history.push(
+      { id: 'tr_done', type: 'translate', state: 'done' },
+      { id: 'tr_failed', type: 'translate', state: 'failed' },
+      { id: 'tr_cancelled', type: 'translate', state: 'cancelled' },
+      { id: 'ctx_skipped', type: 'context', state: 'skipped' },
+    );
+    app.state.events.push(
+      { id: 'evt_webhook', kind: 'webhook', source: 'sonarr' },
+      { id: 'evt_integration', kind: 'integration', source: 'radarr' },
+      { id: 'evt_queue', kind: 'queue', source: 'queue' },
+      { id: 'evt_scan', kind: 'scan', source: 'library' },
+      { id: 'evt_notification', kind: 'notification', source: 'app' },
+    );
+    const now = new Date().toISOString();
+    app.state.titles['sonarr:1'] = {
+      id: 'sonarr:1', source: 'sonarr', kind: 'series', title: 'Show',
+      contexts: { 1: { profile: { synopsis: 'Keep context' } } },
+      files: {}, updatedAt: now,
+    };
+
+    const result = app.clearHistory();
+    assert.deepEqual(result, { ok: true, removedJobs: 4, removedEvents: 5 });
+    assert.deepEqual(app.state.history, []);
+    assert.deepEqual(app.state.events, []);
+    assert.equal(app.state.queue.length, 1, 'active queue is untouched');
+    assert.equal(app.state.queue[0], active);
+    assert.equal(app.state.titles['sonarr:1'].title, 'Show');
+    assert.equal(app.state.titles['sonarr:1'].contexts[1].profile.synopsis, 'Keep context');
+
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'data', 'state.json'), 'utf8'));
+    assert.deepEqual(saved.history, []);
+    assert.deepEqual(saved.events, []);
+    assert.equal(saved.queue.length, 1);
+    assert.equal(saved.titles['sonarr:1'].title, 'Show');
+
+    assert.deepEqual(app.clearHistory(), { ok: true, removedJobs: 0, removedEvents: 0 });
+    app.state.history = undefined;
+    app.state.events = null;
+    assert.deepEqual(app.clearHistory(), { ok: true, removedJobs: 0, removedEvents: 0 });
+    assert.deepEqual(app.state.history, []);
+    assert.deepEqual(app.state.events, []);
+  } finally {
+    app.stop();
+  }
+});
+
+test('same-path media upgrade backs up stale target sidecar, notifies, prunes old job and requeues', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-upgrade-');
+  const { video } = await makeVideoFixtures(dir);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, seriesId: 1, tvdbId: 101, episodeFileId: 10 }));
+    const videoPath = video.replace(/\\/g, '/');
+    const title = app.state.titles['sonarr:101'];
+    const file = Object.values(title.files)[0];
+    assert.equal(file.mtimeMs != null, true);
+    const track = file.tracks.find((entry) => entry.translatable);
+    assert.ok(track);
+    file.manualTrackId = track.id;
+    writeSidecar(dir, 'video.ru.srt', SRT_EN);
+    const oldJob = app.queue.enqueueTranslate({
+      titleId: 'sonarr:101',
+      titleName: title.title,
+      kind: 'series',
+      filePath: videoPath,
+      trackId: track.id,
+      trackLabel: 'EN',
+      manual: false,
+    });
+    assert.equal(oldJob.created, true);
+
+    await app.updateSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+    });
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(video, future, future);
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video, seriesId: 1, tvdbId: 101, episodeFileId: 11,
+    }));
+
+    assert.equal(fs.existsSync(path.join(dir, 'video.ru.srt')), false);
+    const backups = fs.readdirSync(dir).filter((name) => /^video\.ru\.srt\.stale-\d+(?:-\d+)?\.bak$/.test(name));
+    assert.equal(backups.length, 1);
+    assert.equal(fs.readFileSync(path.join(dir, backups[0]), 'utf8'), SRT_EN, 'backup is non-destructive');
+
+    const updatedTitle = app.state.titles['sonarr:101'];
+    const updatedFile = Object.values(updatedTitle.files).find((entry) => entry.path === videoPath);
+    assert.ok(updatedFile);
+    assert.equal(updatedFile.manualTrackId, track.id, 'manual track selection is preserved');
+    const oldHistory = app.state.history.find((entry) => entry.id === oldJob.job.id);
+    assert.ok(oldHistory, 'old active job is moved to history');
+    assert.match(oldHistory.reason, /Media file was updated/);
+    const active = app.state.queue.filter((entry) => entry.type === 'translate' && entry.filePath === videoPath && !entry.cancelRequested);
+    assert.equal(active.length, 1, 'replacement translation is queued for the new media');
+
+    const events = app.overview().events;
+    const notification = events.find((event) => event.kind === 'notification' && event.eventType === 'file-updated');
+    assert.ok(notification);
+    assert.equal(notification.source, 'library');
+    assert.equal(notification.variant, 'info');
+    assert.equal(notification.ok, true);
+    assert.equal(notification.summary, 'Media file updated: video.mkv — previous target subtitle moved aside');
+    assert.deepEqual(notification.target, { href: `#/titles/${encodeURIComponent('sonarr:101')}` });
+  } finally {
+    await app.stop();
+  }
+});
+
+test('background scan records start/completed/cancelled events and exposes force and titleScans', async () => {
+  const dir = tempDir('translatarr-scan-events-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools: { ffmpeg: null, ffprobe: null, error: 'unused' },
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  try {
+    app.state.titles['sonarr:1'] = {
+      id: 'sonarr:1', title: 'Scan Show', kind: 'series', source: 'sonarr', path: '/media',
+      files: {
+        f1: { id: 'f1', path: '/media/e1.mkv', exists: true, scanned: true, tracks: [] },
+        f2: { id: 'f2', path: '/media/e2.mkv', exists: true, scanned: false, tracks: [] },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    app.library.scanFileFast = async (title, file) => {
+      file.scanned = true;
+      file.lastScannedAt = new Date().toISOString();
+      return file;
+    };
+
+    const started = app.scanAllFiles();
+    assert.equal(started.started, true);
+    assert.equal(started.files, 1);
+    assert.equal(await app.waitFor(
+      () => app.overview().events.some((event) => event.eventType === 'scan-completed'),
+      { timeoutMs: 3000 },
+    ), true);
+    let scanEvents = app.overview().events.filter((event) => event.kind === 'scan' && event.source === 'library');
+    assert.ok(scanEvents.some((event) => event.eventType === 'scan-started' && event.summary === 'File scan started — 1 file(s)'));
+    assert.ok(scanEvents.some((event) => event.eventType === 'scan-completed' && event.summary === 'File scan completed — 1/1 files'));
+    assert.equal(app.overview().libraryScan.force, false);
+    assert.deepEqual(app.overview().libraryScan.titleScans, []);
+
+    const forced = app.scanAllFiles({ force: true });
+    assert.equal(forced.started, true);
+    assert.equal(forced.files, 2);
+    assert.equal(forced.force, true);
+    assert.equal(await app.waitFor(
+      () => app.overview().events.some((event) => event.eventType === 'scan-completed' && event.summary === 'File scan completed — 2/2 files'),
+      { timeoutMs: 3000 },
+    ), true);
+    scanEvents = app.overview().events.filter((event) => event.kind === 'scan' && event.source === 'library');
+    assert.ok(scanEvents.some((event) => event.eventType === 'scan-started' && event.summary === 'File scan started — 2 file(s) (force rescan)'));
+    assert.equal(app.overview().libraryScan.force, true);
+
+    app.state.titles = {};
+    const before = app.overview().events.length;
+    assert.equal(await app.scanUnscannedFiles(), 0);
+    assert.equal(app.overview().events.length, before, 'zero-task scan records no events');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('refreshTitle tracks active title scans and records start/completed/failed events', async () => {
+  const dir = tempDir('translatarr-title-scan-events-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools: { ffmpeg: null, ffprobe: null, error: 'unused' },
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  try {
+    app.state.titles['sonarr:500'] = {
+      id: 'sonarr:500', title: 'Rescan Show', kind: 'series', source: 'sonarr',
+      path: '/media/show', files: {}, contexts: {}, updatedAt: new Date().toISOString(),
+    };
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    app.library.refreshTitle = async () => {
+      await gate;
+      return 2;
+    };
+    const pending = app.refreshTitle('sonarr:500');
+    const scanning = app.overview().libraryScan.titleScans;
+    assert.equal(scanning.length, 1);
+    assert.equal(scanning[0].titleId, 'sonarr:500');
+    assert.equal(scanning[0].titleName, 'Rescan Show');
+    assert.ok(scanning[0].startedAt);
+    const started = app.overview().events.find((event) => event.eventType === 'title-scan-started');
+    assert.ok(started);
+    assert.equal(started.kind, 'scan');
+    assert.equal(started.source, 'library');
+    assert.equal(started.summary, 'Rescanning title files: Rescan Show');
+    assert.deepEqual(started.target, { href: '#/titles/sonarr%3A500' });
+    release();
+    assert.equal(await pending, 2);
+    const completed = app.overview().events.find((event) => event.eventType === 'title-scan-completed');
+    assert.ok(completed);
+    assert.equal(completed.summary, 'Rescanned Rescan Show — 2 file(s)');
+    assert.deepEqual(completed.target, { href: '#/titles/sonarr%3A500' });
+    assert.deepEqual(app.overview().libraryScan.titleScans, []);
+
+    app.library.refreshTitle = async () => { throw new Error('boom'); };
+    await assert.rejects(() => app.refreshTitle('sonarr:500'), /boom/);
+    const failed = app.overview().events.find((event) => event.eventType === 'title-scan-failed');
+    assert.ok(failed);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error, 'boom');
+    assert.match(failed.summary, /Rescan Show/);
+    assert.deepEqual(app.overview().libraryScan.titleScans, []);
+
+    const count = app.overview().events.length;
+    await assert.rejects(() => app.refreshTitle('sonarr:404'), (error) => error.statusCode === 404);
+    assert.equal(app.overview().events.length, count, 'unknown title records no scan event');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('updateSettings records language-profile-changed notification only for profile changes', async () => {
+  const dir = tempDir('translatarr-profile-notify-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools: { ffmpeg: null, ffprobe: null, error: 'unused' },
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], preferDialogue: true },
+    }));
+    const count = () => app.overview().events.filter((event) => event.eventType === 'language-profile-changed').length;
+    const initial = count();
+    await app.updateSettings({ queue: { autoContext: false } });
+    assert.equal(count(), initial, 'queue-only save does not notify');
+
+    await app.updateSettings({ languageProfile: { sourceLanguages: ['EN', 'JA'] } });
+    assert.equal(count(), initial + 1);
+    const notification = app.overview().events.find((event) => event.eventType === 'language-profile-changed');
+    assert.equal(notification.kind, 'notification');
+    assert.equal(notification.source, 'app');
+    assert.equal(notification.variant, 'info');
+    assert.equal(notification.ok, true);
+    assert.deepEqual(notification.target, { href: '#/queue' });
+    assert.match(notification.summary, /Requeue items/);
+    assert.match(notification.summary, /library monitor mode and language profile/);
+
+    await app.updateSettings({ languageProfile: { targetLang: 'ru', sourceLanguages: ['en', 'ja'], preferDialogue: true } });
+    assert.equal(count(), initial + 1, 'normalization-equivalent profile does not notify again');
+  } finally {
+    await app.stop();
+  }
+});
 
 test('metadata and arr availability tests update health, respect manual cooldown and use credential overrides', async () => {
   const dir = tempDir('subtitle-translator-avail-');
@@ -2350,7 +3472,7 @@ test('idle backend health checks expose overall status and follow queue.check in
   app.start();
   try {
     await app.updateSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 12 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 12 },
       backends: [{ name: 'Idle', baseUrl: 'http://idle.local/v1', model: 'idle-model', enabled: true }],
     });
     let status = app.overview().backendHealthCheck;
@@ -2372,7 +3494,7 @@ test('idle backend health checks expose overall status and follow queue.check in
     assert.equal(overview.backends[0].health.error, 'connection refused');
 
     await app.updateSettings({
-      queue: { autoTranslate: false, autoContext: false, concurrency: 1, backendCheckSeconds: 30 },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 30 },
     });
     status = app.overview().backendHealthCheck;
     assert.equal(status.intervalSeconds, 30);
@@ -2387,5 +3509,113 @@ test('idle backend health checks expose overall status and follow queue.check in
     assert.equal(app.overview().backendHealthCheck.nextCheckAt, null, 'no timer when no backend is enabled');
   } finally {
     await app.stop();
+  }
+});
+
+test('overview returns all retained Arr events in order with kind/source/eventType preserved', async () => {
+  const dir = tempDir('translatarr-arr-events-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools: { ffmpeg: null, ffprobe: null, error: 'unused' },
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  app.start();
+  try {
+    const templates = [
+      { kind: 'webhook', source: 'sonarr', eventType: 'Download', summary: 'Sonarr Download' },
+      { kind: 'webhook', source: 'radarr', eventType: 'Test', summary: 'Radarr Test' },
+      { kind: 'integration', source: 'sonarr', eventType: 'monitor-sync', summary: 'Sonarr monitor sync' },
+      { kind: 'integration', source: 'bazarr', eventType: 'scan-disk', summary: 'Bazarr scan-disk' },
+      { kind: 'webhook', source: 'bazarr', eventType: 'SubtitleDownloaded', summary: 'Bazarr SubtitleDownloaded' },
+      { kind: 'webhook', source: 'radarr', eventType: 'Grab', summary: 'Radarr Grab' },
+    ];
+    for (let i = 0; i < 60; i += 1) {
+      const template = templates[i % templates.length];
+      app.recordEvent({ ...template, summary: `${template.summary} #${i}`, ok: true });
+    }
+
+    const events = app.overview().events;
+    assert.equal(events.length, 60, 'overview exposes more than the latest 50 retained events');
+    assert.equal(events[0].summary, 'Radarr Grab #59', 'newest event is first');
+    assert.equal(events[59].summary, 'Sonarr Download #0', 'oldest retained Arr event remains visible');
+    assert.deepEqual(events.map((event) => event.summary), Array.from({ length: 60 }, (_, offset) => {
+      const index = 59 - offset;
+      const template = templates[index % templates.length];
+      return `${template.summary} #${index}`;
+    }));
+
+    const bySummary = new Map(events.map((event) => [event.summary, event]));
+    const monitorSync = bySummary.get('Sonarr monitor sync #2');
+    assert.ok(monitorSync);
+    assert.equal(monitorSync.kind, 'integration');
+    assert.equal(monitorSync.source, 'sonarr');
+    assert.equal(monitorSync.eventType, 'monitor-sync');
+    assert.equal(monitorSync.ok, true);
+    assert.equal(monitorSync.error, null);
+    assert.equal(monitorSync.jobId, null);
+    assert.equal(typeof monitorSync.id, 'string');
+    assert.ok(Number.isFinite(Date.parse(monitorSync.at)));
+
+    const download = bySummary.get('Sonarr Download #0');
+    assert.equal(download.kind, 'webhook');
+    assert.equal(download.source, 'sonarr');
+    assert.equal(download.eventType, 'Download');
+
+    const testEvent = bySummary.get('Radarr Test #1');
+    assert.equal(testEvent.kind, 'webhook');
+    assert.equal(testEvent.source, 'radarr');
+    assert.equal(testEvent.eventType, 'Test');
+
+    const scanDisk = bySummary.get('Bazarr scan-disk #3');
+    assert.equal(scanDisk.kind, 'integration');
+    assert.equal(scanDisk.source, 'bazarr');
+    assert.equal(scanDisk.eventType, 'scan-disk');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('context draft content errors fail the job instead of marking the backend unavailable', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-context-content-error-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({ catalogue: false, behavior: 'empty' });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files.every((file) => file.scanned && file.selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+
+    const queued = app.queueContext(titleId);
+    assert.equal(queued.queued, true);
+    assert.equal(await app.waitFor(
+      () => app.state.queue.length === 0
+        && app.state.history.some((job) => job.id === queued.jobId && job.type === 'context' && job.state === 'failed'),
+      { timeoutMs: 15_000 },
+    ), true);
+
+    const failed = app.state.history.find((job) => job.id === queued.jobId);
+    assert.match(failed.error, /unusable context draft/);
+    assert.match(failed.error, /finish_reason=stop/);
+    assert.equal(app.state.queue.length, 0);
+    assert.equal(app.worker.workerState.waitingForBackend, false);
+    assert.equal(app.overview().worker.waitingForBackend, false);
+    const backend = app.overview().backends.find((entry) => entry.name === 'Mock');
+    assert.equal(backend.health.ok, true);
+    assert.doesNotMatch(String(backend.health.error ?? ''), /unusable context draft/);
+    assert.equal(app.overview().events.some((event) => event.kind === 'queue' && event.eventType === 'requeued'), false);
+  } finally {
+    await app.stop();
+    await mock.close();
   }
 });

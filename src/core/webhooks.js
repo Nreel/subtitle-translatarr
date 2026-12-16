@@ -192,7 +192,9 @@ class WebhookService {
       case 'title-upsert': {
         const title = this.library.upsertTitle(action.title);
         if (!title) return;
-        if (action.scanFolder) await this.library.scanTitleFolder(title);
+        if (action.scanFolder && this.library.isTitleMonitored(title)) {
+          await this.library.scanTitleFolder(title);
+        }
         this.library.evaluateTitle(title, { kick: false, autoQueue: Boolean(action.scanFolder) });
         this.persistNow();
         this.kick();

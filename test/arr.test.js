@@ -144,6 +144,7 @@ test('Sonarr SeriesAdd emits title-upsert with scanFolder', () => {
       genres: ['Drama', 'Mystery'],
       images: [{ coverType: 'poster', url: 'https://example.test/poster.jpg' }],
       originalLanguage: { id: 1, name: 'German' },
+      monitored: null,
     },
   }]);
 });
@@ -209,6 +210,7 @@ test('Sonarr Download handles single episodeFile and rename-style fields', () =>
       seasonNumber: 1,
       episodeNumber: 2,
       episodeTitle: 'Lies',
+      monitored: null,
       quality: sonarrFile.quality,
       size: 123456,
       sceneName: 'Dark.S01E01.mkv',
@@ -345,6 +347,7 @@ test('Sonarr Rename emits title-upsert and file-rename', () => {
       seasonNumber: 1,
       episodeNumber: 1,
       episodeTitle: 'Secrets',
+      monitored: null,
       quality: sonarrFile.quality,
       size: 123456,
       sceneName: 'Dark.S01E01.mkv',
@@ -434,6 +437,7 @@ test('Radarr Test and MovieAdded events', () => {
     genres: ['Sci-Fi'],
     images: [{ coverType: 'poster', url: 'https://example.test/inception.jpg' }],
     originalLanguage: { id: 1, name: 'English' },
+    monitored: null,
   });
 });
 
@@ -494,6 +498,7 @@ test('Radarr Download with upgrade deletedFiles', () => {
       seasonNumber: null,
       episodeNumber: null,
       episodeTitle: null,
+      monitored: null,
       quality: radarrFile.quality,
       size: 987654,
       sceneName: 'Inception.2010.1080p.mkv',
@@ -643,6 +648,73 @@ test('Bazarr supports snake_case fields, eventType, language priority, dedup', (
 
   const noLang = normalizeWebhook('bazarr', { path: '/media/y.mkv' });
   assert.equal(noLang.actions[0].language, null);
+});
+
+test('Sonarr webhook maps monitored flags with episode overriding series', () => {
+  const basePayload = {
+    eventType: 'Download',
+    series: { ...sonarrSeries, monitored: false },
+    episodeFile: { ...sonarrFile, path: '/tv/Dark/Season 1/Dark.S01E01.mkv', relativePath: 'Season 1/Dark.S01E01.mkv' },
+  };
+
+  const seriesFallback = normalizeWebhook('sonarr', {
+    ...basePayload,
+    episodes: [{ ...sonarrEpisodes[0] }],
+  });
+  assert.equal(seriesFallback.actions[0].title.monitored, false);
+  assert.equal(seriesFallback.actions[1].file.monitored, false);
+
+  const episodeOverride = normalizeWebhook('sonarr', {
+    ...basePayload,
+    episodes: [{ ...sonarrEpisodes[0], monitored: true }],
+  });
+  assert.equal(episodeOverride.actions[1].file.monitored, true);
+
+  const episodeUnmonitored = normalizeWebhook('sonarr', {
+    ...basePayload,
+    series: { ...sonarrSeries, monitored: true },
+    episodes: [{ ...sonarrEpisodes[0], monitored: false }],
+  });
+  assert.equal(episodeUnmonitored.actions[1].file.monitored, false);
+
+  const episodeUnknown = normalizeWebhook('sonarr', {
+    ...basePayload,
+    episodes: [{ ...sonarrEpisodes[0] }],
+  });
+  assert.equal(episodeUnknown.actions[1].file.monitored, false, 'missing episode flag falls back to series flag');
+
+  const unknown = normalizeWebhook('sonarr', {
+    eventType: 'Download',
+    series: { ...sonarrSeries, monitored: 'yes' },
+    episodes: [{ ...sonarrEpisodes[0], monitored: 'no' }],
+    episodeFile: { ...sonarrFile, path: '/tv/Dark/Season 1/Dark.S01E01.mkv', relativePath: 'Season 1/Dark.S01E01.mkv' },
+  });
+  assert.equal(unknown.actions[0].title.monitored, null);
+  assert.equal(unknown.actions[1].file.monitored, null, 'non-boolean flags normalize to null');
+});
+
+test('Radarr webhook maps movie monitored flag to title and file', () => {
+  const unmonitored = normalizeWebhook('radarr', {
+    eventType: 'Download',
+    movie: { ...radarrMovie, monitored: false },
+    movieFile: { ...radarrFile },
+  });
+  assert.equal(unmonitored.actions[0].title.monitored, false);
+  assert.equal(unmonitored.actions[1].file.monitored, false);
+
+  const monitored = normalizeWebhook('radarr', {
+    eventType: 'Rename',
+    movie: { ...radarrMovie, monitored: true },
+    renamedMovieFiles: [{ ...radarrFile, previousPath: '/movies/Inception/old.mkv' }],
+  });
+  assert.equal(monitored.actions[0].title.monitored, true);
+  assert.equal(monitored.actions[1].file.monitored, true);
+
+  const unknown = normalizeWebhook('radarr', {
+    eventType: 'MovieAdded',
+    movie: { ...radarrMovie },
+  });
+  assert.equal(unknown.actions[0].title.monitored, null);
 });
 
 test('Bazarr without media path is ignored', () => {
