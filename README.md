@@ -8,7 +8,7 @@ video file.
 
 ## What it does
 
-- **Webhook-driven processing** — Sonarr and Radarr events (add/import/upgrade/rename/delete)
+- **Webhook-driven processing** — Sonarr and Radarr events (add/import/upgrade/rename/delete/monitor/unmonitor)
   trigger work without a manual folder scan. Bazarr notifications are optional.
 - **Full library title + file list** — optional Sonarr/Radarr API connections list all
   series and movies with posters, search, kind filters and sorting, including each title's
