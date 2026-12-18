@@ -294,9 +294,7 @@ function effectiveGlossary(profile) {
   return out;
 }
 
-function profileTermConflicts(profile) {
-  const p = normalizeContextProfile(profile);
-  const conflicts = [];
+function conflictSources(p) {
   const glossary = [];
   const glossarySeen = new Set();
   for (const entry of p.glossary) {
@@ -314,6 +312,13 @@ function profileTermConflicts(profile) {
     characterSeen.add(key);
     characters.push({ source: character.source, target: character.target });
   }
+  return { glossary, characters };
+}
+
+function profileTermConflicts(profile) {
+  const p = normalizeContextProfile(profile);
+  const conflicts = [];
+  const { glossary, characters } = conflictSources(p);
   for (const term of p.noTranslate) {
     const glossaryMatch = glossary.find((entry) => termCoveredBySource(term, entry.source));
     if (glossaryMatch) {
@@ -326,6 +331,20 @@ function profileTermConflicts(profile) {
     }
   }
   return conflicts;
+}
+
+/**
+ * Drop noTranslate terms covered by a glossary entry or a character with a
+ * target, using the same token-containment rule as profileTermConflicts().
+ */
+function stripConflictingNoTranslate(profile) {
+  const p = normalizeContextProfile(profile);
+  const { glossary, characters } = conflictSources(p);
+  p.noTranslate = p.noTranslate.filter((term) => (
+    !glossary.some((entry) => termCoveredBySource(term, entry.source))
+    && !characters.some((entry) => termCoveredBySource(term, entry.source))
+  ));
+  return p;
 }
 
 function truncateLineAware(text, maxChars) {
@@ -858,6 +877,7 @@ module.exports = {
   isContextEmpty,
   effectiveGlossary,
   profileTermConflicts,
+  stripConflictingNoTranslate,
   formatLLMContext,
   contextWindowLines,
   groupIntoScenes,

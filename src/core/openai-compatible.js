@@ -1,5 +1,7 @@
 'use strict';
 
+const { fromTag, LM_TARGETS, languageName, toSourceCode } = require('./lang');
+
 /**
  * OpenAI-compatible chat client core: talks to any server exposing the
  * OpenAI-style `/models` and `/chat/completions` endpoints.
@@ -504,7 +506,8 @@ const DEFAULT_CONTEXT_SYSTEM_PROMPT = 'Read the supplied material ({{source}} to
   + ' target-language name ({{target}}), gender, role/position, relationships to other named characters'
   + ' (family, ally, rival, master-servant, and how they address each other), speech style/register'
   + ' (formal/informal, archaic, pronouns, honorifics, nicknames, catchphrases) and short notes.'
-  + ' List the recurring names and terms that need a consistent target rendering (glossary, at most 40), and list names or terms that must stay unchanged (noTranslate).'
+  + ' List the recurring names and terms that need a consistent target rendering (glossary, at most 40).'
+  + ' Use noTranslate ONLY for terms that must stay in the source language/script unchanged; do NOT put character names or glossary terms that have target-language ({{target}}) renderings in noTranslate.'
   + ' Answer with ONLY a JSON object with keys synopsis, genre, tone, setting, characters, glossary, noTranslate - no markdown or commentary.'
   + ' characters entries are objects {source, target, gender, role, relations, speech, notes}; glossary entries are objects {source, target}; noTranslate is an array of strings.'
   + ' relations and speech are each ONE plain string, never an object or list; keep each under about 200 characters.'
@@ -522,6 +525,127 @@ function renderContextPrompt(template, { sourceLabel, targetLabel, hasMetadata =
     .replace(/\{\{\s*source\s*\}\}/gi, () => from)
     .replace(/\{\{\s*target\s*\}\}/gi, () => to)
     .trim();
+}
+
+/* ---------- source-language confirmation ---------- */
+
+const SUPPORTED_LANGUAGE_CODES = new Set(LM_TARGETS.map((entry) => entry.code));
+const SUPPORTED_LANGUAGES_TEXT = LM_TARGETS.map((entry) => `${entry.code}=${entry.name}`).join(', ');
+const LANGUAGE_NAME_ALIASES = new Map([
+  ['filipino', 'TL'],
+  ['tagalog', 'TL'],
+  ['mandarin', 'ZH'],
+  ['cantonese', 'ZH'],
+  ['castilian', 'ES'],
+  ['flemish', 'NL'],
+  ['bokmal', 'NB'],
+  ['nynorsk', 'NN'],
+]);
+
+/**
+ * Default source-language confirmation prompt. Placeholders:
+ *   {{tag}}       - the selected track's metadata/filename language tag, or "unknown"
+ *   {{languages}} - supported language codes and names
+ *
+ * The subtitle lines and track tag are sent separately in the user JSON.
+ */
+const DEFAULT_SOURCE_LANG_PROMPT = 'Identify the actual language of the subtitle lines.'
+  + ' The track metadata tag says {{tag}}, but the tag may be wrong; rely on the text of the supplied lines.'
+  + ' Choose the closest supported language from: {{languages}}.'
+  + ' Answer with ONLY a JSON object {"language":"<language code or name>","language_name":"<English language name>"} - no markdown or commentary.';
+
+/** Expand the source-language confirmation prompt for one request. */
+function renderSourceLangPrompt(template, { tag = 'unknown', languages = SUPPORTED_LANGUAGES_TEXT } = {}) {
+  const base = typeof template === 'string' && template.trim() ? template.trim() : DEFAULT_SOURCE_LANG_PROMPT;
+  return base
+    .replace(/\{\{\s*tag\s*\}\}/gi, () => String(tag ?? 'unknown'))
+    .replace(/\{\{\s*languages\s*\}\}/gi, () => String(languages ?? ''))
+    .trim();
+}
+
+function normalizeDetectedLanguage(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  if (!raw) return null;
+  const candidates = [raw];
+  const paren = /^(.+?)\s*\(([^()]+)\)\s*$/.exec(raw);
+  if (paren) candidates.push(paren[2].trim(), paren[1].trim());
+  for (const candidate of candidates) {
+    const cleaned = candidate.replace(/[.。!]+$/g, '').trim();
+    if (!cleaned) continue;
+    const mapped = fromTag(cleaned, { extended: true });
+    const mappedCode = mapped?.code ? toSourceCode(mapped.code) : null;
+    if (mappedCode && SUPPORTED_LANGUAGE_CODES.has(mappedCode)) {
+      return { code: mappedCode, name: languageName(mappedCode) };
+    }
+    const lower = cleaned.toLowerCase().replace(/\s+/g, ' ');
+    let entry = LM_TARGETS.find((item) => item.name.toLowerCase() === lower);
+    if (!entry) {
+      entry = LM_TARGETS.find((item) => item.name.toLowerCase().split(' (')[0] === lower);
+    }
+    const code = entry?.code ? toSourceCode(entry.code) : (LANGUAGE_NAME_ALIASES.get(lower) ?? null);
+    if (code && SUPPORTED_LANGUAGE_CODES.has(code)) {
+      return { code, name: languageName(code) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse an LLM language-identification reply. Accepts the structured JSON
+ * object, a bare code/name, or a short text answer, and returns a supported
+ * language code/name or null when the answer is unusable.
+ */
+function parseLanguageReply(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  for (const object of extractObjects(text)) {
+    if (!object || typeof object !== 'object') continue;
+    for (const key of ['language', 'language_code', 'code', 'lang', 'language_name', 'name']) {
+      const value = object[key];
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const nestedKey of ['code', 'language', 'name', 'language_name']) {
+          const found = normalizeDetectedLanguage(value[nestedKey]);
+          if (found) return found;
+        }
+        continue;
+      }
+      const found = normalizeDetectedLanguage(value);
+      if (found) return found;
+    }
+  }
+  const stripped = text.replace(/^```[a-zA-Z0-9_-]*\s*/, '').replace(/\s*```$/, '').trim();
+  const direct = normalizeDetectedLanguage(stripped);
+  if (direct) return direct;
+  for (const rawLine of stripped.split(/\r?\n/)) {
+    const line = rawLine.trim()
+      .replace(/^[\s>*\-•]+/, '')
+      .replace(/^(?:language|detected|answer|result)\s*[:=-]\s*/i, '')
+      .trim();
+    if (!line) continue;
+    const found = normalizeDetectedLanguage(line);
+    if (found) return found;
+  }
+  return null;
+}
+
+function languageResponseFormat() {
+  return {
+    type: 'json_schema',
+    json_schema: {
+      name: 'source_language',
+      strict: true,
+      schema: {
+        type: 'object',
+        properties: {
+          language: { type: 'string' },
+          language_name: { type: 'string' },
+        },
+        required: ['language', 'language_name'],
+        additionalProperties: false,
+      },
+    },
+  };
 }
 
 function contextResponseFormat() {
@@ -1038,6 +1162,60 @@ class OpenAICompatibleClient {
   }
 
   /**
+   * Ask the model to identify the actual language of sampled subtitle lines
+   * before translation. Uses a strict JSON schema reply, degrading to
+   * json_object and then plain text when the server rejects JSON formats.
+   * Returns `{code, name, tokens}` or null when the reply cannot be mapped to
+   * a supported language; callers fall back to the app's own guess.
+   */
+  async detectLanguage({ texts, tag = null, tagLabel = null, prompt = '', signal } = {}) {
+    if (!this.baseUrl) throw new OpenAICompatibleError(`No ${this.label} server URL set`);
+    if (!this.model) throw new OpenAICompatibleError(`No ${this.label} model selected`);
+    const lines = Array.isArray(texts)
+      ? texts.map((text) => String(text ?? '').trim()).filter(Boolean)
+      : [];
+    if (lines.length === 0) return null;
+    const tagValue = tagLabel ?? tag ?? null;
+    const messages = [
+      {
+        role: 'system',
+        content: renderSourceLangPrompt(prompt, {
+          tag: tagValue ?? 'unknown',
+          languages: SUPPORTED_LANGUAGES_TEXT,
+        }),
+      },
+      { role: 'user', content: JSON.stringify({ track_tag: tagValue, lines }) },
+    ];
+
+    for (const format of ['schema', 'json', 'text']) {
+      const responseFormat = format === 'schema'
+        ? languageResponseFormat()
+        : format === 'json' ? { type: 'json_object' } : null;
+      let reply;
+      try {
+        reply = await this.chat(messages, {
+          maxTokens: 512,
+          responseFormat,
+          temperature: 0,
+          signal,
+        });
+      } catch (error) {
+        const message = String(error?.message ?? '');
+        const shapeRejected = (error?.status === 400 || error?.status === 422)
+          && /response_format|json|schema|grammar/i.test(message);
+        const structuredReplyFailed = error?.status === 502
+          && /structured.?output|finish_reason=length|did not return valid json|invalid json|duplicate json key|response_format|schema|grammar/i.test(message);
+        if (shapeRejected || structuredReplyFailed) continue;
+        throw error;
+      }
+      const parsed = parseLanguageReply(reply?.content);
+      if (!parsed) return null;
+      return { ...parsed, tokens: reply?.tokens ?? 0 };
+    }
+    return null;
+  }
+
+  /**
    * Draft a structured context profile from sampled subtitle lines. Uses the
    * JSON schema reply shape, degrading to json_object on servers that reject
    * the grammar.
@@ -1361,6 +1539,9 @@ module.exports = {
   renderSystemPrompt,
   DEFAULT_CONTEXT_SYSTEM_PROMPT,
   renderContextPrompt,
+  DEFAULT_SOURCE_LANG_PROMPT,
+  renderSourceLangPrompt,
+  parseLanguageReply,
   detectServer,
   parsePartial,
   parseReply,

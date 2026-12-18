@@ -239,6 +239,19 @@ function languageName(code) {
 }
 
 /**
+ * Resolve the source language handed to the LLM. `mode` 'guess' prefers the
+ * app-detected language (`guess.code`, or `guess.lmCode` for extended-only
+ * scripts); 'tag' prefers the track language tag. Each falls back to the other.
+ */
+function resolveSourceLanguage(mode, tagCode, guess) {
+  const tag = tagCode ? toSourceCode(tagCode) : null;
+  const guessRaw = guess && typeof guess === 'object' ? (guess.code || guess.lmCode) : null;
+  const guessed = guessRaw ? toSourceCode(guessRaw) : null;
+  if (mode === 'guess') return guessed || tag || null;
+  return tag || guessed || null;
+}
+
+/**
  * Guess the language of subtitle text. `code` may be `null` when the script is
  * recognised but only mapped in extended mode (`lmCode`).
  */
@@ -354,6 +367,7 @@ module.exports = {
   LM_TAG_TO_CODE,
   fromTag,
   detectLanguage,
+  resolveSourceLanguage,
   toSourceCode,
   filenameCode,
   variantFromTitle,

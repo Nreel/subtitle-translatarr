@@ -8,10 +8,14 @@ The app integrates with Sonarr, Radarr, and Bazarr through two complementary pat
    title/file sync and Bazarr URL + API key for post-translation `scan-disk`.
 
 Webhook processing is asynchronous: the HTTP endpoint validates the token/payload, records
-acceptance, returns `200`, and chains processing serially in arrival order. Each webhook is
-recorded in `state.events` (up to 100) with source, event type, summary of what it changed
-(synced/deleted titles and files, queued/updated/stopped/removed jobs), warnings, and
-success/error. Queue transitions (`queued`, `started`, `done`, `failed`, `cancelled`,
+acceptance, returns `200`, and chains processing serially in arrival order. Webhook file
+upserts and folder scans use the fast probe (`inspectDialogue: false`): ffprobe plus sibling
+sidecar discovery without full ASS dialogue extraction, matching rescans and API scans
+(manual title rescan can still perform full dialogue inspection). Each webhook event records
+the webhook arrival/receipt timestamp, so delayed processing does not shift event times.
+Each webhook is recorded in `state.events` (up to 100) with source, event type, summary of
+what it changed (synced/deleted titles and files, queued/updated/stopped/removed jobs),
+warnings, and success/error. Queue transitions (`queued`, `started`, `done`, `failed`, `cancelled`,
 `skipped`, `requeued`, `warning`, etc.) are recorded in the same event feed, including
 translation warnings (terminology not preserved), quarantined suspicious sidecars, and
 recovery/crash failures. Library notifications and scan events are recorded there too:

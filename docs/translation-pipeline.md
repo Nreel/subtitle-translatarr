@@ -45,14 +45,16 @@ Track selection (`selectSourceTrack` in `src/core/tracks.js`):
 1. Manual track selection (`file.manualTrackId`, set by queuing a track on the title page)
    wins if still translatable.
 2. Otherwise choose the highest-priority source language from the profile with available
-   translatable tracks.
+   translatable tracks. If that language only has non-dialogue (signs/songs/forced/
+   commentary) tracks, keep the first such track as a last resort and try the next source
+   language before falling back to it.
 3. Apply the language profile's **Subtitle track preference**
    (`standard` default, `sdh`, `dialogue`, `first`):
-   - `standard`: normal dialogue (non-SDH) → any dialogue → unknown non-SDH → unknown →
-     all matching; forced/commentary/signs/song tracks are non-dialogue and act as last
-     resort when no dialogue/unknown track exists.
-   - `sdh`: SDH/HI dialogue (not marked non-dialogue) → any dialogue → unknown → all.
-   - `dialogue`: any dialogue (SDH equal to normal) → unknown → all.
+   - `standard`: normal dialogue (non-SDH) → any dialogue → unknown non-SDH → unknown;
+     forced/commentary/signs/song tracks are non-dialogue and act as last resort only
+     when no source language has a dialogue/unknown track.
+   - `sdh`: SDH/HI dialogue (not marked non-dialogue) → any dialogue → unknown.
+   - `dialogue`: any dialogue (SDH equal to normal) → unknown.
    - `first`: first matching track in file order regardless of type.
 4. Ties still select the first track in file order: embedded streams sorted by stream
    ordinal, then sidecar files sorted alphabetically by filename.
@@ -67,6 +69,9 @@ Example with two English tracks: `English (SDH)` and plain `English (Default)`:
 A forced-only track is ignored when a normal dialogue track is available under
 `standard`/`sdh`/`dialogue`, but is selected if it is the only matching track (or under
 `first`). For manual control, select the radio button on the title page and queue it.
+For automatic jobs, if the selected track has no readable subtitle lines (for example a
+signs-only track whose title did not mark it), the worker retries the next auto-selected
+source track in language-priority order. Manually selected tracks never fall back.
 
 A target-language subtitle already present (embedded or sidecar, any supported format)
 sets `hasTargetSub=true`, clears selection, and prevents/prunes translation jobs.
@@ -205,7 +210,10 @@ token-containment rule (plain substring overlaps such as `Lia` inside `Emilia` a
 conflicts); `formatLLMContext()` suppresses those conflicting no-translate entries from
 the prompt (glossary/characters win) without mutating the stored profile, and the Context
 & glossary panel shows a warning banner telling the user to remove the conflicting
-no-translate term.
+no-translate term. Generated context drafts are sanitized with the same rule before saving:
+noTranslate terms covered by a glossary entry or a character with a target are dropped from
+the draft, so generated profiles never store contradictions; manual edits still show the
+warning banner.
 
 `formatLLMContext()` builds the system-prompt brief with sections for translation brief,
 characters, glossary, do-not-translate, style, notes, and (when requested) source lines
@@ -225,7 +233,26 @@ Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, to
 
 Placeholders are expanded per request:
 
-- `{{source}}` — source language name, or `the source language` when unknown.
+- `{{source}}` — source language name, or `the source language` when unknown. The source
+  language follows `languageProfile.sourceLangMode`: `tag` (default) uses the selected
+  subtitle track metadata/sidecar filename language; `guess` uses app language detection
+  on the subtitle text (even if the tag says otherwise). When the chosen source is
+  unavailable (missing tag or inconclusive guess), the other is used as fallback.
+  With `guess` mode and `languageProfile.sourceLangLlmConfirm` enabled (off by default),
+  each translation job runs one LLM language-confirmation request immediately before
+  translating a track: up to 10 dialogue lines (max 800 chars) from the loaded track are
+  sent with `languageProfile.sourceLangLlmPrompt` (default exported as
+  `promptDefaults.sourceLangLlmPrompt`; placeholders `{{tag}}` and `{{languages}}`) and a
+  user JSON payload `{ track_tag, lines }`. The model must reply with JSON
+  `{"language":"...","language_name":"..."}`; supported codes/names override the app
+  guess for all translation batches, while an invalid/unusable reply falls back to the
+  app guess. The default is off; scans, queueing and context generation never make this
+  call. The prompt editor lives under **Settings → Language profile**, appears only for
+  `guess` mode, and includes placeholder/JSON-contract guidance plus **Reset to default**.
+  The stage reports progress (`phase: "language"`) and queue events
+  `language-confirm-started`, `language-confirm-done`, and `language-confirm-failed`
+  (`ok: false` with `error`) so it is visible in the active queue/status bar and Queue
+  history; unusable-reply fallbacks also add a warning to the completed job.
 - `{{target}}` — target language name, or `the target language` when unknown.
 - `{{context}}` — formatted translation brief/characters/glossary/no-translate/style/notes
   block from the file's season profile, preceded by
@@ -251,7 +278,10 @@ sampling scope (`contextSettings`) stays unchanged.
 
 Placeholders are expanded per request (case-insensitive, whitespace allowed inside braces):
 
-- `{{source}}` — source language name, or `the source language` when unknown.
+- `{{source}}` — source language name, or `the source language` when unknown. Resolved by
+  the same `languageProfile.sourceLangMode` rule as translation prompts: `tag` (default)
+  uses track metadata/sidecar filename language, `guess` uses app language detection on
+  subtitle text, with the other as fallback when the chosen source is unavailable.
 - `{{target}}` — target language name, or `the target language` when unknown.
 - `{{metadata}}` — dynamic metadata instructions paragraph. When title metadata is
   supplied (title/overview/genres/tags/characters with gender, age, role, aliases and
@@ -349,6 +379,13 @@ Context generation (`generateContext`) uses the backend's rendered context promp
 message plus a JSON user payload with `source_language`, `target_language`, `lines` and
 optional `metadata`; max output budget 8192 tokens (clamped to context room), same
 structured fallback and thinking/sampling behavior.
+
+Source-language confirmation (`detectLanguage`) uses the language-profile confirmation
+prompt (default exported as `DEFAULT_SOURCE_LANG_PROMPT` / `promptDefaults.sourceLangLlmPrompt`)
+as the system message and a JSON user payload `{ track_tag, lines }`; it requests a JSON
+schema reply `{ language, language_name }`, falling back to `json_object` then plain text
+when rejected, and returns a supported code/name or `null` (which triggers the app-guess
+fallback). It uses temperature 0 and a small output budget (512 tokens).
 
 ## 9. Glossary validation and retry
 

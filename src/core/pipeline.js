@@ -18,7 +18,7 @@ const {
 const { embedStream, verifyMux, embedPlan } = require('./ffmpeg');
 const { sidecarPath } = require('./naming');
 const { cleanupMediaTempFiles } = require('./temp');
-const { toSourceCode, iso3ForCode, languageName } = require('./lang');
+const { toSourceCode, iso3ForCode, languageName, resolveSourceLanguage } = require('./lang');
 const subtitle = require('./subtitle');
 
 /**
@@ -64,6 +64,33 @@ function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds
 }
 
 /**
+ * Small subtitle sample for LLM source-language confirmation: prefer dialogue
+ * styles, keep unique lines, and cap lines/characters so the extra request is
+ * tiny and fits even small context windows.
+ */
+function sampleLanguageLines(subtitleData, { maxLines = 10, maxChars = 800 } = {}) {
+  const events = Array.isArray(subtitleData?.events) ? subtitleData.events : [];
+  const dialogue = events.filter((event) => !event.style || /default|dialog|main|talk/i.test(String(event.style)));
+  const chosen = dialogue.length > 0 ? dialogue : events;
+  const lines = [];
+  const seen = new Set();
+  let chars = 0;
+  for (const event of chosen) {
+    for (const raw of event.lines ?? []) {
+      const line = String(raw ?? '').trim();
+      if (!line) continue;
+      const key = line.toLowerCase();
+      if (seen.has(key)) continue;
+      if (lines.length >= maxLines || chars + line.length > maxChars) return lines;
+      seen.add(key);
+      lines.push(line);
+      chars += line.length;
+    }
+  }
+  return lines;
+}
+
+/**
  * Translate selected subtitle tracks.
  *
  * Per track: load text -> translate batches -> serialize -> write sidecar or mux
@@ -91,6 +118,9 @@ function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds
  *   batchBytes?: number|null,
  *   batchLines?: number|null,
  *   historyLines?: number,
+ *   sourceLangMode?: 'tag'|'guess',
+ *   sourceLangLlmConfirm?: boolean,
+ *   sourceLangLlmPrompt?: string,
  *   engineLabel?: string,
  *   signal?: AbortSignal,
  *   emit?: (event: object) => void,
@@ -113,6 +143,9 @@ async function runTranslation(options) {
     batchBytes = null,
     batchLines = null,
     historyLines = 12,
+    sourceLangMode = 'tag',
+    sourceLangLlmConfirm = false,
+    sourceLangLlmPrompt = '',
     engineLabel = client?.label ?? 'OpenAI-compatible',
     signal,
     emit = () => {},
@@ -167,9 +200,80 @@ async function runTranslation(options) {
 
     if (signal?.aborted) break;
 
-    const sourceLang = job.sourceLang ? toSourceCode(job.sourceLang) : null;
+    const tagSourceLang = job.sourceLang ? toSourceCode(job.sourceLang) : null;
+    let llmGuess = null;
+    let languageConfirmTag = null;
+    let languageConfirmAttempted = false;
+    if (sourceLangMode === 'guess' && sourceLangLlmConfirm && typeof client.detectLanguage === 'function') {
+      const sample = sampleLanguageLines(loaded.subtitle);
+      if (sample.length > 0) {
+        languageConfirmAttempted = true;
+        languageConfirmTag = track.language?.tag || job.sourceLang || track.language?.code || null;
+        emit({
+          type: 'language:start',
+          trackId: track.id,
+          tag: languageConfirmTag,
+          backendName: engineLabel,
+        });
+        let detected = null;
+        try {
+          detected = await client.detectLanguage({
+            texts: sample,
+            tag: languageConfirmTag,
+            tagLabel: languageConfirmTag,
+            prompt: sourceLangLlmPrompt || '',
+            signal,
+          });
+        } catch (error) {
+          if (error?.message === 'cancelled' || signal?.aborted) break;
+          const message = error?.message || String(error);
+          emit({
+            type: 'language:error',
+            trackId: track.id,
+            tag: languageConfirmTag,
+            message,
+          });
+          const wrapped = new Error(`Source language confirmation failed: ${message}`);
+          wrapped.cause = error;
+          if (error && typeof error === 'object' && (error.retryable === true || error.retryableBackend === true)) {
+            wrapped.retryableBackend = true;
+          }
+          throw wrapped;
+        }
+        if (signal?.aborted) break;
+        if (detected && typeof detected === 'object' && detected.code) {
+          llmGuess = {
+            code: detected.code,
+            name: detected.name || languageName(detected.code),
+            confidence: 'llm',
+          };
+          if (Number.isFinite(detected.tokens)) tokensUsed += detected.tokens;
+        }
+      }
+    }
+
+    const sourceLang = resolveSourceLanguage(sourceLangMode, tagSourceLang, llmGuess ?? loaded.guess);
     const targetName = languageName(targetLang);
     const sourceName = sourceLang ? languageName(sourceLang) : null;
+    if (languageConfirmAttempted) {
+      if (llmGuess) {
+        emit({
+          type: 'language:done',
+          trackId: track.id,
+          tag: languageConfirmTag,
+          code: sourceLang,
+          name: sourceName,
+        });
+      } else {
+        emit({
+          type: 'language:fallback',
+          trackId: track.id,
+          tag: languageConfirmTag,
+          code: sourceLang,
+          name: sourceName,
+        });
+      }
+    }
 
     const fileKey = track.videoPath ?? track.filePath ?? track.path ?? null;
     const hasFileOverride = fileContextProfiles != null && fileKey != null

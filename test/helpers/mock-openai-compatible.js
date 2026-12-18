@@ -40,6 +40,7 @@ async function startMockOpenAICompatible({
   chatDelayMs = 0,
   onChatRequest = null,
   prefix = 'ru:',
+  detectedLanguage = { language: 'EN', language_name: 'English' },
   draft = {
     synopsis: 'Students run a radio club.',
     genre: 'school comedy',
@@ -120,6 +121,40 @@ async function startMockOpenAICompatible({
       } catch {
         parsedUser = null;
       }
+      const isLanguageRequest = Boolean(
+        parsedUser
+        && Object.prototype.hasOwnProperty.call(parsedUser, 'track_tag')
+        && Array.isArray(parsedUser.lines),
+      );
+      if (isLanguageRequest) {
+        requests.push({
+          body,
+          format,
+          messages: body.messages,
+          system,
+          lastUser,
+          languageRequest: true,
+          trackTag: parsedUser.track_tag,
+          lines: parsedUser.lines,
+        });
+        if ((rejectSchema && format === 'json_schema') || (rejectFormats && format)) {
+          response.writeHead(400, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ error: { message: `Invalid response_format: ${format} is not supported by this server` } }));
+          return;
+        }
+        const content = behavior === 'empty'
+          ? ''
+          : format
+            ? JSON.stringify(detectedLanguage)
+            : String(detectedLanguage.language_name ?? detectedLanguage.language ?? '');
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 30, completion_tokens: 8, total_tokens: 38 },
+        }));
+        return;
+      }
+
       const isContextRequest = /translation context profile/i.test(system)
         || Boolean(
           parsedUser

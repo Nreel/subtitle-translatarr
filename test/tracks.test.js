@@ -182,6 +182,37 @@ test('classifyTrackFlags detects SDH, forced, and commentary hints/flags', () =>
   );
 });
 
+test('selectSourceTrack falls back to the next source language when a language only has non-dialogue tracks', () => {
+  const enSigns = makeTrack({ id: 'en-signs', language: { code: 'EN' }, dialogue: false, order: 0 });
+  const jaSubs = makeTrack({ id: 'ja-subs', language: { code: 'JA' }, dialogue: null, order: 1 });
+  const tracks = [enSigns, jaSubs];
+  for (const trackPreference of ['standard', 'sdh', 'dialogue']) {
+    const picked = selectSourceTrack(tracks, {
+      targetLang: 'RU',
+      sourceLanguages: ['EN', 'JA'],
+      trackPreference,
+    });
+    assert.equal(picked.action, 'translate');
+    assert.equal(picked.track.id, 'ja-subs', `${trackPreference} skips EN signs-only for JA`);
+    assert.equal(picked.sourceLang, 'JA');
+    assert.deepEqual(picked.candidates, ['ja-subs']);
+  }
+
+  const first = selectSourceTrack(tracks, {
+    targetLang: 'RU',
+    sourceLanguages: ['EN', 'JA'],
+    trackPreference: 'first',
+  });
+  assert.equal(first.track.id, 'en-signs', 'first still picks the first matching EN track');
+
+  const onlySigns = selectSourceTrack([enSigns], {
+    targetLang: 'RU',
+    sourceLanguages: ['EN', 'JA'],
+    trackPreference: 'standard',
+  });
+  assert.equal(onlySigns.track.id, 'en-signs', 'non-dialogue track remains last resort when nothing else exists');
+});
+
 test('selectSourceTrack honors standard, sdh, dialogue, and first preferences', () => {
   const tracks = [
     makeTrack({ id: 'signs', dialogue: false, order: 0 }),

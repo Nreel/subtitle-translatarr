@@ -266,7 +266,6 @@ In Sonarr, open **Settings → Connect → Webhook** (or add a Webhook connectio
 the Sonarr webhook URL. Enable these events:
 
 - On Import
-- On Import Complete
 - On Upgrade
 - On Rename
 - On Series Add
@@ -274,6 +273,11 @@ the Sonarr webhook URL. Enable these events:
 - On Episode File Delete
 
 The built-in **Test** button is supported.
+
+Do **not** also enable **On Import Complete**: Sonarr fires it for the same import alongside
+**On Import**, sending a second `Download` webhook and recording duplicate events. The app
+already handles multi-file imports from **On Import** payloads (and import-complete payloads
+if they are sent).
 
 ### Radarr
 

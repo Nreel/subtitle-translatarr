@@ -16,6 +16,7 @@ const {
   isContextEmpty,
   effectiveGlossary,
   profileTermConflicts,
+  stripConflictingNoTranslate,
   formatLLMContext,
   contextWindowLines,
   groupIntoScenes,
@@ -395,6 +396,40 @@ test('profileTermConflicts uses token containment and avoids Lia/Emilia false po
     [{ term: 'Subaru', kind: 'glossary', target: 'Субару' }],
     'glossary wins over character for conflicts',
   );
+});
+
+test('stripConflictingNoTranslate drops covered terms with the profileTermConflicts precedence rule', () => {
+  const sanitized = stripConflictingNoTranslate({
+    glossary: [
+      { source: 'Fujinari Academy', target: 'Академия Фуджинари' },
+      { source: 'Subaru', target: 'Субару' },
+    ],
+    characters: [
+      { source: 'Subaru Natsuki', target: 'Субару Нацуки' },
+      { source: 'Emilia', target: 'Эмилия' },
+      { source: 'Bob', target: '' },
+    ],
+    noTranslate: ['Subaru', 'Subaru Natsuki', 'Fujinari', 'Lia', 'Bob', 'API', '  Subaru  '],
+  });
+  assert.deepEqual(sanitized.noTranslate, ['Lia', 'Bob', 'API']);
+  assert.deepEqual(profileTermConflicts(sanitized), []);
+  assert.deepEqual(
+    stripConflictingNoTranslate({
+      glossary: [{ source: 'Emilia', target: 'Эмилия' }],
+      noTranslate: ['Lia'],
+    }).noTranslate,
+    ['Lia'],
+    'plain substring overlaps are preserved',
+  );
+  assert.deepEqual(
+    stripConflictingNoTranslate({
+      characters: [{ source: 'Bob', target: '' }],
+      noTranslate: ['Bob'],
+    }).noTranslate,
+    ['Bob'],
+    'characters without a target do not remove no-translate terms',
+  );
+  assert.deepEqual(stripConflictingNoTranslate({ targetLang: 'RU' }).noTranslate, [], 'normalizes the profile');
 });
 
 test('formatLLMContext suppresses noTranslate terms covered by glossary or characters', () => {

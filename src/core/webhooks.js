@@ -132,24 +132,26 @@ class WebhookService {
     } catch (error) {
       throw httpError(400, errorText(error));
     }
+    const receivedAt = new Date().toISOString();
     this.eventChain = this.eventChain
-      .then(() => this.processWebhook(normalized))
+      .then(() => this.processWebhook(normalized, { receivedAt }))
       .catch((error) => {
         this.logger.error?.(`webhook processing failed: ${errorText(error)}`);
       });
     return { ok: true, accepted: true, eventType: normalized.eventType };
   }
 
-  async processWebhook(normalized) {
+  async processWebhook(normalized, { receivedAt } = {}) {
     const summary = summarizeWebhook(normalized);
     const { source, eventType } = normalized;
+    const atField = receivedAt ? { at: receivedAt } : {};
     try {
       if (normalized.test) {
-        this.recordEvent({ kind: 'webhook', source, eventType, summary: 'Test webhook received', ok: true });
+        this.recordEvent({ kind: 'webhook', source, eventType, summary: 'Test webhook received', ok: true, ...atField });
         return;
       }
       if (normalized.ignored) {
-        this.recordEvent({ kind: 'webhook', source, eventType, summary: normalized.reason || 'Ignored', ok: true });
+        this.recordEvent({ kind: 'webhook', source, eventType, summary: normalized.reason || 'Ignored', ok: true, ...atField });
         return;
       }
       const warnings = [];
@@ -167,9 +169,10 @@ class WebhookService {
         eventType,
         summary: finalSummary,
         ok: true,
+        ...atField,
       });
     } catch (error) {
-      this.recordEvent({ kind: 'webhook', source, eventType, summary, ok: false, error: errorText(error) });
+      this.recordEvent({ kind: 'webhook', source, eventType, summary, ok: false, error: errorText(error), ...atField });
     }
   }
 
@@ -193,7 +196,7 @@ class WebhookService {
         const title = this.library.upsertTitle(action.title);
         if (!title) return;
         if (action.scanFolder && this.library.isTitleMonitored(title)) {
-          await this.library.scanTitleFolder(title);
+          await this.library.scanTitleFolder(title, { inspectDialogue: false });
         }
         this.library.evaluateTitle(title, { kick: false, autoQueue: Boolean(action.scanFolder) });
         this.persistNow();
@@ -212,7 +215,7 @@ class WebhookService {
       }
       case 'file-upsert': {
         const title = this.ensureTitle(action);
-        await this.library.upsertFileFromMeta(title, action.file);
+        await this.library.upsertFileFromMeta(title, action.file, { inspectDialogue: false });
         const mappedPath = normalizePath(mapArrPath(action.file.path, this.settings.getPathMappings()));
         this.library.evaluateTitle(title, {
           kick: false,
@@ -277,7 +280,7 @@ class WebhookService {
           if (meta.episodeTitle == null) meta.episodeTitle = oldFile.episodeTitle ?? null;
           if (meta.arrFileId == null) meta.arrFileId = oldFile.arrFileId ?? null;
         }
-        await this.library.upsertFileFromMeta(title, meta);
+        await this.library.upsertFileFromMeta(title, meta, { inspectDialogue: false });
         const newPath = normalizePath(mapArrPath(meta.path, mappings));
         this.library.evaluateTitle(title, {
           kick: false,

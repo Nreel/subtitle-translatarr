@@ -11,7 +11,13 @@ const { App } = require('../src/core/app');
 const { StateStore } = require('../src/core/state');
 const { resolveTools } = require('../src/core/ffmpeg');
 const { startMockOpenAICompatible } = require('./helpers/mock-openai-compatible');
-const { makeVideoFixtures, writeSidecar, SRT_EN } = require('./helpers/fixtures');
+const {
+  makeVideoFixtures,
+  makeMultiSubtitleVideoFixture,
+  writeSidecar,
+  SRT_EN,
+  ASS_EN,
+} = require('./helpers/fixtures');
 
 const tools = resolveTools();
 const integrationSkip = !tools.ffmpeg || !tools.ffprobe;
@@ -104,6 +110,248 @@ async function waitForJob(app, predicate, timeoutMs = 20_000) {
   assert.equal(ok, true, `timed out waiting for job history (${app.state.history.map((job) => `${job.type}:${job.state}:${job.reason || job.error || ''}`).join(' | ')})`);
   return app.state.history.find(predicate);
 }
+
+test('automatic translation falls back to the next source language when the selected track has no readable lines', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-track-fallback-');
+  const signsOnlyAss = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: ED Lyrics,Arial,18,&Hffffff,&H000000,&H000000,&H000000,0,0,0,0,100,100,0,0,1,1.5,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.50,0:00:03.25,ED Lyrics,,0,0,0,,Song lyric only
+`;
+  const { video } = await makeMultiSubtitleVideoFixture(dir, [
+    { format: 'ass', content: signsOnlyAss, language: 'eng', title: 'Track 1' },
+    { format: 'ass', content: ASS_EN, language: 'jpn', title: 'Track 2' },
+  ], tools);
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN', 'JA'], preferDialogue: true },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const finished = await app.waitFor(
+      () => app.state.queue.length === 0
+        && app.state.history.some((job) => job.type === 'translate' && job.state === 'done'),
+      { timeoutMs: 20_000 },
+    );
+    assert.equal(finished, true, `queue did not finish: ${JSON.stringify(app.overview().activeJobs)} / ${JSON.stringify(app.overview().history)}`);
+    const job = app.state.history.find((entry) => entry.type === 'translate' && entry.state === 'done');
+    assert.match(job.trackId, /::s1$/, 'fallback selected the JA dialogue track instead of the EN signs track');
+    assert.equal(fs.existsSync(path.join(dir, 'multi-video.ru.ass')), true);
+    assert.match(fs.readFileSync(path.join(dir, 'multi-video.ru.ass'), 'utf8'), /ru: Hello/);
+    assert.equal(app.state.history.some((entry) => entry.type === 'translate' && entry.state === 'failed'), false);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('LLM source-language confirmation runs once per translation job and feeds the translation prompt', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-llm-lang-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    chatDelayMs: 100,
+    detectedLanguage: { language: 'German', language_name: 'German' },
+  });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        sourceLangMode: 'guess',
+        sourceLangLlmConfirm: true,
+        sourceLangLlmPrompt: 'CUSTOM {{tag}} | {{languages}}',
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files[0].scanned
+        && Boolean(app.titleView(titleId).files[0].selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    const file = app.titleView(titleId).files[0];
+    const queued = app.queueTranslation(titleId, file.id, file.selectedTrackId);
+    assert.equal(await app.waitFor(
+      () => {
+        const active = app.state.queue.find((job) => job.id === queued.jobId && job.state === 'running');
+        return Boolean(active && active.progress?.phase === 'language'
+          && /Confirming source language/i.test(active.progress?.message || ''));
+      },
+      { timeoutMs: 5000 },
+    ), true, 'queue progress reports language confirmation while it runs');
+    const activeView = app.overview().activeJobs.find((job) => job.id === queued.jobId);
+    assert.ok(activeView, 'active job remains visible in the overview');
+    assert.equal(activeView.progress.phase, 'language');
+    assert.match(activeView.progress.message, /Confirming source language/);
+    assert.equal(await app.waitFor(
+      () => app.state.history.some((job) => job.id === queued.jobId && job.type === 'translate' && job.state === 'done'),
+      { timeoutMs: 25_000 },
+    ), true);
+
+    const languageRequests = mock.requests.filter((request) => request.languageRequest);
+    assert.equal(languageRequests.length, 1, 'one confirmation request per translation job');
+    const languageRequest = languageRequests[0];
+    assert.match(languageRequest.system, /^CUSTOM /);
+    assert.ok(languageRequest.system.includes('EN=English'), 'supported languages placeholder is rendered');
+    assert.ok(languageRequest.lines.length > 0 && languageRequest.lines.length <= 10);
+    assert.ok(languageRequest.trackTag, 'track metadata tag is sent with the request');
+
+    const translationRequests = mock.requests.filter((request) => !request.languageRequest && !request.contextRequest);
+    assert.ok(translationRequests.length > 0);
+    assert.ok(translationRequests.every((request) => /from German to Russian/.test(request.system)));
+    assert.equal(mock.requests.some((request) => request.contextRequest), false, 'no context generation was queued');
+
+    const overview = app.overview();
+    const jobHistory = overview.history.find((job) => job.id === queued.jobId);
+    const events = overview.events.filter((event) => event.jobId === queued.jobId);
+    const startedEvent = events.find((event) => event.eventType === 'language-confirm-started');
+    const doneEvent = events.find((event) => event.eventType === 'language-confirm-done');
+    assert.ok(startedEvent, 'confirmation start is displayed in history');
+    assert.equal(startedEvent.kind, 'queue');
+    assert.equal(startedEvent.ok, true);
+    assert.match(startedEvent.summary, /Confirming source language with LLM/);
+    assert.ok(startedEvent.target && startedEvent.target.href, 'confirmation start links to the job target');
+    assert.ok(doneEvent, 'confirmation success is displayed in history');
+    assert.equal(doneEvent.ok, true);
+    assert.match(doneEvent.summary, /Source language confirmed: German/);
+    assert.ok(doneEvent.target && doneEvent.target.href, 'confirmation success links to the job target');
+    assert.equal(events.some((event) => event.eventType === 'language-confirm-failed'), false);
+    assert.ok(jobHistory && jobHistory.state === 'done');
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('LLM source-language confirmation fallback is recorded as an error in history', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-llm-lang-fallback-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    detectedLanguage: { language: 'Klingon', language_name: 'Klingon' },
+  });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        sourceLangMode: 'guess',
+        sourceLangLlmConfirm: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files[0].scanned
+        && Boolean(app.titleView(titleId).files[0].selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    const file = app.titleView(titleId).files[0];
+    const queued = app.queueTranslation(titleId, file.id, file.selectedTrackId);
+    assert.equal(await app.waitFor(
+      () => app.state.history.some((job) => job.id === queued.jobId && job.type === 'translate' && job.state === 'done'),
+      { timeoutMs: 25_000 },
+    ), true);
+
+    const overview = app.overview();
+    const job = overview.history.find((entry) => entry.id === queued.jobId);
+    assert.ok(job.warnings.some((warning) => /Source language confirmation failed/.test(warning)),
+      'fallback warning is recorded on the completed job');
+    const events = overview.events.filter((event) => event.jobId === queued.jobId);
+    assert.ok(events.some((event) => event.eventType === 'language-confirm-started' && event.ok === true));
+    assert.equal(events.some((event) => event.eventType === 'language-confirm-done'), false);
+    const failed = events.find((event) => event.eventType === 'language-confirm-failed');
+    assert.ok(failed, 'fallback confirmation error is listed in history');
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /returned no supported language/);
+    assert.match(failed.summary, /using app guess English/);
+    assert.ok(failed.target && failed.target.href);
+    const translationRequests = mock.requests.filter((request) => !request.languageRequest && !request.contextRequest);
+    assert.ok(translationRequests.length > 0);
+    assert.ok(translationRequests.every((request) => /from English to Russian/.test(request.system)),
+      'translation falls back to the app language guess');
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('LLM source-language confirmation request errors are recorded in job and event history', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-llm-lang-error-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    script: [{ status: 400, body: { error: { message: 'bad language request' } } }],
+  });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        sourceLangMode: 'guess',
+        sourceLangLlmConfirm: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files[0].scanned
+        && Boolean(app.titleView(titleId).files[0].selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    const file = app.titleView(titleId).files[0];
+    const queued = app.queueTranslation(titleId, file.id, file.selectedTrackId);
+    assert.equal(await app.waitFor(
+      () => app.state.history.some((job) => job.id === queued.jobId && job.type === 'translate' && job.state === 'failed'),
+      { timeoutMs: 15_000 },
+    ), true);
+
+    const overview = app.overview();
+    const job = overview.history.find((entry) => entry.id === queued.jobId);
+    assert.match(job.error, /Source language confirmation failed/);
+    assert.match(job.error, /bad language request/);
+    const events = overview.events.filter((event) => event.jobId === queued.jobId);
+    const failed = events.find((event) => event.eventType === 'language-confirm-failed');
+    assert.ok(failed, 'failed confirmation request is listed in history');
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /bad language request/);
+    assert.ok(failed.target && failed.target.href);
+    assert.ok(events.some((event) => event.eventType === 'failed' && event.ok === false));
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
 
 test('webhook Download queues context + translation, runs in order and writes the .ass sidecar next to the video', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-e2e-');
@@ -814,6 +1062,45 @@ test('queued jobs survive a restart and srt output format is honored', { skip: i
     if (app2) await app2.stop();
     else await app1.stop();
     if (mock) await mock.close();
+  }
+});
+
+test('generated context drops noTranslate terms covered by characters or glossary before saving', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-context-conflicts-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    draft: {
+      synopsis: 'Maomao watches the White Lady perform.',
+      genre: 'mystery',
+      tone: 'calm',
+      setting: 'palace',
+      characters: [{ source: 'Maomao', target: 'Маомао', gender: 'female', role: 'apothecary', relations: '', speech: '', notes: '' }],
+      glossary: [{ source: 'White Lady', target: 'Белая Леди' }],
+      noTranslate: ['Maomao', 'White Lady', 'API'],
+    },
+  });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    const { jobId } = app.queueContext(titleId);
+    assert.equal(await app.waitFor(
+      () => app.state.history.some((job) => job.id === jobId && job.state === 'done'),
+      { timeoutMs: 15_000 },
+    ), true);
+    const profile = app.titleView(titleId).context.profile;
+    assert.deepEqual(profile.noTranslate, ['API'], 'conflicting noTranslate entries are removed on save');
+    assert.deepEqual(profile.characters.map((entry) => [entry.source, entry.target]), [['Maomao', 'Маомао']]);
+    assert.deepEqual(profile.glossary.map((entry) => [entry.source, entry.target]), [['White Lady', 'Белая Леди']]);
+  } finally {
+    await app.stop();
+    await mock.close();
   }
 });
 
@@ -2936,6 +3223,97 @@ test('webhook title upsert skips folder scan for unmonitored titles and scans on
     assert.equal(title.monitored, true);
     assert.equal(Object.keys(title.files).length, 1);
     assert.equal(Object.values(title.files)[0].path, video.replace(/\\/g, '/'));
+  } finally {
+    await app.stop();
+  }
+});
+
+test('webhook Download and SeriesAdd upserts use the fast probe path (inspectDialogue: false)', async () => {
+  const dir = tempDir('translatarr-webhook-fast-probe-');
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const originalUpsert = app.library.upsertFileFromMeta;
+    const upsertOptions = [];
+    app.library.upsertFileFromMeta = async function wrappedUpsert(...args) {
+      upsertOptions.push(args[2]);
+      return originalUpsert.apply(this, args);
+    };
+    const originalScan = app.library.scanTitleFolder;
+    const scanOptions = [];
+    app.library.scanTitleFolder = async function wrappedScan(...args) {
+      scanOptions.push(args[1]);
+      return originalScan.apply(this, args);
+    };
+    try {
+      const series = {
+        id: 3,
+        title: 'Fast Probe Show',
+        path: dir,
+        tvdbId: 303,
+        monitored: true,
+      };
+      await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+        videoPath: path.join(dir, 'Fast.Probe.S01E02.mkv'),
+        seriesId: 3,
+        tvdbId: 303,
+        title: 'Fast Probe Show',
+      }));
+      assert.ok(upsertOptions.length >= 1, 'Download webhook upserted a file');
+      assert.ok(
+        upsertOptions.every((options) => options?.inspectDialogue === false),
+        'Download webhook file upsert uses inspectDialogue: false',
+      );
+
+      await sendWebhook(app, 'sonarr', { eventType: 'SeriesAdd', series });
+      assert.equal(scanOptions.length, 1, 'SeriesAdd webhook scanned the title folder');
+      assert.equal(scanOptions[0]?.inspectDialogue, false, 'SeriesAdd folder scan uses inspectDialogue: false');
+    } finally {
+      app.library.upsertFileFromMeta = originalUpsert;
+      app.library.scanTitleFolder = originalScan;
+    }
+  } finally {
+    await app.stop();
+  }
+});
+
+test('webhook event timestamp reflects receipt time even when processing is delayed', async () => {
+  const dir = tempDir('translatarr-webhook-receipt-time-');
+  const app = makeApp(dir);
+  const delayMs = 200;
+  try {
+    await app.updateSettings(baseSettings({
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const originalUpsert = app.library.upsertFileFromMeta;
+    let processingFinishedAt = 0;
+    app.library.upsertFileFromMeta = async function delayedUpsert(...args) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      processingFinishedAt = Date.now();
+      return originalUpsert.apply(this, args);
+    };
+    try {
+      const acceptedBefore = Date.now();
+      const token = app.settings.getWebhookToken('sonarr');
+      const result = app.acceptWebhook('sonarr', token, sonarrDownloadPayload({
+        videoPath: path.join(dir, 'Delayed.Import.S01E02.mkv'),
+      }));
+      assert.equal(result.ok, true);
+      await app.flushEvents();
+      const event = app.state.events.find((entry) => entry.kind === 'webhook' && entry.source === 'sonarr');
+      assert.ok(event, 'webhook event recorded');
+      const eventAt = Date.parse(event.at);
+      assert.ok(Number.isFinite(eventAt), 'event has a valid timestamp');
+      assert.ok(Math.abs(eventAt - acceptedBefore) <= 100, 'event timestamp matches webhook receipt, not delayed completion');
+      assert.ok(processingFinishedAt - eventAt >= 120, 'processing completed well after the recorded receipt timestamp');
+      assert.ok(processingFinishedAt - acceptedBefore >= 120, 'processing was actually delayed');
+    } finally {
+      app.library.upsertFileFromMeta = originalUpsert;
+    }
   } finally {
     await app.stop();
   }

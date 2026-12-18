@@ -12,7 +12,7 @@ const { runTranslation, writeSidecar: writeSidecarOutput, embedIntoVideo } = req
 const { fromTag } = require('../src/core/lang');
 const subtitle = require('../src/core/subtitle');
 const { formatTime } = require('../src/core/subtitle/time');
-const { makeVideoFixtures, writeSidecar, streamMd5 } = require('./helpers/fixtures');
+const { ASS_EN, makeVideoFixtures, writeSidecar, streamMd5 } = require('./helpers/fixtures');
 
 const tools = resolveTools();
 
@@ -903,6 +903,217 @@ test('unresolved terminology retries once, warns, and reports warnings in done a
   const done = events.find((event) => event.type === 'done');
   assert.deepEqual(done.warnings, result.warnings);
   assert.equal(result.results.length, 1);
+});
+
+test('sourceLangMode chooses between track tag and app-detected language', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-source-mode-'));
+  const sourcePath = path.join(dir, 'video.ass');
+  fs.writeFileSync(sourcePath, ASS_EN, 'utf8');
+  const parsed = subtitle.parse(ASS_EN, 'ass');
+  const track = {
+    id: 'track-1',
+    kind: 'sidecar',
+    source: 'sidecar',
+    fileName: 'video.ass',
+    path: sourcePath,
+    videoPath: path.join(dir, 'video.mkv'),
+    translatable: true,
+    language: { code: 'JA', name: 'Japanese' },
+  };
+  const loaded = {
+    empty: false,
+    subtitle: parsed,
+    chars: subtitle.estimateChars(parsed),
+    guess: { code: 'EN', name: 'English', confidence: 'high' },
+  };
+  const scan = { loadTrack: async () => loaded };
+
+  async function run(mode) {
+    const { client, mock } = fakeClient();
+    const result = await runTranslation({
+      jobs: [{ id: track.id, track, sourceLang: 'JA' }],
+      targetLang: 'DE',
+      sourceLangMode: mode,
+      outputMode: 'sidecar',
+      format: 'srt',
+      scan,
+      client,
+      tools,
+    });
+    assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+    assert.ok(mock.requests.length > 0);
+    const request = mock.requests[0];
+    await mock.close();
+    return request;
+  }
+
+  const tagRequest = await run('tag');
+  assert.equal(tagRequest.sourceLang, 'JA');
+  assert.equal(tagRequest.sourceName, 'Japanese');
+
+  const guessRequest = await run('guess');
+  assert.equal(guessRequest.sourceLang, 'EN');
+  assert.equal(guessRequest.sourceName, 'English');
+});
+
+test('sourceLangLlmConfirm asks the LLM right before translation and falls back to the app guess', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-translator-llm-lang-'));
+  const sourcePath = path.join(dir, 'video.ass');
+  fs.writeFileSync(sourcePath, ASS_EN, 'utf8');
+  const parsed = subtitle.parse(ASS_EN, 'ass');
+  const track = {
+    id: 'track-1',
+    kind: 'sidecar',
+    source: 'sidecar',
+    fileName: 'video.ass',
+    path: sourcePath,
+    videoPath: path.join(dir, 'video.mkv'),
+    translatable: true,
+    language: { code: 'JA', name: 'Japanese', tag: 'jpn' },
+  };
+  const loaded = {
+    empty: false,
+    subtitle: parsed,
+    chars: subtitle.estimateChars(parsed),
+    guess: { code: 'EN', name: 'English', confidence: 'high' },
+  };
+  const scan = { loadTrack: async () => loaded };
+
+  const detectCalls = [];
+  const translateRequests = [];
+  const order = [];
+  const events = [];
+  const client = {
+    label: 'Fake LLM',
+    contextMode: 'system',
+    sequential: true,
+    async detectLanguage(options) {
+      detectCalls.push({ ...options, texts: options.texts.slice() });
+      order.push('detect');
+      return { code: 'DE', name: 'German', tokens: 9 };
+    },
+    async translate(options) {
+      translateRequests.push({ ...options, texts: options.texts.slice() });
+      order.push('translate');
+      return { texts: options.texts.map((text) => `DE:${text}`), billed: 0, tokens: 2 };
+    },
+  };
+
+  const result = await runTranslation({
+    jobs: [{ id: track.id, track, sourceLang: 'JA' }],
+    targetLang: 'RU',
+    sourceLangMode: 'guess',
+    sourceLangLlmConfirm: true,
+    sourceLangLlmPrompt: 'CUSTOM {{tag}}',
+    outputMode: 'folder',
+    outputFolder: path.join(dir, 'out'),
+    format: 'srt',
+    scan,
+    client,
+    tools,
+    emit: (event) => events.push(event),
+  });
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  assert.equal(detectCalls.length, 1);
+  assert.equal(detectCalls[0].prompt, 'CUSTOM {{tag}}');
+  assert.equal(detectCalls[0].tag, 'jpn');
+  assert.ok(detectCalls[0].texts.length > 0 && detectCalls[0].texts.length <= 10);
+  assert.equal(order[0], 'detect', 'language confirmation runs before any translation request');
+  assert.equal(order[1], 'translate');
+  assert.equal(translateRequests[0].sourceLang, 'DE');
+  assert.equal(translateRequests[0].sourceName, 'German');
+  assert.equal(result.tokensUsed, 9 + translateRequests.length * 2, 'confirmation tokens count toward job usage');
+  const startEvent = events.find((event) => event.type === 'language:start');
+  const doneEvent = events.find((event) => event.type === 'language:done');
+  assert.ok(startEvent, 'language confirmation start is emitted');
+  assert.equal(startEvent.tag, 'jpn');
+  assert.ok(doneEvent, 'language confirmation success is emitted');
+  assert.equal(doneEvent.tag, 'jpn');
+  assert.equal(doneEvent.code, 'DE');
+  assert.equal(doneEvent.name, 'German');
+
+  async function runQuietly(options) {
+    const calls = [];
+    const requests = [];
+    const localEvents = [];
+    const localClient = {
+      label: 'Fake LLM',
+      contextMode: 'system',
+      sequential: true,
+      async detectLanguage(detectOptions) {
+        calls.push(detectOptions);
+        if (options.detectError) throw options.detectError;
+        return options.detected ?? null;
+      },
+      async translate(request) {
+        requests.push({ ...request, texts: request.texts.slice() });
+        return { texts: request.texts.map((text) => `X:${text}`), billed: 0, tokens: 0 };
+      },
+    };
+    const runResult = await runTranslation({
+      jobs: [{ id: track.id, track, sourceLang: 'JA' }],
+      targetLang: 'RU',
+      sourceLangMode: options.mode ?? 'guess',
+      sourceLangLlmConfirm: options.confirm ?? false,
+      outputMode: 'folder',
+      outputFolder: path.join(dir, options.out),
+      format: 'srt',
+      scan,
+      client: localClient,
+      tools,
+      emit: (event) => localEvents.push(event),
+    });
+    assert.equal(runResult.errors.length, 0, JSON.stringify(runResult.errors));
+    return { calls, requests, events: localEvents };
+  }
+
+  const off = await runQuietly({ out: 'off', confirm: false, detected: { code: 'DE', name: 'German' } });
+  assert.equal(off.calls.length, 0, 'off by default; no extra LLM call');
+  assert.equal(off.requests[0].sourceLang, 'EN', 'app language guess is still used');
+  assert.equal(off.events.some((event) => String(event.type).startsWith('language:')), false);
+
+  const tagOnly = await runQuietly({ out: 'tag', mode: 'tag', confirm: true, detected: { code: 'DE', name: 'German' } });
+  assert.equal(tagOnly.calls.length, 0, 'confirmation only applies to guessed source language mode');
+  assert.equal(tagOnly.requests[0].sourceLang, 'JA', 'tag mode still uses the track tag');
+
+  const fallback = await runQuietly({ out: 'fallback', confirm: true, detected: null });
+  assert.equal(fallback.calls.length, 1);
+  assert.equal(fallback.requests[0].sourceLang, 'EN', 'unusable LLM reply falls back to the app guess');
+  assert.ok(fallback.events.some((event) => event.type === 'language:start'));
+  const fallbackEvent = fallback.events.find((event) => event.type === 'language:fallback');
+  assert.ok(fallbackEvent, 'unusable LLM reply emits a fallback event');
+  assert.equal(fallbackEvent.code, 'EN');
+  assert.equal(fallbackEvent.name, 'English');
+
+  const errorEvents = [];
+  const backendError = new Error('backend exploded');
+  backendError.retryable = true;
+  await assert.rejects(
+    () => runTranslation({
+      jobs: [{ id: track.id, track, sourceLang: 'JA' }],
+      targetLang: 'RU',
+      sourceLangMode: 'guess',
+      sourceLangLlmConfirm: true,
+      outputMode: 'folder',
+      outputFolder: path.join(dir, 'error'),
+      format: 'srt',
+      scan,
+      client: {
+        label: 'Fake LLM',
+        contextMode: 'system',
+        sequential: true,
+        async detectLanguage() { throw backendError; },
+        async translate() { throw new Error('should not translate'); },
+      },
+      tools,
+      emit: (event) => errorEvents.push(event),
+    }),
+    (error) => /Source language confirmation failed: backend exploded/.test(error.message) && error.retryableBackend === true,
+  );
+  assert.ok(errorEvents.some((event) => event.type === 'language:start'));
+  const errorEvent = errorEvents.find((event) => event.type === 'language:error');
+  assert.ok(errorEvent, 'failed confirmation request emits an error event');
+  assert.equal(errorEvent.message, 'backend exploded');
 });
 
 test('terminology retry warnings use post-retry violations and episode-global line numbers', async () => {

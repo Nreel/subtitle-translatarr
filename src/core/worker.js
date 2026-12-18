@@ -63,6 +63,7 @@ function quarantineSuspiciousFile(filePath, logger) {
 
 const {
   normalizeContextProfile,
+  stripConflictingNoTranslate,
   isContextEmpty,
   formatLLMContext,
   normalizeSeasonNumber,
@@ -74,13 +75,14 @@ const { selectSourceTrack, hasTargetSubtitle } = require('./tracks');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
 const { cleanupMediaTempFiles } = require('./temp');
-const { toSourceCode, languageName, filenameCode } = require('./lang');
+const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
 const { searchAllMetadata, fetchMetadata, mergeMetadata } = require('./metadata');
 const {
   compactMetadataForPrompt,
   isBackendUnavailableError,
   errorText,
   normalizePath,
+  trackLabel,
 } = require('./util');
 
 /**
@@ -757,7 +759,9 @@ class Worker {
 
     if (signal.aborted) throw this.cancellationError();
 
-    const sourceCode = sourceTracks.map((track) => track.language?.code).find(Boolean);
+    const tagSourceCode = sourceTracks.map((track) => track.language?.code).find(Boolean);
+    const guessed = lines.length ? detectLanguage(lines) : null;
+    const sourceCode = resolveSourceLanguage(profile.sourceLangMode, tagSourceCode, guessed);
     const sourceLang = sourceCode ? toSourceCode(sourceCode) : null;
     this.queue.setProgress(job, {
       phase: 'model',
@@ -814,7 +818,7 @@ class Worker {
     }
 
     const now = new Date().toISOString();
-    const normalized = normalizeContextProfile({ ...draft, targetLang, updatedAt: now });
+    const normalized = stripConflictingNoTranslate({ ...draft, targetLang, updatedAt: now });
     if (isContextEmpty(normalized)) throw new Error('The model returned an empty context draft');
     if (!title.contexts || typeof title.contexts !== 'object' || Array.isArray(title.contexts)) {
       title.contexts = {};
@@ -908,7 +912,6 @@ class Worker {
     }
 
     const backendName = backend.name || backend.id || 'OpenAI-compatible';
-    const sourceCode = track.language?.code ? toSourceCode(track.language.code) : null;
 
     let translateError = null;
     const originalTranslate = client.translate.bind(client);
@@ -921,9 +924,70 @@ class Worker {
       }
     };
 
+    let languageFallbackWarning = null;
+    const formatLanguageResult = (event) => {
+      const name = String(event?.name || event?.code || 'unknown');
+      const code = event?.code && event?.name && String(event.code) !== String(event.name)
+        ? ` (${event.code})`
+        : '';
+      return `${name}${code}`;
+    };
     const emit = (event) => {
       if (!event || typeof event !== 'object') return;
-      if (event.type === 'line:start') {
+      if (event.type === 'language:start') {
+        const tag = event.tag ? String(event.tag) : null;
+        const tagNote = tag ? ` (track tag: ${tag})` : '';
+        this.queue.setProgress(job, {
+          phase: 'language',
+          percent: 0,
+          done: null,
+          total: null,
+          message: `Confirming source language with ${backendName}${tagNote}`,
+          backendName,
+        });
+        this.queue.emitQueueEvent(job, 'language-confirm-started', {
+          summary: `Confirming source language with LLM${tagNote} — ${this.queue.jobDescription(job)}`,
+        });
+      } else if (event.type === 'language:done') {
+        const label = formatLanguageResult(event);
+        const tagNote = event.tag ? ` (track tag: ${event.tag})` : '';
+        this.queue.setProgress(job, {
+          phase: 'language',
+          message: `Source language confirmed: ${label}${tagNote}`,
+          backendName,
+        });
+        this.queue.emitQueueEvent(job, 'language-confirm-done', {
+          summary: `Source language confirmed: ${label}${tagNote} — ${this.queue.jobDescription(job)}`,
+        });
+      } else if (event.type === 'language:fallback') {
+        const guess = formatLanguageResult(event);
+        const tagNote = event.tag ? ` (track tag: ${event.tag})` : '';
+        const error = `LLM language confirmation returned no supported language; using app guess ${guess}`;
+        languageFallbackWarning = `Source language confirmation failed${tagNote} — ${error}`;
+        this.queue.setProgress(job, {
+          phase: 'language',
+          message: `Source language confirmation failed — using app guess ${guess}`,
+          backendName,
+        });
+        this.queue.emitQueueEvent(job, 'language-confirm-failed', {
+          summary: `Source language confirmation failed${tagNote} — ${error} — ${this.queue.jobDescription(job)}`,
+          ok: false,
+          error,
+        });
+      } else if (event.type === 'language:error') {
+        const tagNote = event.tag ? ` (track tag: ${event.tag})` : '';
+        const message = String(event.message || 'unknown error');
+        this.queue.setProgress(job, {
+          phase: 'language',
+          message: `Source language confirmation failed: ${message}`,
+          backendName,
+        });
+        this.queue.emitQueueEvent(job, 'language-confirm-failed', {
+          summary: `Source language confirmation failed${tagNote}: ${message} — ${this.queue.jobDescription(job)}`,
+          ok: false,
+          error: message,
+        });
+      } else if (event.type === 'line:start') {
         const live = liveCurrent(job);
         const results = Array.isArray(live.results) ? live.results : [];
         const from = Number.isFinite(event.from) ? event.from : null;
@@ -984,35 +1048,60 @@ class Worker {
       backendName,
     });
 
-    let result;
-    try {
-      result = await runTranslation({
-        jobs: [{ track, sourceLang: sourceCode }],
-        targetLang,
-        contextProfile,
-        fileContextProfiles: null,
-        outputMode: 'sidecar',
-        outputFolder: null,
-        format,
-        scan: this.loader,
-        client,
-        tools: this.tools,
-        concurrency: 1,
-        batchBytes,
-        batchLines,
-        historyLines,
-        engineLabel: backendName,
-        signal,
-        emit,
-      });
-    } catch (error) {
-      if (translateError && isBackendUnavailableError(translateError)) {
-        const wrapped = new Error(errorText(error));
-        wrapped.retryableBackend = true;
-        wrapped.cause = error;
-        throw wrapped;
+    let result = null;
+    const attemptedTrackIds = new Set();
+    let attemptTrack = track;
+    for (;;) {
+      attemptedTrackIds.add(attemptTrack.id);
+      const sourceCode = attemptTrack.language?.code ? toSourceCode(attemptTrack.language.code) : null;
+      translateError = null;
+      try {
+        result = await runTranslation({
+          jobs: [{ track: attemptTrack, sourceLang: sourceCode }],
+          targetLang,
+          contextProfile,
+          fileContextProfiles: null,
+          outputMode: 'sidecar',
+          outputFolder: null,
+          format,
+          scan: this.loader,
+          client,
+          tools: this.tools,
+          concurrency: 1,
+          batchBytes,
+          batchLines,
+          historyLines,
+          sourceLangMode: profile.sourceLangMode || 'tag',
+          sourceLangLlmConfirm: profile.sourceLangLlmConfirm === true,
+          sourceLangLlmPrompt: profile.sourceLangLlmPrompt || '',
+          engineLabel: backendName,
+          signal,
+          emit,
+        });
+      } catch (error) {
+        if (translateError && isBackendUnavailableError(translateError)) {
+          const wrapped = new Error(errorText(error));
+          wrapped.retryableBackend = true;
+          wrapped.cause = error;
+          throw wrapped;
+        }
+        throw error;
       }
-      throw error;
+
+      const attemptItems = Array.isArray(result?.results) ? result.results : [];
+      if (attemptItems.length > 0 || signal.aborted || result?.cancelled) break;
+
+      const failure = result?.errors?.[0]?.message || translateError?.message || '';
+      if (job.manual || !/track has no readable subtitle lines/i.test(failure)) break;
+
+      const remaining = tracks.filter((entry) => !attemptedTrackIds.has(entry.id));
+      const choice = selectSourceTrack(remaining, profile);
+      if (choice.action !== 'translate' || !choice.track) break;
+      attemptTrack = choice.track;
+      track = attemptTrack;
+      job.trackId = track.id;
+      job.trackLabel = trackLabel(track);
+      this.queue.save();
     }
 
     const resultItems = Array.isArray(result?.results) ? result.results : [];
@@ -1051,6 +1140,9 @@ class Worker {
       const warningMessages = Array.isArray(result.warnings)
         ? [...new Set(result.warnings.map((warning) => String(warning?.message ?? warning ?? '').trim()).filter(Boolean))]
         : [];
+      if (languageFallbackWarning) {
+        warningMessages.unshift(languageFallbackWarning);
+      }
       if (warningMessages.length > 0) {
         this.logger.warn?.(
           `translation warnings for ${job.episodeLabel || path.basename(file.path)}: `

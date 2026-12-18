@@ -80,7 +80,14 @@ Scheduling rules:
   (job, scan, recovery, waiting/queued/idle) remain until their state changes. Queue changes
   cover queued, started, requeued, updated, cancelling, done, failed, cancelled, skipped, and
   warning entries (translation warnings, quarantined suspicious sidecars, recovery failures).
-  Done events and completed job details include translation warnings, and outbound Bazarr
+  Optional LLM source-language confirmation also reports its lifecycle through queue events:
+  `language-confirm-started`, `language-confirm-done` (confirmed language + track tag), and
+  `language-confirm-failed` (`ok: false` with `error`; either fallback to the app guess or a
+  failed request). While running, the active job progress shows phase `language` and the
+  confirmation message; successful events appear green/`Language` in the status bar, failed
+  events appear red/`Language` and are included in History → Errors. Done events and
+  completed job details include translation warnings; an unusable LLM confirmation adds a
+  fallback warning to the completed job, and outbound Bazarr
   `scan-disk` results appear as `kind: "integration"` events. Library scan events use
   `kind: "scan"` and notifications (such as `file-updated` and
   `language-profile-changed`) use `kind: "notification"`; events may carry optional

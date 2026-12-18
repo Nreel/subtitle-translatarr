@@ -226,7 +226,36 @@ function buildLanguageEntries(entries) {
       keywords: ['track', 'preference', 'standard', 'sdh', 'hi', 'hearing impaired', 'dialogue', 'first', 'forced', 'commentary', 'sidecar', 'embedded'],
       selector: idSelector('lp-track-preference'),
     }),
+    makeEntry({
+      id: 'language.sourceLangMode',
+      section: 'language',
+      label: 'Source language sent to LLM',
+      description: 'Use the subtitle track language tag/sidecar filename or guess the source language from subtitle text; the other is used as fallback when the chosen source is unavailable.',
+      keywords: ['source', 'source language', 'language', 'llm', 'tag', 'guess', 'guessed', 'detection', 'detect', 'prompt', 'fallback', 'metadata', 'sidecar'],
+      selector: idSelector('lp-source-lang-mode'),
+    }),
   );
+  const profile = state.settingsDraft && state.settingsDraft.languageProfile;
+  if (profile && profile.sourceLangMode === 'guess') {
+    entries.push(
+      makeEntry({
+        id: 'language.sourceLangLlmConfirm',
+        section: 'language',
+        label: 'Use LLM to confirm the guessed source language before translation',
+        description: 'Off by default. Sends a small sample of subtitle lines to the LLM right before each translation job to identify the actual track language; falls back to the app guess when the reply is unusable.',
+        keywords: ['llm', 'language', 'guess', 'confirm', 'detect', 'detection', 'source language', 'subtitle', 'track', 'before translation', 'fallback'],
+        selector: idSelector('lp-source-lang-llm-confirm'),
+      }),
+      makeEntry({
+        id: 'language.sourceLangLlmPrompt',
+        section: 'language',
+        label: 'Language confirmation prompt',
+        description: 'Editable system-prompt template for LLM source-language confirmation with {{tag}} and {{languages}} placeholders.',
+        keywords: ['language', 'confirmation', 'prompt', 'template', 'system', 'instruction', 'llm', 'guess', 'detect', 'tag', 'languages', 'customize'],
+        selector: idSelector('lp-source-lang-llm-prompt'),
+      }),
+    );
+  }
 }
 
 function buildQueueEntries(entries) {

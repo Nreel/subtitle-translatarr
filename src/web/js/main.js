@@ -609,13 +609,14 @@ function buildEventStatusTask(event) {
     };
   }
   const type = String(event.eventType || '').trim();
+  const languageConfirm = type.startsWith('language-confirm-');
   return {
     key: `event:${event.id}`,
     kind: 'event',
     category,
-    dotClass: !ok ? 'bad' : (['done', 'queued', 'started', 'updated', 'requeued'].includes(type) ? 'ok' : 'warn'),
+    dotClass: !ok ? 'bad' : (['done', 'queued', 'started', 'updated', 'requeued', 'language-confirm-started', 'language-confirm-done'].includes(type) ? 'ok' : 'warn'),
     warning: !ok,
-    stateText: 'Queue',
+    stateText: languageConfirm ? 'Language' : 'Queue',
     stateRunning: false,
     taskText: event.summary || `Queue ${type || 'changed'}`,
     modelText: '',
@@ -623,7 +624,7 @@ function buildEventStatusTask(event) {
     ...timing,
     cancelJobId: null,
     href,
-    title: event.summary || '',
+    title: event.error || event.summary || '',
   };
 }
 

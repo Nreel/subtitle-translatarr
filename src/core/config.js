@@ -9,11 +9,16 @@ const { normalizeBackends, publicBackends } = require('./backends');
 const { normalizeMappings } = require('./arr');
 const { normalizeIntervalSeconds } = require('./availability');
 const { normalizeArrUrl } = require('./arr-sync');
-const { normalizeSourceLanguages, normalizeTrackPreference } = require('./language-profile');
+const {
+  normalizeSourceLanguages,
+  normalizeTrackPreference,
+  normalizeSourceLangMode,
+} = require('./language-profile');
 const {
   normalizeReasoning,
   DEFAULT_SYSTEM_PROMPT,
   DEFAULT_CONTEXT_SYSTEM_PROMPT,
+  DEFAULT_SOURCE_LANG_PROMPT,
 } = require('./openai-compatible');
 const { LM_TARGETS } = require('./lang');
 const { listProviders } = require('./metadata');
@@ -32,6 +37,9 @@ const DEFAULTS = {
     sourceLanguages: [],
     preferDialogue: true,
     trackPreference: 'standard',
+    sourceLangMode: 'tag',
+    sourceLangLlmConfirm: false,
+    sourceLangLlmPrompt: '',
   },
   output: { format: 'ass' },
   preview: { lines: 100 },
@@ -147,11 +155,17 @@ function normalizeLanguageProfile(value) {
   const trackPreference = preferDialogue
     ? normalizeTrackPreference(source.trackPreference, true)
     : 'first';
+  const sourceLangLlmPrompt = typeof source.sourceLangLlmPrompt === 'string'
+    ? source.sourceLangLlmPrompt.replace(/\r\n?/g, '\n').trim().slice(0, 12000)
+    : '';
   return {
     targetLang,
     sourceLanguages: sources,
     preferDialogue: trackPreference !== 'first',
     trackPreference,
+    sourceLangMode: normalizeSourceLangMode(source.sourceLangMode),
+    sourceLangLlmConfirm: source.sourceLangLlmConfirm === true,
+    sourceLangLlmPrompt,
   };
 }
 
@@ -522,6 +536,7 @@ class SettingsStore {
       promptDefaults: {
         systemPrompt: DEFAULT_SYSTEM_PROMPT,
         contextSystemPrompt: DEFAULT_CONTEXT_SYSTEM_PROMPT,
+        sourceLangLlmPrompt: DEFAULT_SOURCE_LANG_PROMPT,
       },
       backends: publicBackends(this.data.backends),
       metadata: {

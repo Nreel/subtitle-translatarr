@@ -57,6 +57,18 @@ test('source codes drop regional variants', () => {
   assert.equal(lang.toSourceCode('DE'), 'DE');
 });
 
+test('source language resolution prefers tag or guess according to mode', () => {
+  const guess = { code: 'EN', name: 'English', confidence: 'high' };
+  assert.equal(lang.resolveSourceLanguage('tag', 'JA', guess), 'JA');
+  assert.equal(lang.resolveSourceLanguage('guess', 'JA', guess), 'EN');
+  assert.equal(lang.resolveSourceLanguage('tag', 'en-US', guess), 'EN');
+  assert.equal(lang.resolveSourceLanguage('guess', 'JA', { code: null, lmCode: 'TH' }), 'TH');
+  assert.equal(lang.resolveSourceLanguage('guess', 'JA', null), 'JA');
+  assert.equal(lang.resolveSourceLanguage('tag', null, guess), 'EN');
+  assert.equal(lang.resolveSourceLanguage('tag', null, null), null);
+  assert.equal(lang.resolveSourceLanguage('guess', null, null), null);
+});
+
 test('filename code is the ISO primary subtag', () => {
   assert.equal(lang.filenameCode('EN-US'), 'en');
   assert.equal(lang.filenameCode('ZH-HANS'), 'zh');

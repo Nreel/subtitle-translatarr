@@ -312,6 +312,10 @@ function selectSourceTrack(tracks, profile = {}) {
   }
 
   const priority = normalizeSourceLanguages(profile?.sourceLanguages);
+  const preference = normalizeTrackPreference(profile?.trackPreference, profile?.preferDialogue !== false);
+  const isSdh = (track) => track.sdh === true;
+  let nonDialogueFallback = null;
+
   for (const wanted of priority) {
     const key = languageProfileKey(wanted);
     const matches = list.filter((track) => {
@@ -321,11 +325,20 @@ function selectSourceTrack(tracks, profile = {}) {
     });
     if (matches.length === 0) continue;
 
-    let pool = matches;
-    const preference = normalizeTrackPreference(profile?.trackPreference, profile?.preferDialogue !== false);
-    const isSdh = (track) => track.sdh === true;
+    const candidates = matches.map((entry) => entry.id);
+    if (preference === 'first') {
+      return {
+        action: 'translate',
+        track: sortByOrder(matches)[0],
+        sourceLang: wanted,
+        targetPresent: false,
+        candidates,
+      };
+    }
+
     const dialogue = matches.filter((track) => track.dialogue === true);
     const unknown = matches.filter((track) => track.dialogue === null || track.dialogue === undefined);
+    let pool = [];
     if (preference === 'sdh') {
       const sdh = matches.filter((track) => track.dialogue !== false && isSdh(track));
       if (sdh.length > 0) pool = sdh;
@@ -334,7 +347,7 @@ function selectSourceTrack(tracks, profile = {}) {
     } else if (preference === 'dialogue') {
       if (dialogue.length > 0) pool = dialogue;
       else if (unknown.length > 0) pool = unknown;
-    } else if (preference !== 'first') {
+    } else {
       // standard: prefer normal dialogue, avoid SDH/HI when a standard track exists.
       const standardDialogue = dialogue.filter((track) => !isSdh(track));
       if (standardDialogue.length > 0) pool = standardDialogue;
@@ -345,16 +358,31 @@ function selectSourceTrack(tracks, profile = {}) {
         else if (unknown.length > 0) pool = unknown;
       }
     }
-    const track = sortByOrder(pool)[0];
-    return {
-      action: 'translate',
-      track,
-      sourceLang: wanted,
-      targetPresent: false,
-      candidates: matches.map((entry) => entry.id),
-    };
+
+    if (pool.length > 0) {
+      return {
+        action: 'translate',
+        track: sortByOrder(pool)[0],
+        sourceLang: wanted,
+        targetPresent: false,
+        candidates,
+      };
+    }
+
+    // Only sign/song/forced/commentary tracks exist for this language. Try
+    // lower-priority source languages before falling back to these.
+    if (!nonDialogueFallback) {
+      nonDialogueFallback = {
+        action: 'translate',
+        track: sortByOrder(matches)[0],
+        sourceLang: wanted,
+        targetPresent: false,
+        candidates,
+      };
+    }
   }
 
+  if (nonDialogueFallback) return nonDialogueFallback;
   return { action: 'skip', reason: 'no-source-track', targetPresent: false, track: null, sourceLang: null };
 }
 

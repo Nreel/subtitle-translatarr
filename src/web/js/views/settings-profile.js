@@ -3,7 +3,7 @@
 import { h, clear, makeSelect, parseOptionalInt, toast, queueMissingSummary } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
-import { fieldWrap, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
+import { fieldWrap, checkboxWrap, infoBadge, sectionHead, saveButton, ensureDraftShape } from '../settings-shared.js';
 
 let languageProfileChangeNotice = false;
 
@@ -23,8 +23,47 @@ function normalizeLanguageProfile(profile) {
   const preferDialogue = typeof raw.preferDialogue === 'boolean'
     ? raw.preferDialogue
     : trackPreference !== 'first';
-  return { targetLang, sourceLanguages, preferDialogue, trackPreference };
+  const sourceLangMode = raw.sourceLangMode === 'guess' ? 'guess' : 'tag';
+  const sourceLangLlmConfirm = raw.sourceLangLlmConfirm === true;
+  const sourceLangLlmPrompt = typeof raw.sourceLangLlmPrompt === 'string'
+    ? raw.sourceLangLlmPrompt.replace(/\r\n?/g, '\n').trim()
+    : '';
+  return {
+    targetLang,
+    sourceLanguages,
+    preferDialogue,
+    trackPreference,
+    sourceLangMode,
+    sourceLangLlmConfirm,
+    sourceLangLlmPrompt,
+  };
 }
+
+function normalizePromptForCompare(value) {
+  return String(value ?? '').replace(/\r\n?/g, '\n').trim();
+}
+
+function defaultSourceLangPrompt() {
+  const draft = state.settingsDraft;
+  const server = state.settingsServer;
+  return (draft && draft.promptDefaults && draft.promptDefaults.sourceLangLlmPrompt)
+    || (server && server.promptDefaults && server.promptDefaults.sourceLangLlmPrompt)
+    || '';
+}
+
+const SOURCE_LANG_MODE_INFO = 'Choose which source language is sent to the LLM in translation prompts and context generation. '
+  + 'Language tag uses the language from the selected subtitle track metadata or the sidecar filename. '
+  + 'Guessed from subtitle text uses the app\'s language detection on the subtitle lines, even if the tag says otherwise. '
+  + 'If the chosen source is unavailable (missing tag or inconclusive guess), the other is used as a fallback. '
+  + 'When Guessed is selected, you can optionally ask the LLM to confirm the language from sampled subtitle lines right before each translation job.';
+const SOURCE_LANG_LLM_INFO = 'Off by default. When enabled with Guessed source language, the app samples a few dialogue lines from the selected track and asks the LLM to identify the actual language once per translation job, immediately before translating. The confirmed language is sent to the translation prompt instead of the app guess. If the LLM reply is unusable or not a supported language, the app falls back to its own guess. Scans, queueing and context generation do not call the LLM for this.';
+const SOURCE_LANG_PROMPT_HELP = 'System prompt for the language-confirmation request. Placeholders: {{tag}} = track metadata/filename tag (or unknown), {{languages}} = supported language codes and names. Keep the JSON-only reply instruction and the "language" field.';
+const SOURCE_LANG_PROMPT_INFO = [
+  'This prompt is sent as the system message before translation starts, only when Source language sent to LLM is Guessed and "Use LLM to confirm guessed source language" is enabled. It runs once per translated track, not during scans or queueing.',
+  'The user message JSON is { "track_tag": "<track metadata/filename tag or null>", "lines": ["sampled subtitle line", ...] } (up to 10 short dialogue lines). The app validates the reply against its supported language list.',
+  'The expected reply is ONLY a JSON object: {"language":"<language code or name>","language_name":"<English language name>"}. The app accepts common language codes (en, eng, ja) or names (English, Japanese). Keep the JSON-only contract and the "language" field.',
+  'If the reply is missing, malformed, or not a supported language, the app falls back to its own subtitle-text guess. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive.',
+];
 
 export function renderLanguageSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -49,6 +88,50 @@ export function renderLanguageSettings(host, sctx) {
   ], lp.trackPreference || (lp.preferDialogue === false ? 'first' : 'standard'), {
     id: 'lp-track-preference', class: 'input',
   });
+
+  const sourceLangModeSelect = makeSelect([
+    { value: 'tag', label: 'Language tag — subtitle track metadata / sidecar filename' },
+    { value: 'guess', label: 'Guessed from subtitle text — app language detection' },
+  ], lp.sourceLangMode === 'guess' ? 'guess' : 'tag', {
+    id: 'lp-source-lang-mode', class: 'input',
+  });
+
+  const sourceLangLlmConfirmBox = checkboxWrap(
+    'lp-source-lang-llm-confirm',
+    'Use LLM to confirm the guessed source language before translation',
+    Boolean(lp.sourceLangLlmConfirm),
+  );
+  const sourceLangLlmPromptInput = h('textarea', {
+    id: 'lp-source-lang-llm-prompt', class: 'input system-prompt-input',
+    'data-field': 'sourceLangLlmPrompt', rows: 8, maxlength: 12000, spellcheck: 'false',
+  });
+  sourceLangLlmPromptInput.value = lp.sourceLangLlmPrompt || defaultSourceLangPrompt();
+  const resetSourceLangPromptBtn = h('button', {
+    type: 'button', class: 'btn btn-sm', id: 'lp-source-lang-llm-prompt-reset',
+    'data-action': 'reset-source-lang-prompt',
+  }, 'Reset to default');
+  resetSourceLangPromptBtn.addEventListener('click', () => {
+    sourceLangLlmPromptInput.value = defaultSourceLangPrompt();
+  });
+  const sourceLangLlmField = h('div', { class: 'field', id: 'lp-source-lang-llm-block' },
+    h('div', { class: 'field-label-row' },
+      sourceLangLlmConfirmBox.label,
+      infoBadge(SOURCE_LANG_LLM_INFO)),
+    h('span', { class: 'hint' }, 'Runs once per translated track immediately before translation; no extra LLM call during scans, queueing or context generation. Off by default.'),
+    h('div', { class: 'system-prompt-block' },
+      h('div', { class: 'system-prompt-head' },
+        h('label', { for: sourceLangLlmPromptInput.id }, 'Language confirmation prompt'),
+        resetSourceLangPromptBtn),
+      h('p', { class: 'hint system-prompt-help' }, SOURCE_LANG_PROMPT_HELP),
+      sourceLangLlmPromptInput,
+      h('details', { class: 'system-prompt-info' },
+        h('summary', null, 'How to edit the language confirmation prompt'),
+        h('ul', { class: 'hint' }, SOURCE_LANG_PROMPT_INFO.map((text) => h('li', null, text))))));
+  const updateSourceLangLlmVisibility = () => {
+    sourceLangLlmField.hidden = sourceLangModeSelect.value !== 'guess';
+  };
+  sourceLangModeSelect.addEventListener('change', updateSourceLangLlmVisibility);
+  updateSourceLangLlmVisibility();
 
   const formatSelect = makeSelect([
     { value: 'ass', label: '.ass — Advanced SubStation Alpha (default)' },
@@ -149,7 +232,18 @@ export function renderLanguageSettings(host, sctx) {
     }
   });
 
-  refs.language = { targetSelect, trackPreferenceSelect, formatSelect, previewLinesInput, addSelect, addBtn, langListHost };
+  refs.language = {
+    targetSelect,
+    trackPreferenceSelect,
+    sourceLangModeSelect,
+    sourceLangLlmConfirmBox,
+    sourceLangLlmPromptInput,
+    formatSelect,
+    previewLinesInput,
+    addSelect,
+    addBtn,
+    langListHost,
+  };
 
   let requeueNotice = null;
   if (languageProfileChangeNotice) {
@@ -209,6 +303,8 @@ export function renderLanguageSettings(host, sctx) {
       fieldWrap('Subtitle track preference', trackPreferenceSelect, {
         hint: 'Used when several tracks share the same source language: standard dialogue, SDH/HI, any dialogue, or first matching track in file order (embedded streams by stream index, then sidecars alphabetically). Forced, signs/songs, commentary and credits are treated as non-dialogue. Manual selection on a title page always overrides this.',
       }),
+      fieldWrap('Source language sent to LLM', sourceLangModeSelect, { info: SOURCE_LANG_MODE_INFO }),
+      sourceLangLlmField,
       h('div', { class: 'settings-save-row' },
         saveButton('Save language profile', () => saveLanguageSettings(sctx))))));
   if (requeueNotice) host.appendChild(requeueNotice);
@@ -228,6 +324,13 @@ export function collectLanguageProfile() {
     : 'standard';
   draft.languageProfile.trackPreference = trackPreference;
   draft.languageProfile.preferDialogue = trackPreference !== 'first';
+  draft.languageProfile.sourceLangMode = lang.sourceLangModeSelect.value === 'guess' ? 'guess' : 'tag';
+  draft.languageProfile.sourceLangLlmConfirm = Boolean(lang.sourceLangLlmConfirmBox.input.checked);
+  const rawSourceLangPrompt = lang.sourceLangLlmPromptInput.value;
+  draft.languageProfile.sourceLangLlmPrompt = normalizePromptForCompare(rawSourceLangPrompt)
+    === normalizePromptForCompare(defaultSourceLangPrompt())
+    ? ''
+    : rawSourceLangPrompt;
   draft.languageProfile.sourceLanguages = Array.isArray(draft.languageProfile.sourceLanguages)
     ? draft.languageProfile.sourceLanguages : [];
   draft.output.format = lang.formatSelect.value === 'srt' ? 'srt' : 'ass';
@@ -252,6 +355,9 @@ async function saveLanguageSettings(sctx) {
     sourceLanguages: lp.sourceLanguages.slice(),
     preferDialogue: Boolean(lp.preferDialogue),
     trackPreference: lp.trackPreference || 'standard',
+    sourceLangMode: lp.sourceLangMode === 'guess' ? 'guess' : 'tag',
+    sourceLangLlmConfirm: Boolean(lp.sourceLangLlmConfirm),
+    sourceLangLlmPrompt: typeof lp.sourceLangLlmPrompt === 'string' ? lp.sourceLangLlmPrompt : '',
   };
   const previousProfile = normalizeLanguageProfile(state.settingsServer?.languageProfile);
   const changed = JSON.stringify(previousProfile) !== JSON.stringify(normalizeLanguageProfile(nextProfile));

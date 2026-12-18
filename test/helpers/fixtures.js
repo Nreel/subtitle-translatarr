@@ -95,6 +95,35 @@ async function makeVideoFixtures(dir, tools = resolveTools()) {
   return { video: path.join(dir, 'video.mkv'), assPath, srtPath, tools };
 }
 
+/**
+ * Builds `multi-video.mkv` with custom embedded subtitle tracks. Each track
+ * spec: { format: 'ass'|'srt', content, language, title? }.
+ */
+async function makeMultiSubtitleVideoFixture(dir, tracks, tools = resolveTools()) {
+  fs.mkdirSync(dir, { recursive: true });
+  const args = [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'color=c=black:s=128x96:d=10',
+    '-f', 'lavfi', '-t', '10', '-i', 'anullsrc=r=44100:cl=stereo',
+  ];
+  tracks.forEach((track, index) => {
+    const ext = track.format === 'srt' ? 'srt' : 'ass';
+    const file = path.join(dir, `fixture-track-${index}.${ext}`);
+    fs.writeFileSync(file, track.content, 'utf8');
+    args.push('-i', file);
+  });
+  args.push('-map', '0:v', '-map', '1:a');
+  tracks.forEach((_, index) => args.push('-map', String(index + 2)));
+  args.push('-c', 'copy', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac');
+  tracks.forEach((track, index) => {
+    args.push('-metadata:s:s:' + index, `language=${track.language}`);
+    if (track.title) args.push('-metadata:s:s:' + index, `title=${track.title}`);
+  });
+  args.push(path.join(dir, 'multi-video.mkv'));
+  await execFile(tools.ffmpeg, args);
+  return { video: path.join(dir, 'multi-video.mkv') };
+}
+
 /** Sidecar subtitle that mpv would pick up beside a video. */
 function writeSidecar(dir, name, content = SRT_IT) {
   const file = path.join(dir, name);
@@ -147,4 +176,13 @@ async function packets(file, streamSpec, tools = resolveTools()) {
     });
 }
 
-module.exports = { makeVideoFixtures, writeSidecar, streamMd5, packets, ASS_EN, SRT_EN, SRT_IT };
+module.exports = {
+  makeVideoFixtures,
+  makeMultiSubtitleVideoFixture,
+  writeSidecar,
+  streamMd5,
+  packets,
+  ASS_EN,
+  SRT_EN,
+  SRT_IT,
+};

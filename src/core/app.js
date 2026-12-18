@@ -697,10 +697,11 @@ class App {
         try {
           lastResult = await requestBazarrScan(title, connection, {
             fetchImpl: this.fetchImpl,
-            // Bazarr's scan-disk endpoint is synchronous and can take a while
-            // for a large series on a slow disk. This is fire-and-forget, so
-            // allow it time to finish without blocking the translation queue.
-            timeoutMs: 120_000,
+            // Bazarr's scan-disk endpoint is synchronous and re-probes every
+            // episode of the series, so large libraries on slow disks can take
+            // several minutes. This is fire-and-forget, so allow it time to
+            // finish without blocking the translation queue.
+            timeoutMs: 600_000,
           });
           if (lastResult.ok) {
             this.logger.info?.(`Bazarr scan-disk requested for ${label}`);
@@ -1075,9 +1076,12 @@ class App {
   recordEvent(event) {
     const source = event.source ?? 'unknown';
     const kind = event.kind || (['sonarr', 'radarr', 'bazarr'].includes(source) ? 'webhook' : 'queue');
+    const at = typeof event.at === 'string' && event.at.trim() && !Number.isNaN(Date.parse(event.at))
+      ? event.at
+      : new Date().toISOString();
     const entry = {
       id: this.stateStore.nextId('evt'),
-      at: new Date().toISOString(),
+      at,
       kind,
       source,
       eventType: event.eventType ?? null,

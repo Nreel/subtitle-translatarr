@@ -106,6 +106,14 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   must never become translation units; parsed ASS keeps raw source lines/segments so
   serialization preserves header, styles, comments, drawings and event formatting while
   replacing only translated text; dialogue classification weights text length in `tracks.js`.
+- **Job/stage observability**: every new queued action or long-running LLM stage (for
+  example LLM source-language confirmation) must work like any other app action — update
+  the active job `progress` (phase/message/backend) shown in the queue card and status
+  bar, emit structured queue events for start/progress/success/fallback/error so they
+  appear as status-bar notices and in Queue → History, attach errors to the job/event
+  (`ok:false`, `error`) so they appear in History → Errors, and include `jobId` so events
+  link to the job target. Do not add a new silent stage; update both core (worker/queue)
+  and UI/status-bar classification, docs, and tests.
 - **Availability monitoring**: shared `AvailabilityMonitor` (`src/core/availability.js`)
   backs both metadata providers and Arr connections. Keep safety guards: single-flight
   per target, sequential probes with a gap, 8 s request timeout, `60–86400 s` interval

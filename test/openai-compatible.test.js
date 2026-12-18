@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { OpenAICompatibleClient, OpenAICompatibleError, DEFAULT_CONTEXT_SYSTEM_PROMPT, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/openai-compatible');
+const { OpenAICompatibleClient, OpenAICompatibleError, DEFAULT_CONTEXT_SYSTEM_PROMPT, DEFAULT_SOURCE_LANG_PROMPT, renderSourceLangPrompt, parseLanguageReply, detectServer, normalizeBaseUrl, reasoningValue, parsePartial, parseReply, detectEcho, detectShift, detectPlaceholder } = require('../src/core/openai-compatible');
 const { isBackendUnavailableError } = require('../src/core/util');
 const { ScanService } = require('../src/core/scan');
 const { runTranslation } = require('../src/core/pipeline');
@@ -1007,6 +1007,70 @@ test('generateContext includes title metadata in the prompt and user JSON', asyn
   await mock.close();
 });
 
+test('source-language confirmation prompt renders placeholders and parses replies', () => {
+  assert.match(DEFAULT_SOURCE_LANG_PROMPT, /\{\{tag\}\}/);
+  assert.match(DEFAULT_SOURCE_LANG_PROMPT, /\{\{languages\}\}/);
+  assert.match(DEFAULT_SOURCE_LANG_PROMPT, /ONLY a JSON object/i);
+  assert.equal(
+    renderSourceLangPrompt('CUSTOM {{ tag }} | {{ LANGUAGES }}', { tag: 'JA', languages: 'EN=English' }),
+    'CUSTOM JA | EN=English',
+  );
+  const defaultRendered = renderSourceLangPrompt('', { tag: 'JA' });
+  assert.match(defaultRendered, /says JA/);
+  assert.match(defaultRendered, /EN=English/);
+  assert.deepEqual(parseLanguageReply('{"language":"English","language_name":"English"}'), { code: 'EN', name: 'English' });
+  assert.deepEqual(parseLanguageReply('```json\n{"language":"ja","language_name":"Japanese"}\n```'), { code: 'JA', name: 'Japanese' });
+  assert.deepEqual(parseLanguageReply('{"language":"pt-BR"}'), { code: 'PT', name: 'Portuguese' });
+  assert.deepEqual(parseLanguageReply('{"language":"eng"}'), { code: 'EN', name: 'English' });
+  assert.deepEqual(parseLanguageReply('English (EN)'), { code: 'EN', name: 'English' });
+  assert.deepEqual(parseLanguageReply('Language: Japanese'), { code: 'JA', name: 'Japanese' });
+  assert.equal(parseLanguageReply('Klingon'), null);
+  assert.equal(parseLanguageReply(''), null);
+});
+
+test('detectLanguage sends sampled lines and custom prompt, with format fallback and invalid fallback', async () => {
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    detectedLanguage: { language: 'English', language_name: 'English' },
+  });
+  const c = client(mock.url);
+  const result = await c.detectLanguage({
+    texts: ['Hello, world.', 'What are you doing?'],
+    tag: 'JA',
+    prompt: 'CUSTOM {{tag}} | {{languages}}',
+  });
+  assert.equal(result.code, 'EN');
+  assert.equal(result.name, 'English');
+  assert.ok(result.tokens > 0);
+  assert.equal(mock.requests.length, 1);
+  const request = mock.requests[0];
+  assert.equal(request.languageRequest, true);
+  assert.match(request.system, /^CUSTOM JA \| /);
+  assert.equal(request.format, 'json_schema');
+  assert.equal(request.body.temperature, 0);
+  assert.deepEqual(JSON.parse(request.lastUser), {
+    track_tag: 'JA',
+    lines: ['Hello, world.', 'What are you doing?'],
+  });
+  await mock.close();
+
+  const plain = await startMockOpenAICompatible({
+    catalogue: false,
+    rejectFormats: true,
+    detectedLanguage: { language: 'Japanese', language_name: 'Japanese' },
+  });
+  const parsed = await client(plain.url).detectLanguage({ texts: ['こんにちは'], tag: null });
+  assert.equal(parsed.code, 'JA');
+  assert.equal(parsed.name, 'Japanese');
+  assert.deepEqual(plain.requests.map((entry) => entry.format), ['json_schema', 'json_object', null]);
+  assert.deepEqual(JSON.parse(plain.requests[2].lastUser), { track_tag: null, lines: ['こんにちは'] });
+  await plain.close();
+
+  const empty = await startMockOpenAICompatible({ catalogue: false, behavior: 'empty' });
+  assert.equal(await client(empty.url).detectLanguage({ texts: ['Hello'], tag: 'JA' }), null);
+  await empty.close();
+});
+
 test('generateContext default prompt renders languages and no-metadata instructions', async () => {
   const mock = await startMockOpenAICompatible();
   const c = client(mock.url);
@@ -1014,6 +1078,14 @@ test('generateContext default prompt renders languages and no-metadata instructi
   assert.match(DEFAULT_CONTEXT_SYSTEM_PROMPT, /\{\{source\}\}/);
   assert.match(DEFAULT_CONTEXT_SYSTEM_PROMPT, /\{\{target\}\}/);
   assert.match(DEFAULT_CONTEXT_SYSTEM_PROMPT, /\{\{metadata\}\}/);
+  assert.match(
+    DEFAULT_CONTEXT_SYSTEM_PROMPT,
+    /noTranslate ONLY for terms that must stay in the source language\/script unchanged/i,
+  );
+  assert.match(
+    DEFAULT_CONTEXT_SYSTEM_PROMPT,
+    /do NOT put character names or glossary terms that have target-language.*renderings in noTranslate/i,
+  );
 
   await c.generateContext({
     texts: ['Yume joins the student council.'],

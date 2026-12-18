@@ -29,6 +29,11 @@ test('first load seeds credentials, tokens and defaults', () => {
   assert.equal(snapshot.output.format, 'ass');
   assert.equal(snapshot.languageProfile.preferDialogue, true);
   assert.equal(snapshot.languageProfile.trackPreference, 'standard');
+  assert.equal(snapshot.languageProfile.sourceLangMode, 'tag');
+  assert.equal(snapshot.languageProfile.sourceLangLlmConfirm, false);
+  assert.equal(snapshot.languageProfile.sourceLangLlmPrompt, '');
+  assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{tag\}\}/);
+  assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{languages\}\}/);
   assert.equal('autoTranslate' in snapshot.queue, false);
   assert.equal(snapshot.queue.autoContext, true);
   assert.equal(snapshot.queue.backendCheckSeconds, 300);
@@ -96,6 +101,47 @@ test('language profile normalizes target and source priority', () => {
   store.save({ languageProfile: { trackPreference: 'sdh', preferDialogue: true } });
   assert.equal(store.getLanguageProfile().trackPreference, 'sdh');
   assert.equal(store.getLanguageProfile().preferDialogue, true);
+  assert.equal(store.getLanguageProfile().sourceLangMode, 'tag');
+});
+
+test('language profile sourceLangMode accepts guess and normalizes invalid values to tag', () => {
+  const { store } = tmpStore();
+  store.save({ languageProfile: { sourceLangMode: 'guess' } });
+  assert.equal(store.getLanguageProfile().sourceLangMode, 'guess');
+  assert.equal(store.snapshot().languageProfile.sourceLangMode, 'guess');
+
+  store.save({ languageProfile: { sourceLangMode: 'bogus' } });
+  assert.equal(store.getLanguageProfile().sourceLangMode, 'tag');
+
+  store.save({ languageProfile: { sourceLangMode: 'tag' } });
+  assert.equal(store.getLanguageProfile().sourceLangMode, 'tag');
+});
+
+test('language profile LLM confirmation fields default off and round-trip prompt', () => {
+  const { store } = tmpStore();
+  store.save({
+    languageProfile: {
+      sourceLangMode: 'guess',
+      sourceLangLlmConfirm: true,
+      sourceLangLlmPrompt: '  Confirm {{tag}}\r\nusing {{languages}}  ',
+    },
+  });
+  const profile = store.getLanguageProfile();
+  assert.equal(profile.sourceLangMode, 'guess');
+  assert.equal(profile.sourceLangLlmConfirm, true);
+  assert.equal(profile.sourceLangLlmPrompt, 'Confirm {{tag}}\nusing {{languages}}');
+  assert.equal(store.snapshot().languageProfile.sourceLangLlmPrompt, 'Confirm {{tag}}\nusing {{languages}}');
+
+  store.save({ languageProfile: { sourceLangLlmConfirm: 'yes', sourceLangLlmPrompt: `\r\n${'x'.repeat(15000)}` } });
+  const clamped = store.getLanguageProfile();
+  assert.equal(clamped.sourceLangLlmConfirm, false);
+  assert.equal(clamped.sourceLangLlmPrompt.length, 12000);
+  assert.equal(clamped.sourceLangLlmPrompt.startsWith('xxx'), true);
+  assert.equal(store.snapshot().promptDefaults.sourceLangLlmPrompt.includes('{{tag}}'), true);
+
+  store.save({ languageProfile: { sourceLangLlmConfirm: false, sourceLangLlmPrompt: '' } });
+  assert.equal(store.getLanguageProfile().sourceLangLlmConfirm, false);
+  assert.equal(store.getLanguageProfile().sourceLangLlmPrompt, '');
 });
 
 test('backends preserve stored apiKey when omitted and clear when explicit', () => {

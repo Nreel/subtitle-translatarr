@@ -30,8 +30,10 @@ credentials; use **Settings → Account** or reset the data directory.
 - **Target language** — output language code (`RU`, `EN`, `JA`, etc.). Required for
   translation/context generation.
 - **Source languages** — ordered priority list used to auto-select a source subtitle track
-  per file. Lower entries are fallbacks. Empty list means only manually selected tracks
-  can be queued.
+  per file. Lower entries are fallbacks; if a higher-priority language only has
+  non-dialogue (signs/songs/forced/commentary) tracks, selection falls back to the next
+  language before using those as a last resort. Empty list means only manually selected
+  tracks can be queued.
 - **Subtitle track preference** (`languageProfile.trackPreference`, default `standard`) —
   decides among multiple tracks sharing the same source language:
   - `standard` — prefer normal dialogue; avoid SDH/HI when a standard dialogue track
@@ -44,6 +46,35 @@ credentials; use **Settings → Account** or reset the data directory.
   Ties still pick the first track in file order: embedded streams ordered by stream
   ordinal, then sidecar files alphabetically. Manual track selection on a title page
   always overrides this setting.
+- **Source language sent to LLM** (`languageProfile.sourceLangMode`, default `tag`) —
+  choose which source language is sent to the LLM in translation prompts (`{{source}}`)
+  and context generation:
+  - `tag` — use the language from the selected subtitle track metadata or sidecar
+    filename.
+  - `guess` — use the app's language detection on the subtitle lines, even if the track
+    tag says otherwise.
+  When the chosen source is unavailable (missing tag or inconclusive guess), the other
+  is used as a fallback.
+- **Use LLM to confirm the guessed source language before translation**
+  (`languageProfile.sourceLangLlmConfirm`, default `false`) — shown in **Settings →
+  Language profile** only when **Source language sent to LLM** is `guess`. Off by
+  default. When enabled, each translation job samples up to 10 dialogue lines (max
+  800 chars) from the selected track and asks the translation backend to identify the
+  actual language immediately before translating that track. The validated language
+  overrides the app's guess for the translation prompt; an unusable or unsupported reply
+  falls back to the app guess, while a backend/request failure is handled like a
+  translation backend failure. This is a lazy per-job check: scans, queueing and context
+  generation do not call the LLM for language confirmation.
+- **Language confirmation prompt** (`languageProfile.sourceLangLlmPrompt`, default
+  empty) — editable system-prompt template for the confirmation request, capped at
+  12,000 chars (CRLF normalized, trimmed; empty uses the built-in default exposed as
+  `promptDefaults.sourceLangLlmPrompt`). Placeholders: `{{tag}}` — the selected track's
+  metadata/filename language tag or `unknown`; `{{languages}}` — supported language
+  codes and names. The user message JSON is `{ "track_tag": "...", "lines": [...] }`;
+  the expected reply is only `{"language":"<code or name>","language_name":"<English
+  name>"}`. The app accepts supported codes/names and falls back to its own guess on
+  invalid answers. The UI shows **Reset to default** and a **How to edit the language
+  confirmation prompt** guide.
 - **Output format** — `ass` (default) or `srt`; output is always a sidecar next to the
   video.
 - **Track preview lines** — number of lines requested by the UI track preview (default
@@ -136,9 +167,11 @@ placeholder help and a **What corresponds to what in this prompt** expandable gu
 Both prompts are indexed by **Search settings…** under Backends.
 
 Note: the settings snapshot exposes the built-in prompt defaults as
-`promptDefaults.systemPrompt` and `promptDefaults.contextSystemPrompt`; per-backend
-snapshots include the normalized `systemPrompt` and `contextSystemPrompt` fields (plus
-`contextSettings`) and round-trip them through `PUT /api/settings`.
+`promptDefaults.systemPrompt`, `promptDefaults.contextSystemPrompt` and
+`promptDefaults.sourceLangLlmPrompt`; per-backend snapshots include the normalized
+`systemPrompt` and `contextSystemPrompt` fields (plus `contextSettings`) and round-trip
+them through `PUT /api/settings`. The language-profile prompt fields
+(`sourceLangLlmConfirm`, `sourceLangLlmPrompt`) round-trip through `languageProfile`.
 
 **Backend online check interval** (UI: **Settings → Backends → Backend online check
 interval (seconds)**, setting key `queue.backendCheckSeconds`) — 5–300 seconds, default
@@ -302,7 +335,10 @@ Defaults (normalized on load/save):
     "targetLang": null,
     "sourceLanguages": [],
     "preferDialogue": true,
-    "trackPreference": "standard"
+    "trackPreference": "standard",
+    "sourceLangMode": "tag",
+    "sourceLangLlmConfirm": false,
+    "sourceLangLlmPrompt": ""
   },
   "output": { "format": "ass" },
   "preview": { "lines": 100 },
@@ -352,7 +388,11 @@ Defaults (normalized on load/save):
 
 Normalization rules include:
 
-- Language codes uppercase; source languages de-duplicated and never equal to target.
+- Language codes uppercase; source languages de-duplicated and never equal to target;
+  `languageProfile.sourceLangMode` allows `tag` (default) or `guess`, unknown/missing
+  values normalize to `tag`. `sourceLangLlmConfirm` defaults to `false` (only `true`
+  enables); `sourceLangLlmPrompt` is CRLF-normalized, trimmed, capped at 12,000 chars
+  and defaults to empty.
 - Output format allowed `ass` or `srt`; preview lines clamped 0–100,000; status bar
   notification duration clamped 1–300 seconds (default 10); `statusBar.show` categories
   (`jobs`, `scans`, `status`, `webhooks`, `integrations`, `queue`, `notifications`) are

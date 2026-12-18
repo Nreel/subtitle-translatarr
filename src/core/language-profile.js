@@ -12,9 +12,15 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createLanguageProfile() {
   const MAX_SOURCE_LANGUAGES = 20;
   const TRACK_PREFERENCES = ['standard', 'sdh', 'dialogue', 'first'];
+  const LLM_SOURCE_LANG_MODES = ['tag', 'guess'];
 
   function normalizeCode(value) {
     return typeof value === 'string' ? value.trim().toUpperCase() : '';
+  }
+
+  /** Source language passed to the LLM: track tag first ('tag') or app guess first ('guess'). */
+  function normalizeSourceLangMode(value) {
+    return value === 'guess' ? 'guess' : 'tag';
   }
 
   /**
@@ -102,6 +108,8 @@
   return {
     MAX_SOURCE_LANGUAGES,
     TRACK_PREFERENCES,
+    LLM_SOURCE_LANG_MODES,
+    normalizeSourceLangMode,
     normalizeTrackPreference,
     normalizeSourceLanguages,
     languageProfileKey,

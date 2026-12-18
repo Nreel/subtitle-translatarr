@@ -2,6 +2,45 @@
 
 Versions follow semver.
 
+## 2.8.0
+
+- **Source language sent to LLM: tag or app guess** — new
+  `languageProfile.sourceLangMode` (`tag` default, `guess`) chooses whether translation
+  prompts (`{{source}}`) and context generation use the selected track tag or the app's
+  subtitle-text detection, falling back to the other when the preferred source is
+  unavailable. If a higher-priority source language only has non-dialogue
+  (signs/songs/forced/commentary) tracks, auto-selection now tries the next source
+  language before using those as a last resort; automatic translation retries the next
+  readable track when the chosen track has no readable lines.
+- **LLM source-language confirmation before translation** — new
+  `languageProfile.sourceLangLlmConfirm` (default `false`, shown only in `guess` mode)
+  samples up to 10 dialogue lines (max 800 chars) from the selected track and asks the
+  translation backend to identify the actual language immediately before translating that
+  track. The validated language overrides the app guess; an unusable reply falls back to
+  the app guess, while request/backend failures behave like translation failures. Scans,
+  queueing and context generation make no extra calls. Editable
+  `languageProfile.sourceLangLlmPrompt` supports `{{tag}}` and `{{languages}}`
+  placeholders, with the built-in default exposed as `promptDefaults.sourceLangLlmPrompt`,
+  **Reset to default**, placeholder/JSON-contract help and settings search.
+- **Language confirmation lifecycle reporting** — active jobs show phase `language` and
+  confirmation progress; queue events `language-confirm-started`,
+  `language-confirm-done` and `language-confirm-failed` (`ok: false` with `error`) appear
+  in the status bar and Queue → History, link to the job target, and appear under
+  History → Errors when failed. Unusable-reply fallbacks also add a warning to the
+  completed job.
+- **Context generation cleanup** — generated context now drops `noTranslate` terms that
+  are already covered by a glossary entry or a character with a target rendering, using
+  the same token-containment precedence rule as the conflict checker.
+- **Webhook and integration improvements** — webhook file upserts and SeriesAdd folder
+  scans use the fast probe (`inspectDialogue: false`) without extracting ASS dialogue;
+  webhook events keep their receipt timestamp even when processing is delayed; Bazarr
+  `scan-disk` requests allow up to 10 minutes for large libraries; README notes not to
+  enable Sonarr **On Import Complete** alongside **On Import** to avoid duplicate
+  Download events.
+- **Agent guidance** — `AGENTS.md` now requires new queued actions and long-running LLM
+  stages to report progress, structured queue events, status-bar notices, and history
+  errors like every other app action.
+
 ## 2.7.0
 
 - **Editable context/glossary generation prompt** — new per-backend

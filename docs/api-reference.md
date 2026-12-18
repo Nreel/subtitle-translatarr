@@ -42,10 +42,11 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
   includes `contextSettings`, `systemPrompt` (translation prompt template) and
   `contextSystemPrompt` (context/glossary generation prompt template, max 12,000 chars;
   empty/whitespace means built-in default).
-- `promptDefaults` exposes the built-in prompt templates: `{ systemPrompt,
+- `promptDefaults` exposes the built-in prompt templates: `{ sourceLangLlmPrompt, systemPrompt,
   contextSystemPrompt }`. Use these for **Reset to default** in the UI.
 - Settings search indexes both per-backend prompt fields (the context prompt under
-  Backends → Context / glossary).
+  Backends → Context / glossary) and the language-profile confirmation prompt under
+  Language profile when Guessed source language mode is selected.
 - `arr.sonarr/radarr/bazarr` expose `{ url, hasApiKey }`; `arr.webhooks[source]` exposes
   the full `/hooks/<source>/<token>` URL to the authenticated UI.
 - `metadata.availableProviders` describes known providers/credential fields and
@@ -79,7 +80,8 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 ```
 
 Saving a changed language profile (`languageProfile.targetLang`, `sourceLanguages`,
-`preferDialogue`, `trackPreference`) persists it, reconciles titles, records a
+`preferDialogue`, `trackPreference`, `sourceLangMode`, `sourceLangLlmConfirm`,
+`sourceLangLlmPrompt`) persists it, reconciles titles, records a
 `language-profile-changed` notification event, and keeps existing auto-context behavior
 (target-language change or auto context enabled). Saving `library.monitorMode` reconciles
 all titles, pruning automatic translation jobs for now-ineligible files while preserving
@@ -201,7 +203,7 @@ Processing continues asynchronously and is recorded in `state.events`.
       "health": { "ok": true, "error": null, "checkedAt": "...", "cooldownUntil": null, "lastUsedAt": null } }
   ],
   "tools": { "ffmpeg": true, "ffprobe": true, "version": "..." },
-  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true },
+  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "" },
   "activeJobs": [ /* job views */ ],
   "history": [ /* latest 50 job views */ ],
   "titles": [ /* title summaries with counts/poster */ ],
