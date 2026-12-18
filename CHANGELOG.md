@@ -2,6 +2,32 @@
 
 Versions follow semver.
 
+## 2.10.0
+
+- **Language profile workflow clarity** — renamed the setting labels to **How the app
+  sends source language to LLM** and **What action should be performed when a track's
+  subtitle language is not tagged (undefined)**. Language-tag mode keeps untagged
+  handling at app detection only or skip, hides/disables LLM confirmation, and normalizes
+  the confirmation flag to `false`. Guess-from-subtitle-text mode unlocks **Guess using
+  LLM — confirm the guessed source language before translation** and its prompt editor.
+  The untagged guess option text updates dynamically to reflect whether LLM confirmation
+  is available; settings search and docs were updated.
+- **Scan source-issue notifications** — scans now record `library` notification events
+  for episodes that cannot be translated: `no-subtitle-tracks` (`No subtitle tracks found
+  to translate from — <title> — <episode>`) when no subtitle tracks exist, and
+  `no-matching-source-track` (`App detected N subtitle track(s) but none match the
+  current language profile — <title> — <episode>`) when tracks exist but none are usable
+  under the current language profile. Both appear in Queue → History and as status-bar
+  notifications with a title link, and are emitted by webhook scans, title rescans,
+  background file scans, mapped-path rescans, and newly eligible/monitored sync scans.
+- **Translation output state race fix** — after writing a subtitle, the worker now
+  re-resolves the current title/file objects by path before reprobing and marking the
+  file target-present. A concurrent Arr sync or webhook replacing the file object mid-job
+  can no longer leave stale tracks/missing-target state behind; added a regression test.
+- **Documentation/tests** — updated README, configuration, translation-pipeline,
+  integrations, API reference, and queue docs; added coverage for scan source-issue
+  events, LLM-confirmation gating, and the mid-job file replacement race.
+
 ## 2.9.0
 
 - **Untagged subtitle language detection policy** — new

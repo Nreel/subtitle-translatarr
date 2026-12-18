@@ -24,7 +24,10 @@ warnings, and success/error. Queue transitions (`queued`, `started`, `done`, `fa
 translation warnings (terminology not preserved), quarantined suspicious sidecars, and
 recovery/crash failures. Library notifications and scan events are recorded there too:
 `kind: "notification"` (for example `file-updated` when an upgraded media file moves its
-old target sidecar aside, and `language-profile-changed` after a changed profile save) and
+old target sidecar aside, `language-profile-changed` after a changed profile save,
+`no-subtitle-tracks` when a scan finds an episode with no subtitle tracks to translate
+from, and `no-matching-source-track` when a scan detects subtitle tracks but none match
+the current language profile) and
 `kind: "scan"` (background scan and per-title rescan start/completed/cancelled/failed).
 Events may carry an optional `variant` (e.g. `info`) and `target: { href }` link. Outbound integration notifications such as Bazarr `scan-disk`
 requests are recorded too, with `kind: "integration"`, `source: "bazarr"`, event type

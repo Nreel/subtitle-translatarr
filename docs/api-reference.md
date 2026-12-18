@@ -46,7 +46,8 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
   contextSystemPrompt }`. Use these for **Reset to default** in the UI.
 - Settings search indexes both per-backend prompt fields (the context prompt under
   Backends → Context / glossary) and the language-profile confirmation prompt under
-  Language profile when Guessed source language mode is selected.
+  Language profile when **How the app sends source language to LLM** is set to Guess
+  from subtitle text (which unlocks **Guess using LLM**).
 - `arr.sonarr/radarr/bazarr` expose `{ url, hasApiKey }`; `arr.webhooks[source]` exposes
   the full `/hooks/<source>/<token>` URL to the authenticated UI.
 - `metadata.availableProviders` describes known providers/credential fields and
@@ -243,10 +244,14 @@ Examples:
   `scan-disk` results also use integration events.
 - `kind: "notification"`: `file-updated` (summary `Media file updated: <basename>`, plus
   ` — previous target subtitle moved aside` when a target sidecar was moved;
-  `target.href: "#/titles/<encoded id>"`) and `language-profile-changed` after a changed
-  profile save (summary `Language profile changed — use "Requeue items" on the Queue page
-  to requeue work for the current library monitor mode and language profile.`;
-  `variant: "info"`, `target.href: "#/queue"`).
+  `target.href: "#/titles/<encoded id>"`), `no-subtitle-tracks` (summary
+  `No subtitle tracks found to translate from — <title> — <episode>`;
+  `variant: "info"`, `target.href: "#/titles/<encoded id>"`), `no-matching-source-track`
+  (summary `App detected N subtitle track(s) but none match the current language profile
+  — <title> — <episode>`; `variant: "info"`, `target.href: "#/titles/<encoded id>"`),
+  and `language-profile-changed` after a changed profile save (summary `Language profile
+  changed — use "Requeue items" on the Queue page to requeue work for the current library
+  monitor mode and language profile.`; `variant: "info"`, `target.href: "#/queue"`).
 
 Job view (`progress` plus metadata):
 

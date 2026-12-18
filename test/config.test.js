@@ -156,6 +156,13 @@ test('language profile LLM confirmation fields default off and round-trip prompt
   store.save({ languageProfile: { sourceLangLlmConfirm: false, sourceLangLlmPrompt: '' } });
   assert.equal(store.getLanguageProfile().sourceLangLlmConfirm, false);
   assert.equal(store.getLanguageProfile().sourceLangLlmPrompt, '');
+
+  store.save({ languageProfile: { sourceLangMode: 'tag', sourceLangLlmConfirm: true } });
+  assert.equal(store.getLanguageProfile().sourceLangMode, 'tag');
+  assert.equal(store.getLanguageProfile().sourceLangLlmConfirm, false, 'LLM confirmation is locked off in tag mode');
+  store.save({ languageProfile: { sourceLangMode: 'guess', sourceLangLlmConfirm: true } });
+  assert.equal(store.getLanguageProfile().sourceLangMode, 'guess');
+  assert.equal(store.getLanguageProfile().sourceLangLlmConfirm, true, 'guess mode unlocks LLM confirmation');
 });
 
 test('backends preserve stored apiKey when omitted and clear when explicit', () => {

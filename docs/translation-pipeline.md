@@ -59,7 +59,10 @@ Track selection (`selectSourceTrack` in `src/core/tracks.js`):
 4. Ties still select the first track in file order: embedded streams sorted by stream
    ordinal, then sidecar files sorted alphabetically by filename.
 5. If no source track matches/available, the file gets no translation job and an
-   explanatory selection reason.
+   explanatory selection reason. Scans also record a `library` notification event that
+   appears in Queue → History and the status bar: `no-subtitle-tracks` when the episode
+   has no subtitle tracks to translate from, or `no-matching-source-track` when tracks
+   were detected but none match the current language profile.
 
 Example with two English tracks: `English (SDH)` and plain `English (Default)`:
 - `standard` selects the plain track (avoids SDH).
@@ -234,20 +237,24 @@ Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, to
 Placeholders are expanded per request:
 
 - `{{source}}` — source language name, or `the source language` when unknown. The source
-  language follows `languageProfile.sourceLangMode`: `tag` (default) uses the selected
-  subtitle track metadata/sidecar filename language; `guess` uses app language detection
-  on the subtitle text (even if the tag says otherwise). When the chosen source is
-  unavailable (missing tag or inconclusive guess), the other is used as fallback. An
-  untagged track selected under `untaggedSubtitleMode: "guess"` (default) is probed for
-  its subtitle-content language, which drives selection/target detection and provides
-  `{{source}}`; `untaggedSubtitleMode: "skip"` leaves untagged tracks unselected so
-  automatic work stops with `No source-language subtitle track available`.
-  With `guess` mode and `languageProfile.sourceLangLlmConfirm` enabled (off by default),
-  each translation job runs one LLM language-confirmation request immediately before
-  translating a track: up to 10 dialogue lines (max 800 chars) from the loaded track are
-  sent with `languageProfile.sourceLangLlmPrompt` (default exported as
-  `promptDefaults.sourceLangLlmPrompt`; placeholders `{{tag}}` and `{{languages}}`) and a
-  user JSON payload `{ track_tag, lines }`. The model must reply with JSON
+  language follows `languageProfile.sourceLangMode` (UI: **How the app sends source
+  language to LLM**): `tag` (default) uses the selected subtitle track metadata/sidecar
+  filename language; `guess` uses app language detection on the subtitle text (even if
+  the tag says otherwise). When the chosen source is unavailable (missing tag or
+  inconclusive guess), the other is used as fallback. An untagged track selected under
+  `untaggedSubtitleMode: "guess"` (default; UI: **What action should be performed when
+  a track's subtitle language is not tagged (undefined)**) is probed for its
+  subtitle-content language, which drives selection/target detection and provides
+  `{{source}}`; in `tag` mode this is app-level detection only and no LLM confirmation
+  runs. `untaggedSubtitleMode: "skip"` leaves untagged tracks unselected so automatic
+  work stops with `No source-language subtitle track available`.
+  With `guess` mode and `languageProfile.sourceLangLlmConfirm` (**Guess using LLM**)
+  enabled (off by default; unlocked only in `guess` mode and normalized to `false` in
+  `tag` mode), each translation job runs one LLM language-confirmation request
+  immediately before translating a track: up to 10 dialogue lines (max 800 chars) from
+  the loaded track are sent with `languageProfile.sourceLangLlmPrompt` (default exported
+  as `promptDefaults.sourceLangLlmPrompt`; placeholders `{{tag}}` and `{{languages}}`)
+  and a user JSON payload `{ track_tag, lines }`. The model must reply with JSON
   `{"language":"...","language_name":"..."}`; supported codes/names override the app
   guess for all translation batches, while an invalid/unusable reply falls back to the
   app guess. The default is off; scans, queueing and context generation never make this

@@ -95,6 +95,40 @@ class Library {
     return this.settings.getLanguageProfile().untaggedSubtitleMode !== 'skip';
   }
 
+  reportNoSourceTrack(title, file) {
+    if (!title || !file || file.exists === false || file.scanned === false) return;
+    if (file.hasTargetSub || file.selectedTrackId || file.selectionReason !== 'no-source-track') return;
+    const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+    const episode = file.episodeLabel || baseName(file.path || '') || file.id;
+    const label = `${title.title || title.id} — ${episode}`;
+    try {
+      if (tracks.length === 0) {
+        this.recordEvent({
+          kind: 'notification',
+          source: 'library',
+          eventType: 'no-subtitle-tracks',
+          summary: `No subtitle tracks found to translate from — ${label}`,
+          ok: true,
+          variant: 'info',
+          target: { href: `#/titles/${encodeURIComponent(title.id)}` },
+        });
+        return;
+      }
+      const count = tracks.length;
+      this.recordEvent({
+        kind: 'notification',
+        source: 'library',
+        eventType: 'no-matching-source-track',
+        summary: `App detected ${count} subtitle track${count === 1 ? '' : 's'} but none match the current language profile — ${label}`,
+        ok: true,
+        variant: 'info',
+        target: { href: `#/titles/${encodeURIComponent(title.id)}` },
+      });
+    } catch {
+      // Event history is diagnostic; never fail a scan over it.
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Titles
   // ---------------------------------------------------------------------------
@@ -543,7 +577,7 @@ class Library {
     } else {
       await this.scanTitleFolder(title, { folder: title.path });
     }
-    this.evaluateTitle(title, { autoQueue: true });
+    this.evaluateTitle(title, { autoQueue: true, reportSourceIssues: true });
     this.persistNow();
     this.kick();
     return Object.keys(title.files || {}).length;
@@ -623,7 +657,7 @@ class Library {
           // extraction here can block the webhook queue for minutes on a
           // large series folder.
           await this.scanTitleFolder(title, { folder, inspectDialogue: false });
-          this.evaluateTitle(title);
+          this.evaluateTitle(title, { reportSourceIssues: true });
           touched += 1;
         }
         return touched;
@@ -640,7 +674,7 @@ class Library {
           seasonNumber: parsed.seasonNumber,
           episodeNumber: parsed.episodeNumber,
         }, { mapped: true, inspectDialogue: false });
-        this.evaluateTitle(info.title);
+        this.evaluateTitle(info.title, { reportSourceIssues: true });
         touched += 1;
       }
       if (touched === 0) warnings.push(`no known title matches ${path.posix.basename(target)}`);
@@ -669,7 +703,7 @@ class Library {
       episodeNumber: existing?.episodeNumber ?? parsed.episodeNumber,
       episodeTitle: existing?.episodeTitle ?? null,
     }, { mapped: true, inspectDialogue: false });
-    this.evaluateTitle(info.title);
+    this.evaluateTitle(info.title, { reportSourceIssues: true });
     return 1;
   }
 
@@ -769,6 +803,8 @@ class Library {
     autoQueue = false,
     autoQueuePaths = null,
     autoContextQueue = false,
+    reportSourceIssues = false,
+    reportSourceIssuePaths = null,
   } = {}) {
     if (!title) return;
     const profile = this.settings.getLanguageProfile();
@@ -777,6 +813,8 @@ class Library {
     const allowAutoQueue = (file) => autoQueue
       && (!autoQueuePaths || autoQueuePaths.has(file.path))
       && this.isFileMonitored(title, file);
+    const shouldReportSourceIssue = (file) => reportSourceIssues
+      && (!reportSourceIssuePaths || reportSourceIssuePaths.has(file.path));
     const seasonActivity = new Map();
     const activityFor = (seasonNumber) => {
       const normalizedSeason = normalizeSeasonNumber(seasonNumber);
@@ -866,6 +904,7 @@ class Library {
       if (!selected) {
         if (reason === 'no-target-language') activity.noTarget = true;
         else activity.noSource = true;
+        if (shouldReportSourceIssue(file)) this.reportNoSourceTrack(title, file);
         const removalReason = reason === 'no-source-track'
           ? 'No source-language subtitle track available'
           : (reason === 'no-target-language' ? 'No target language configured' : 'No subtitle track to translate');

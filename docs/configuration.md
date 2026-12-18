@@ -50,38 +50,42 @@ credentials; use **Settings → Account** or reset the data directory.
   Ties still pick the first track in file order: embedded streams ordered by stream
   ordinal, then sidecar files alphabetically. Manual track selection on a title page
   always overrides this setting.
-- **Source language sent to LLM** (`languageProfile.sourceLangMode`, default `tag`) —
-  choose which source language is sent to the LLM in translation prompts (`{{source}}`)
-  and context generation:
+- **How the app sends source language to LLM** (`languageProfile.sourceLangMode`,
+  default `tag`) — choose which source language is sent to the LLM in translation
+  prompts (`{{source}}`) and context generation:
   - `tag` — use the language from the selected subtitle track metadata or sidecar
-    filename.
+    filename. This mode never performs LLM language guessing/confirmation; untagged
+    tracks can still use app-level detection only (see below) or be skipped.
   - `guess` — use the app's language detection on the subtitle lines, even if the track
-    tag says otherwise.
+    tag says otherwise. Selecting this mode unlocks the **Guess using LLM** option.
   When the chosen source is unavailable (missing tag or inconclusive guess), the other
   is used as a fallback.
-- **Subtitle language not tagged** (`languageProfile.untaggedSubtitleMode`, default
-  `guess`) — behavior for embedded tracks and sidecars with no usable language metadata
-  (missing/`und` tag and no filename language token). `guess` runs app language
-  detection on subtitle text (even while `sourceLangMode` is `tag`); the detected
-  language participates in source-language priority matching and target-subtitle
-  detection, so a guessed non-target track can be queued and a guessed target track is
-  recognized as an existing target subtitle. If detection is inconclusive, the untagged
-  track stays an unknown-language fallback (LLM confirmation can identify it later if
-  enabled). `skip` ignores untagged tracks for automatic selection, leaving the file
-  with `selectionReason: "no-source-track"` and context/translation skip reason
-  `No source-language subtitle track available`. Manual track selection on a title page
-  still overrides this setting. In `guess` mode, untagged scans/probes sample a short
-  subtitle preview; in `skip` mode untagged text detection is skipped.
-- **Use LLM to confirm the guessed source language before translation**
-  (`languageProfile.sourceLangLlmConfirm`, default `false`) — shown in **Settings →
-  Language profile** only when **Source language sent to LLM** is `guess`. Off by
-  default. When enabled, each translation job samples up to 10 dialogue lines (max
-  800 chars) from the selected track and asks the translation backend to identify the
-  actual language immediately before translating that track. The validated language
-  overrides the app's guess for the translation prompt; an unusable or unsupported reply
-  falls back to the app guess, while a backend/request failure is handled like a
-  translation backend failure. This is a lazy per-job check: scans, queueing and context
-  generation do not call the LLM for language confirmation.
+- **What action should be performed when a track's subtitle language is not tagged
+  (undefined)** (`languageProfile.untaggedSubtitleMode`, default `guess`) — behavior
+  for embedded tracks and sidecars with no usable language metadata (missing/`und` tag
+  and no filename language token). `guess` runs app language detection on subtitle text
+  (even while `sourceLangMode` is `tag`); the detected language participates in
+  source-language priority matching and target-subtitle detection, so a guessed
+  non-target track can be queued and a guessed target track is recognized as an existing
+  target subtitle. When `sourceLangMode` is `tag`, this is **app-level detection only**
+  and no LLM confirmation is called. If detection is inconclusive, the untagged track
+  stays an unknown-language fallback. `skip` ignores untagged tracks for automatic
+  selection, leaving the file with `selectionReason: "no-source-track"` and
+  context/translation skip reason `No source-language subtitle track available`.
+  Manual track selection on a title page still overrides this setting. In `guess`
+  mode, untagged scans/probes sample a short subtitle preview; in `skip` mode untagged
+  text detection is skipped.
+- **Guess using LLM — confirm the guessed source language before translation**
+  (`languageProfile.sourceLangLlmConfirm`, default `false`) — unlocked in **Settings →
+  Language profile** only when **How the app sends source language to LLM** is
+  `guess`; with `tag` it is hidden/disabled and normalizes to `false`. Off by default.
+  When enabled, each translation job samples up to 10 dialogue lines (max 800 chars)
+  from the selected track and asks the translation backend to identify the actual
+  language immediately before translating that track. The validated language overrides
+  the app's guess for the translation prompt; an unusable or unsupported reply falls
+  back to the app guess, while a backend/request failure is handled like a translation
+  backend failure. This is a lazy per-job check: scans, queueing and context generation
+  do not call the LLM for language confirmation.
 - **Language confirmation prompt** (`languageProfile.sourceLangLlmPrompt`, default
   empty) — editable system-prompt template for the confirmation request, capped at
   12,000 chars (CRLF normalized, trimmed; empty uses the built-in default exposed as

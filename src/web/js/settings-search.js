@@ -229,17 +229,17 @@ function buildLanguageEntries(entries) {
     makeEntry({
       id: 'language.sourceLangMode',
       section: 'language',
-      label: 'Source language sent to LLM',
-      description: 'Use the subtitle track language tag/sidecar filename or guess the source language from subtitle text; the other is used as fallback when the chosen source is unavailable.',
-      keywords: ['source', 'source language', 'language', 'llm', 'tag', 'guess', 'guessed', 'detection', 'detect', 'prompt', 'fallback', 'metadata', 'sidecar'],
+      label: 'How the app sends source language to LLM',
+      description: 'Choose language tag (track metadata/sidecar filename, no LLM language guessing) or guess from subtitle text; guessing unlocks the Guess using LLM confirmation option. The other source is used as fallback when the chosen one is unavailable.',
+      keywords: ['source', 'source language', 'how', 'sends', 'language', 'llm', 'tag', 'guess', 'guessed', 'detection', 'detect', 'prompt', 'fallback', 'metadata', 'sidecar', 'unlock'],
       selector: idSelector('lp-source-lang-mode'),
     }),
     makeEntry({
       id: 'language.untaggedSubtitleMode',
       section: 'language',
-      label: 'Subtitle language not tagged',
-      description: 'What to do when a subtitle track has no language metadata: guess it from subtitle text and queue it, or skip it as no source-language subtitle track.',
-      keywords: ['untagged', 'und', 'unknown', 'language', 'not detected', 'detect', 'guess', 'skip', 'fallback', 'source track', 'sidecar', 'embedded'],
+      label: "What action should be performed when a track's subtitle language is not tagged (undefined)",
+      description: 'When a subtitle track has no usable language tag: guess using app detection only (no LLM when source language is sent by tag) or skip as no source-language subtitle track. Guess using LLM is unlocked when source language is guessed from subtitle text.',
+      keywords: ['untagged', 'undefined', 'und', 'unknown', 'not tagged', 'language', 'not detected', 'detect', 'guess', 'guess using llm', 'skip', 'fallback', 'source track', 'sidecar', 'embedded'],
       selector: idSelector('lp-untagged-subtitle-mode'),
     }),
   );
@@ -249,9 +249,9 @@ function buildLanguageEntries(entries) {
       makeEntry({
         id: 'language.sourceLangLlmConfirm',
         section: 'language',
-        label: 'Use LLM to confirm the guessed source language before translation',
-        description: 'Off by default. Sends a small sample of subtitle lines to the LLM right before each translation job to identify the actual track language; falls back to the app guess when the reply is unusable.',
-        keywords: ['llm', 'language', 'guess', 'confirm', 'detect', 'detection', 'source language', 'subtitle', 'track', 'before translation', 'fallback'],
+        label: 'Guess using LLM — confirm the guessed source language before translation',
+        description: 'Unlocked when How the app sends source language to LLM is guess. Off by default. Sends sampled subtitle lines to the LLM right before each translation job to identify the track language; falls back to the app guess when the reply is unusable.',
+        keywords: ['llm', 'guess using llm', 'language', 'guess', 'confirm', 'detect', 'detection', 'source language', 'subtitle', 'track', 'before translation', 'fallback'],
         selector: idSelector('lp-source-lang-llm-confirm'),
       }),
       makeEntry({

@@ -846,7 +846,7 @@ class Worker {
   async runTranslateJob(job, resolved, controller) {
     const title = this.state.titles[job.titleId];
     if (!title) return { skip: true, reason: 'Title no longer exists' };
-    const file = Object.values(title.files || {}).find((entry) => entry.path === job.filePath);
+    let file = Object.values(title.files || {}).find((entry) => entry.path === job.filePath);
     if (!file) return { skip: true, reason: 'File is no longer part of the library' };
     const profile = this.settings.getLanguageProfile();
     const targetLang = profile.targetLang;
@@ -1110,6 +1110,12 @@ class Worker {
 
     const resultItems = Array.isArray(result?.results) ? result.results : [];
     if (resultItems.length > 0) {
+      // An Arr sync or webhook may have replaced the title/file objects while
+      // the job was running; commit the output to the current state objects so
+      // tracks, target detection, and timestamps are not lost on an orphan.
+      const currentTitle = this.state.titles[job.titleId] || title;
+      const currentFile = Object.values(currentTitle.files || {}).find((entry) => entry.path === job.filePath);
+      if (currentFile) file = currentFile;
       const outputPath = resultItems[0].target;
       const normalizedOutput = normalizePath(outputPath);
       // Never mark a job done on a suspicious output file: a truncated/empty
@@ -1135,12 +1141,12 @@ class Worker {
           // best-effort cleanup
         }
         await this.library.reprobeFile(file);
-        this.markFileTargetPresent(file, title);
+        this.markFileTargetPresent(file, currentTitle);
         this.persistNow();
         return { skip: true, reason: 'Target-language subtitle is already present' };
       }
       await this.library.reprobeFile(file);
-      this.markFileTargetPresent(file, title);
+      this.markFileTargetPresent(file, currentTitle);
       const warningMessages = Array.isArray(result.warnings)
         ? [...new Set(result.warnings.map((warning) => String(warning?.message ?? warning ?? '').trim()).filter(Boolean))]
         : [];
@@ -1159,7 +1165,7 @@ class Worker {
         percent: 100,
         message: 'Translation complete',
       });
-      this.triggerBazarrScan(title);
+      this.triggerBazarrScan(currentTitle);
       // If cancellation raced in after the atomic rename, the last step is
       // actually complete: finish the job rather than reporting cancelled with
       // an untracked output file.

@@ -159,15 +159,16 @@ function normalizeLanguageProfile(value) {
   const sourceLangLlmPrompt = typeof source.sourceLangLlmPrompt === 'string'
     ? source.sourceLangLlmPrompt.replace(/\r\n?/g, '\n').trim().slice(0, 12000)
     : '';
+  const sourceLangMode = normalizeSourceLangMode(source.sourceLangMode);
   const untaggedSubtitleMode = source.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess';
   return {
     targetLang,
     sourceLanguages: sources,
     preferDialogue: trackPreference !== 'first',
     trackPreference,
-    sourceLangMode: normalizeSourceLangMode(source.sourceLangMode),
+    sourceLangMode,
     untaggedSubtitleMode,
-    sourceLangLlmConfirm: source.sourceLangLlmConfirm === true,
+    sourceLangLlmConfirm: sourceLangMode === 'guess' && source.sourceLangLlmConfirm === true,
     sourceLangLlmPrompt,
   };
 }

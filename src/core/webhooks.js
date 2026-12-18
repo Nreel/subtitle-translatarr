@@ -199,13 +199,15 @@ class WebhookService {
         if (!title) return;
         const eligible = this.library.isTitleMonitored(title);
         const becameMonitored = Boolean(previous) && eligible && !wasEligible;
-        if ((action.scanFolder || becameMonitored) && eligible) {
+        const scanned = Boolean((action.scanFolder || becameMonitored) && eligible);
+        if (scanned) {
           await this.library.scanTitleFolder(title, { inspectDialogue: false });
         }
         this.library.evaluateTitle(title, {
           kick: false,
-          autoQueue: Boolean(action.scanFolder || becameMonitored),
-          autoContextQueue: Boolean(action.scanFolder || becameMonitored),
+          autoQueue: scanned,
+          autoContextQueue: scanned,
+          reportSourceIssues: scanned,
         });
         this.persistNow();
         this.kick();
@@ -229,6 +231,8 @@ class WebhookService {
           kick: false,
           autoQueue: true,
           autoQueuePaths: mappedPath ? new Set([mappedPath]) : null,
+          reportSourceIssues: true,
+          reportSourceIssuePaths: mappedPath ? new Set([mappedPath]) : null,
         });
         this.persistNow();
         this.kick();
@@ -294,6 +298,8 @@ class WebhookService {
           kick: false,
           autoQueue: true,
           autoQueuePaths: newPath ? new Set([newPath]) : null,
+          reportSourceIssues: true,
+          reportSourceIssuePaths: newPath ? new Set([newPath]) : null,
         });
         this.persistNow();
         this.kick();

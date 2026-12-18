@@ -586,6 +586,8 @@ class App {
               autoQueue: true,
               autoQueuePaths: new Set([latestFile.path]),
               autoContextQueue: true,
+              reportSourceIssues: true,
+              reportSourceIssuePaths: new Set([latestFile.path]),
             });
           }
           // A completed file is durable even if cancellation arrived in the
@@ -903,7 +905,7 @@ class App {
           }
           // Always evaluate so newly-unmonitored automatic work is pruned
           // (manual/userQueued jobs stay protected).
-          this.library.evaluateTitle(saved, { kick: false });
+          this.library.evaluateTitle(saved, { kick: false, reportSourceIssues: becameMonitored });
           const scannedNewlyEligible = newlyEligibleFiles
             .filter((file) => file.exists && file.scanned !== false)
             .map((file) => file.path);
@@ -914,6 +916,8 @@ class App {
               autoQueue: true,
               autoQueuePaths: new Set(scannedNewlyEligible),
               autoContextQueue: true,
+              reportSourceIssues: true,
+              reportSourceIssuePaths: new Set(scannedNewlyEligible),
             });
             const newJobs = this.state.queue.filter((job) => !beforeIds.has(job.id));
             if (newJobs.length > 0) {

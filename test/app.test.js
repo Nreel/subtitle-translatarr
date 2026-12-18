@@ -299,6 +299,69 @@ test('untagged subtitles queue via guessed language and use LLM confirmation bef
   }
 });
 
+test('translation output updates current file state if sync replaces file object mid-job', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-file-replace-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({ catalogue: false, chatDelayMs: 1000 });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+      },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files[0].scanned
+        && Boolean(app.titleView(titleId).files[0].selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+    const title = app.state.titles[titleId];
+    const file = Object.values(title.files)[0];
+    const queued = app.state.queue.find((job) => job.type === 'translate'
+      && job.titleId === titleId && job.filePath === file.path);
+    assert.ok(queued, 'translation job was queued');
+    assert.equal(await app.waitFor(() => {
+      const job = app.state.queue.find((entry) => entry.id === queued.id);
+      return Boolean(job && job.state === 'running');
+    }, { timeoutMs: 10_000 }), true, 'translation job started');
+
+    // Simulate an Arr sync/webhook replacing the file object while translation runs.
+    app.library.upsertFileMetadata(title, {
+      path: file.path,
+      relativePath: file.relativePath,
+      arrFileId: file.arrFileId,
+      monitored: file.monitored ?? true,
+      seasonNumber: file.seasonNumber,
+      episodeNumber: file.episodeNumber,
+      episodeTitle: file.episodeTitle,
+    });
+    const replaced = title.files[file.id];
+    assert.notEqual(replaced, file, 'sync replaced the file object');
+    assert.equal(replaced.hasTargetSub, false);
+
+    const finished = await waitForJob(app, (job) => job.id === queued.id && job.state === 'done', 25_000);
+    assert.ok(finished);
+    const current = app.state.titles[titleId].files[file.id];
+    assert.equal(current.hasTargetSub, true, 'current file object is marked target-present');
+    assert.equal(current.selectionReason, 'target-subtitle-present');
+    assert.ok(current.tracks.some((track) => track.source === 'sidecar' && track.language?.code === 'RU'),
+      'reprobe attached the written RU sidecar to the current file object');
+    assert.ok(current.lastScannedAt && current.lastScannedAt > queued.createdAt,
+      'file scan timestamp reflects the post-translation reprobe');
+    assert.equal(fs.existsSync(path.join(dir, 'video.ru.ass')), true);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
 test('untaggedSubtitleMode skip does not auto-queue untagged tracks and reports no source track', async () => {
   const dir = tempDir('translatarr-app-untagged-skip-');
   const app = makeApp(dir);
@@ -389,6 +452,55 @@ test('untaggedSubtitleMode skip does not auto-queue untagged tracks and reports 
     assert.equal(selected.selectionReason, null);
     assert.equal(app.state.queue.filter((job) => job.type === 'translate').length, 1,
       'switching to guess queues the untagged track using the detected language');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('scans report files with no subtitle tracks and files outside the language profile', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-no-source-events-');
+  const { video: bareVideo } = await makeMultiSubtitleVideoFixture(path.join(dir, 'bare'), [], tools);
+  const { video: profileVideo } = await makeMultiSubtitleVideoFixture(
+    path.join(dir, 'profile'),
+    [{ format: 'srt', content: SRT_EN, language: 'eng' }],
+    tools,
+  );
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['FR'],
+        preferDialogue: true,
+        untaggedSubtitleMode: 'skip',
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: bareVideo, seriesId: 2, tvdbId: 201, title: 'Bare Show', episodeFileId: 20,
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: profileVideo, seriesId: 3, tvdbId: 202, title: 'Profile Show', episodeFileId: 30,
+    }));
+    const events = app.overview().events;
+    const noTracks = events.find((event) => event.eventType === 'no-subtitle-tracks');
+    assert.ok(noTracks, JSON.stringify(events, null, 2));
+    assert.equal(noTracks.kind, 'notification');
+    assert.equal(noTracks.source, 'library');
+    assert.equal(noTracks.ok, true);
+    assert.equal(noTracks.variant, 'info');
+    assert.match(noTracks.summary, /^No subtitle tracks found to translate from — Bare Show — S01E02 - Pilot$/);
+    assert.equal(noTracks.target.href, `#/titles/${encodeURIComponent('sonarr:201')}`);
+
+    const noMatch = events.find((event) => event.eventType === 'no-matching-source-track');
+    assert.ok(noMatch, JSON.stringify(events, null, 2));
+    assert.equal(noMatch.kind, 'notification');
+    assert.equal(noMatch.source, 'library');
+    assert.equal(noMatch.ok, true);
+    assert.match(noMatch.summary, /^App detected 1 subtitle track but none match the current language profile — Profile Show — S01E02 - Pilot$/);
+    assert.equal(noMatch.target.href, `#/titles/${encodeURIComponent('sonarr:202')}`);
   } finally {
     await app.stop();
   }
