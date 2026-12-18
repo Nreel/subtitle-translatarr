@@ -9,6 +9,9 @@
 const { detectLanguage, toSourceCode, languageName } = require('./lang');
 const { languageProfileKey } = require('./language-profile');
 
+/** Bump when app-level detection eligibility/algorithm changes; stale non-verified results requeue. */
+const VERIFICATION_DETECTOR_VERSION = 2;
+
 /** Normalize an app guess or LLM answer to `{ code, name, confidence? }`. */
 function normalizeDetectedLanguage(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -191,6 +194,7 @@ function verificationSummary(status, expectedLang, tracks = []) {
 }
 
 module.exports = {
+  VERIFICATION_DETECTOR_VERSION,
   normalizeDetectedLanguage,
   detectSubtitleLanguage,
   sampleLanguageText,

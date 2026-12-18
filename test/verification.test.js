@@ -139,6 +139,7 @@ test('target subtitle verification runs from scans, reports in history/status/ti
     });
     const first = await waitForJob(app, (job) => job.type === 'verify' && job.state === 'done', 15_000);
     assert.equal(first.verification.mode, 'app');
+    assert.equal(first.verification.detectorVersion, 2);
     assert.equal(first.verification.status, 'mismatch');
     assert.equal(first.verification.targetLang, 'RU');
     assert.equal(first.verification.tracks[0].detected.code, 'EN');
@@ -464,6 +465,66 @@ test('enabling verification for a large library batches state writes and events'
     assert.equal(app.state.queue.filter((job) => job.type === 'verify').length, 0);
     assert.equal(saveCalls, 1, 'bulk disable persists once');
     assert.equal(app.state.events.filter((event) => event.kind === 'queue' && /verification/i.test(event.summary || '')).length, 0, 'no per-file skipped-verification event flood');
+  } finally {
+    app.persistNow();
+  }
+});
+
+test('stale ambiguous verification results from an older detector are rechecked while verified ones stay current', async () => {
+  const dir = tempDir('translatarr-verify-stale-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools,
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  app.worker.closed = true;
+  const now = new Date().toISOString();
+  const makeFile = (id) => ({
+    id,
+    path: '/media/stale/' + id + '.mkv',
+    relativePath: id + '.mkv',
+    seasonNumber: 1,
+    episodeNumber: 1,
+    episodeLabel: 'S01E01',
+    monitored: true,
+    exists: true,
+    scanned: true,
+    hasTargetSub: true,
+    manualTrackId: null,
+    selectedTrackId: null,
+    selectedSource: null,
+    selectionReason: 'target-subtitle-present',
+    tracks: [
+      { id: id + '-en', translatable: true, source: 'embedded', format: 'ass', language: { code: 'EN' }, order: 0 },
+      { id: id + '-ru', translatable: true, source: 'embedded', format: 'ass', language: { code: 'RU' }, order: 1 },
+    ],
+  });
+  const fileA = makeFile('f1');
+  const fileB = makeFile('f2');
+  app.state.titles['sonarr:stale'] = {
+    id: 'sonarr:stale', source: 'sonarr', kind: 'series', title: 'Stale Show', monitored: true,
+    path: '/media/stale', contexts: {}, updatedAt: now,
+    files: { f1: fileA, f2: fileB },
+  };
+  try {
+    await app.updateSettings({
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], preferDialogue: true, verifyTargetSubtitles: false },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false },
+    });
+    const profile = app.settings.getLanguageProfile();
+    const sigA = app.library.targetVerificationSignature(fileA, profile);
+    const sigB = app.library.targetVerificationSignature(fileB, profile);
+    fileA.targetVerification = { signature: sigA, targetLang: 'RU', mode: 'llm', status: 'ambiguous', summary: 'old', tracks: [] };
+    fileB.targetVerification = { signature: sigB, targetLang: 'RU', mode: 'llm', status: 'verified', summary: 'old verified', tracks: [] };
+
+    await app.updateSettings({
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], preferDialogue: true, verifyTargetSubtitles: true },
+    });
+    const queued = app.state.queue.filter((job) => job.type === 'verify').map((job) => job.filePath.split('/').pop());
+    assert.deepEqual(queued, ['f1.mkv'], 'stale ambiguous result requeues; verified legacy result stays');
   } finally {
     app.persistNow();
   }

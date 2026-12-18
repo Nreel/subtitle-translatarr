@@ -2,6 +2,15 @@
 
 Versions follow semver.
 
+## 2.11.4
+
+- **Recheck stale non-verified language results after detector fixes** — verification
+  results now carry `detectorVersion` (currently `2`). Stored `ambiguous`, `mismatch`, and
+  `unknown` results from an older detector are treated as stale during evaluation and are
+  re-queued automatically, so existing Russian subtitles previously false-flagged as
+  Bulgarian are rechecked after the v2.11.3 Cyrillic fix; older `verified` results stay
+  current. Added a regression test.
+
 ## 2.11.3
 
 - **Fix Russian subtitles misdetected as Bulgarian** — the app-level Cyrillic

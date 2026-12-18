@@ -21,6 +21,7 @@ const {
   findVideoFiles,
 } = require('./tracks');
 const { fromTag, languageName } = require('./lang');
+const { VERIFICATION_DETECTOR_VERSION } = require('./language-check');
 const { languageProfileKey } = require('./language-profile');
 const { isSidecarOf, sidecarLanguageToken } = require('./naming');
 const {
@@ -201,7 +202,10 @@ class Library {
       return null;
     }
     const signature = this.targetVerificationSignature(file, profile);
-    if (file.targetVerification && file.targetVerification.signature === signature) {
+    if (file.targetVerification
+      && file.targetVerification.signature === signature
+      && (file.targetVerification.status === 'verified'
+        || file.targetVerification.detectorVersion === VERIFICATION_DETECTOR_VERSION)) {
       return null;
     }
     const existing = activeVerifyJobs

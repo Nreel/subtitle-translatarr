@@ -78,6 +78,7 @@ const subtitle = require('./subtitle');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
 const {
+  VERIFICATION_DETECTOR_VERSION,
   normalizeDetectedLanguage,
   detectSubtitleLanguage,
   sampleLanguageText,
@@ -1089,6 +1090,7 @@ class Worker {
     const checkedAt = new Date().toISOString();
     const verification = {
       signature,
+      detectorVersion: VERIFICATION_DETECTOR_VERSION,
       targetLang: expectedCode,
       targetName: expected.name,
       mode: useLlm ? 'llm' : 'app',
