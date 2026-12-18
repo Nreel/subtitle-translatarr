@@ -76,6 +76,6 @@ export function renderAccountSettings(host) {
   h('div', { class: 'form-actions' }, submitBtn));
 
   host.appendChild(h('div', { class: 'settings-panel' },
-    sectionHead('Account', 'Change your sign-in username or password. Your current password is required for any change.'),
+    sectionHead('Account', 'Change your sign-in username or password. You must enter your current password to make any change.'),
     form));
 }

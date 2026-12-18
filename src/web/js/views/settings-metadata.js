@@ -26,13 +26,13 @@ export function renderMetadataSettings(host, sctx) {
   const intervalCard = h('div', { class: 'card settings-panel' },
     h('h3', null, 'Source availability'),
     fieldWrap('Check interval (seconds)', intervalInput, {
-      hint: 'How often selected metadata sources are pinged in the background. Default 300 (5 min); 0 disables background checks; values below 60 are clamped to 60 and above 86400 to 86400. Checks run sequentially with jitter, single-flight per provider, failure backoff (up to 24h), and manual Test is rate-limited to once per 5 s per provider.',
+      hint: 'How often the app checks in the background that your selected metadata services still respond. Default 300 (5 min). 0 turns off background checks. Values below 60 are raised to 60, and values above 86400 are lowered to 86400. Manual Test can be used once every 5 seconds per service.',
     }));
 
   const listHost = h('div', { class: 'form-section' });
   if (!providers || providers.length === 0) {
     listHost.appendChild(h('div', { class: 'card empty-state' },
-      h('p', null, 'No metadata providers are available in this build.')));
+      h('p', null, 'No metadata services are available in this version.')));
   } else {
     for (const provider of providers) {
       const cb = h('input', {
@@ -123,7 +123,7 @@ export function renderMetadataSettings(host, sctx) {
 
   refs.metadata.entries = entries;
   host.appendChild(h('div', { class: 'settings-panel' },
-    sectionHead('Metadata', 'Select metadata sources used to build context. Credentials are only sent when you type a new value. Test uses the credentials above when filled (unsaved allowed) or the saved credentials otherwise.'),
+    sectionHead('Metadata', 'Choose which metadata services (such as AniList, TMDB, and TVmaze) supply extra details like summaries, genres, and cast. The app uses these details as context (background information) for translations. Saved API keys and passwords are never shown again; they are only sent when you type a new value. Test uses what you typed above, even before saving, or the saved values if the fields are blank.'),
     intervalCard,
     listHost,
     h('div', { class: 'settings-save-row' }, saveButton('Save metadata settings', () => saveMetadataSettings(sctx)))));

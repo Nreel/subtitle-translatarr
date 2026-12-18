@@ -15,7 +15,7 @@ export function renderQueueSettings(host, sctx) {
   refs.queue = { autoContextBox };
 
   host.appendChild(h('div', { class: 'settings-panel' },
-    sectionHead('Queue', 'Automatic translation queueing follows the Library monitor mode (Settings → Connections). Auto context/glossary generation remains its own toggle and also respects monitored items. Concurrency is fixed at 1; backend availability checks are configured on the Backends tab.'),
+    sectionHead('Queue', 'Which titles are queued for automatic translation is controlled by the Library monitor mode on the Connections tab. Automatically generating context/glossary (background notes and a list of names and terms) has its own switch here and also only covers monitored items. Concurrency is always 1. To connect or test your AI services, go to the Backends tab.'),
     h('div', { class: 'card settings-panel' },
       autoContextBox.label,
       h('div', { class: 'form-grid' },
@@ -25,7 +25,7 @@ export function renderQueueSettings(host, sctx) {
             type: 'number', id: 'q-concurrency', class: 'input', value: 1, disabled: true,
             'aria-label': 'Concurrency fixed to 1',
           }),
-          h('span', { class: 'hint' }, 'Fixed at 1 — LLM requests are processed one at a time.'))),
+          h('span', { class: 'hint' }, 'Always 1. Translation requests are handled one at a time.'))),
       h('div', { class: 'settings-save-row' }, saveButton('Save queue settings', () => saveQueueSettings(sctx))))));
 }
 

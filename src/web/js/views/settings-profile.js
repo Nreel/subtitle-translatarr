@@ -55,25 +55,34 @@ function defaultSourceLangPrompt() {
     || '';
 }
 
-const SOURCE_LANG_MODE_INFO = 'Choose how the app picks the source language sent to the LLM for translation prompts and context generation. '
-  + 'Language tag uses the selected subtitle track metadata or sidecar filename and never runs LLM language guessing or LLM language checks. '
-  + 'Guess from subtitle text uses app language detection on the subtitle lines, even when the tag says otherwise, and unlocks "Use LLM for language checks" below to confirm the source language before each translation job and to verify existing target subtitles when target verification is enabled. '
-  + 'If the chosen source is unavailable (missing tag or inconclusive guess), the other is used as a fallback.';
-const UNTAGGED_SUBTITLE_INFO = 'Controls subtitle tracks whose language is not tagged (undefined in metadata and no language token in the sidecar filename). '
-  + 'Guess using app detection only runs app language detection on the subtitle lines; the detected language is used for track selection, target-subtitle detection and translation. When "How the app sends source language to LLM" is Language tag, this is app-level guessing only and no LLM language checks are called. '
-  + 'When that setting is Guess from subtitle text, "Use LLM for language checks" below is unlocked and can confirm the language immediately before translation and verify existing target subtitles when enabled. '
-  + 'Skip treats untagged tracks as no source-language subtitle track: automatic translation/context work stops and the file reports "No source-language subtitle track available". '
-  + 'Manual track selection on a title page still overrides this setting.';
-const SOURCE_LANG_LLM_INFO = 'Unlocked only when How the app sends source language to LLM is Guess from subtitle text. Off by default. When enabled, the app uses the LLM for language identification: it confirms the guessed source language once per translation job immediately before translating (falling back to the app guess when the reply is unusable), and target-subtitle verification uses the LLM instead of app-level detection when that verification feature is enabled. For verification, the LLM answer is checked against the expected target language and against app-level detection. Scans, queueing and context generation do not call the LLM for source confirmation.';
-const SOURCE_LANG_PROMPT_HELP = 'System prompt for LLM language checks (source-language confirmation before translation and target-subtitle language verification). Placeholders: {{tag}} = track metadata/filename tag (or unknown), {{languages}} = supported language codes and names. Keep the JSON-only reply instruction and the "language" field.';
+const SOURCE_LANG_MODE_INFO = 'Choose how the app decides which source language to send to the AI (LLM) for translation and context. '
+  + 'Language tag uses the selected subtitle track\'s tag or the sidecar filename, and never uses the AI to guess or check the language. '
+  + 'Guess from subtitle text detects the language from the subtitle lines, even if the tag says otherwise, and unlocks "Use LLM for language checks" below. '
+  + 'If the chosen method finds no language (missing tag or unclear guess), the other method is used instead.';
+const UNTAGGED_SUBTITLE_INFO = 'Controls subtitle tracks that have no language tag (no language in the track info or the sidecar filename). '
+  + 'Guess using app detection reads the subtitle lines and uses the result to pick tracks, find target subtitles and translate. '
+  + 'No AI is called for this; when "Use LLM for language checks" below is available, you can turn it on for extra checks. '
+  + 'Skip treats the file as having no source-language subtitle: automatic translation and context work stop, and the file shows "No source-language subtitle track available". '
+  + 'Picking a track manually on a title page still overrides this setting.';
+const SOURCE_LANG_LLM_INFO = 'Only available when How the app sends source language to LLM is Guess from subtitle text. Off by default. '
+  + 'When on, the AI (LLM) confirms the guessed source language once before each translation, falling back to the app\'s guess if its reply is unusable. '
+  + 'When checking existing target-language subtitles is on, the AI identifies the language instead of built-in detection, and its answer is cross-checked against built-in detection and the target language. '
+  + 'Scans, queueing and context generation do not call the AI for source confirmation.';
+const SOURCE_LANG_PROMPT_HELP = 'Instructions sent to the AI for language checks (confirming the source language before translation and checking target subtitles). '
+  + 'Placeholders: {{tag}} = language tag from the track info or filename (or unknown), {{languages}} = supported language codes and names. '
+  + 'Keep the JSON-only reply instruction and the "language" field.';
 const SOURCE_LANG_PROMPT_INFO = [
-  'This prompt is sent as the system message for source-language confirmation before translation and for target-subtitle verification, only when How the app sends source language to LLM is Guess from subtitle text and "Use LLM for language checks" is enabled. Source confirmation runs once per translated track; verification runs once per target track when target verification is enabled. Scans and queueing never call the LLM.',
-  'The user message JSON is { "track_tag": "<track metadata/filename tag or null>", "lines": ["sampled subtitle line", ...] } (up to 10 short dialogue lines). The app validates the reply against its supported language list.',
-  'The expected reply is ONLY a JSON object: {"language":"<language code or name>","language_name":"<English language name>"}. The app accepts common language codes (en, eng, ja) or names (English, Japanese). Keep the JSON-only contract and the "language" field.',
-  'If the reply is missing, malformed, or not a supported language, source translation falls back to the app subtitle-text guess, and verification falls back to app-level detection. Verification also cross-checks the LLM answer against app detection across the supported language list. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive.',
+  'Used only when How the app sends source language to LLM is Guess from subtitle text and "Use LLM for language checks" is on. Source confirmation runs once per translated track; target checking runs once per target track when Check existing target-language subtitles is on. Scans and queueing never call the AI.',
+  'The AI receives the track tag and up to 10 short subtitle lines as JSON: { "track_tag": "<track info/filename tag or null>", "lines": ["sampled subtitle line", ...] }. The app checks the reply against its list of supported languages.',
+  'The reply must be ONLY a JSON object: {"language":"<language code or name>","language_name":"<English language name>"}. Common codes (en, eng, ja) or names (English, Japanese) are accepted. Keep the JSON-only rule and the "language" field.',
+  'If the reply is missing, malformed or not a supported language, source confirmation falls back to the app\'s subtitle-text guess and target checking falls back to built-in detection (which also compares the AI answer with built-in detection). Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are not case-sensitive.',
 ];
 
-const VERIFY_TARGET_INFO = 'Off by default. When enabled, a language-check job verifies target-language subtitle tracks already present for scanned files (sidecars and embedded tracks) against the text content, not just the tag. Default identification is app-level language detection; when "Use LLM for language checks" is enabled (available in Guess from subtitle text mode) the LLM identifies the language and app detection cross-checks the answer. Results appear in Queue history, the status bar, and on the episode card. Mismatched target files can then be queued for translation from the Queue page or episode card; existing mismatched sidecars are moved aside to .bak files, never overwritten. Target verification scope chooses whether only titles/files monitored in Sonarr/Radarr are checked (missing monitored flags count as monitored) or all episodes regardless of monitored flags.';
+const VERIFY_TARGET_INFO = 'Off by default. When on, it checks target-language subtitles you already have (sidecar files and tracks inside the video) by reading their text, to confirm they really are in the target language. '
+  + 'It runs automatically when you turn the setting on or change its scope, when the app starts, when webhooks or scans find files (background or manual title scans, Bazarr path rescans, Sonarr/Radarr sync), when a translation finishes or an existing target subtitle is found, and when the target language, the "Use LLM for language checks" setting, the video file or the target subtitle changes. '
+  + 'Built-in language detection is used by default; with "Use LLM for language checks" on, the AI identifies the language and built-in detection cross-checks the answer. '
+  + 'Results appear in Queue history, the status bar and the episode card. Mismatched files can be queued for translation from Queue or the episode card; an existing mismatched sidecar is moved aside to a .bak file and never overwritten. '
+  + 'Scope chooses whether to check only files monitored in Sonarr/Radarr (missing monitor flags count as monitored) or all episodes including unmonitored ones.';
 
 export function renderLanguageSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -91,28 +100,28 @@ export function renderLanguageSettings(host, sctx) {
     { id: 'lp-target', class: 'input' });
 
   const trackPreferenceSelect = makeSelect([
-    { value: 'standard', label: 'Standard dialogue — prefer normal dialogue, avoid SDH/HI, forced, signs/songs, commentary' },
-    { value: 'sdh', label: 'Hearing-impaired (SDH/HI) — prefer SDH dialogue when available' },
-    { value: 'dialogue', label: 'Any dialogue — SDH treated equally with normal dialogue' },
-    { value: 'first', label: 'First matching track — ignore subtitle type, use file order' },
+    { value: 'standard', label: 'Standard dialogue — normal dialogue; avoid SDH/HI, forced, signs/songs, commentary' },
+    { value: 'sdh', label: 'Hearing-impaired (SDH/HI) — prefer SDH/HI dialogue when available' },
+    { value: 'dialogue', label: 'Any dialogue — treat SDH/HI the same as normal dialogue' },
+    { value: 'first', label: 'First matching track — ignore subtitle type; use file order' },
   ], lp.trackPreference || (lp.preferDialogue === false ? 'first' : 'standard'), {
     id: 'lp-track-preference', class: 'input',
   });
 
   const sourceLangModeSelect = makeSelect([
-    { value: 'tag', label: 'Language tag — track metadata / sidecar filename (no LLM language guessing)' },
-    { value: 'guess', label: 'Guess from subtitle text — app language detection (unlocks Use LLM for language checks)' },
+    { value: 'tag', label: 'Language tag — use track info or filename (no AI)' },
+    { value: 'guess', label: 'Guess from subtitle text — detect from subtitle lines (unlocks Use LLM for language checks)' },
   ], lp.sourceLangMode === 'guess' ? 'guess' : 'tag', {
     id: 'lp-source-lang-mode', class: 'input',
   });
 
   const UNTAGGED_GUESS_LABELS = {
-    tag: 'Guess using app detection only (no LLM language checks) — queue and translate',
-    guess: 'Guess from subtitle text — app detection (Use LLM for language checks can be enabled below)',
+    tag: 'Guess with built-in detection only (no AI checks) — queue and translate',
+    guess: 'Guess from subtitle text — built-in detection (Use LLM for language checks can be enabled below)',
   };
   const untaggedSubtitleModeSelect = makeSelect([
     { value: 'guess', label: UNTAGGED_GUESS_LABELS.tag },
-    { value: 'skip', label: 'Skip — report no source-language subtitle track available' },
+    { value: 'skip', label: 'Skip — show "No source-language subtitle track available"' },
   ], lp.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess', {
     id: 'lp-untagged-subtitle-mode', class: 'input',
   });
@@ -132,15 +141,15 @@ export function renderLanguageSettings(host, sctx) {
     h('div', { class: 'field-label-row' },
       verifyTargetSubtitlesBox.label,
       infoBadge(VERIFY_TARGET_INFO)),
-    h('span', { class: 'hint' }, 'Off by default. Verification runs for target subtitles already present (sidecars and embedded tracks). Uses app-level language detection by default; if Use LLM for language checks is enabled, the LLM is used and cross-checked with app detection. Results appear in Queue history, the status bar, and the episode card.'));
+    h('span', { class: 'hint' }, 'Off by default. Reads the text of existing sidecar and embedded target-language subtitles to confirm they really are in the target language. Runs automatically when you turn it on or change its scope, at app start, when scans or webhooks find files, when a translation finishes or a target subtitle is found, and when the target language, Use LLM for language checks, video file or target subtitle changes. Results appear in Queue history, the status bar and the episode card, where mismatched files can be queued for translation.'));
   const verifyTargetScopeSelect = makeSelect([
-    { value: 'monitored', label: 'Only monitored episodes — titles/files monitored in Sonarr/Radarr' },
+    { value: 'monitored', label: 'Only monitored episodes — files monitored in Sonarr/Radarr' },
     { value: 'all', label: 'All episodes — every scanned file, including unmonitored' },
   ], lp.verifyTargetScope === 'all' ? 'all' : 'monitored', {
     id: 'lp-verify-target-scope', class: 'input',
   });
   const verifyTargetScopeField = fieldWrap('Target verification scope', verifyTargetScopeSelect, {
-    hint: 'Used when Check existing target-language subtitles is enabled. Only monitored checks titles/files whose Sonarr/Radarr monitored flag is not false (missing flags count as monitored); All episodes ignores monitored flags. Unmonitored files lose queued verification jobs when switching to Only monitored, and newly monitored files are checked on evaluation/sync.',
+    hint: 'Used when Check existing target-language subtitles is on. Only monitored checks files marked as monitored in Sonarr/Radarr (missing monitor flags count as monitored). All episodes checks every scanned file, including unmonitored ones. Switching to Only monitored removes pending checks for unmonitored files; newly monitored files are checked when files are scanned or synced.',
   });
   const sourceLangLlmPromptInput = h('textarea', {
     id: 'lp-source-lang-llm-prompt', class: 'input system-prompt-input',
@@ -158,7 +167,7 @@ export function renderLanguageSettings(host, sctx) {
     h('div', { class: 'field-label-row' },
       sourceLangLlmConfirmBox.label,
       infoBadge(SOURCE_LANG_LLM_INFO)),
-    h('span', { class: 'hint' }, 'Unlocked only when How the app sends source language to LLM is Guess from subtitle text. Off by default. Used for source confirmation before each translated track and for target-subtitle verification when that feature is enabled; no extra LLM call during scans or queueing.'),
+    h('span', { class: 'hint' }, 'Only available when How the app sends source language to LLM is Guess from subtitle text. Off by default. Confirms the source language before each translated track and powers target-subtitle checks when that feature is on; scans and queueing make no extra AI calls.'),
     h('div', { class: 'system-prompt-block' },
       h('div', { class: 'system-prompt-head' },
         h('label', { for: sourceLangLlmPromptInput.id }, 'Language check prompt (source confirmation and target verification)'),
@@ -301,7 +310,7 @@ export function renderLanguageSettings(host, sctx) {
     const noticeEl = h('div', {
       class: 'card settings-panel lp-requeue-notice', id: 'lp-requeue-notice', role: 'status',
     },
-      h('p', null, 'The language profile changed. Requeue items to clear active jobs and queue missing translations for the current library monitor mode and language profile.'),
+      h('p', null, 'Your language profile changed. Requeue items to clear active jobs and queue missing translations for the current monitor mode and language profile.'),
       h('div', { class: 'form-actions' }, requeueBtn));
     requeueBtn.addEventListener('click', async () => {
       if (requeueBtn.disabled) return;
@@ -334,22 +343,24 @@ export function renderLanguageSettings(host, sctx) {
   }
 
   host.appendChild(h('div', { class: 'settings-panel' },
-    sectionHead('Language profile', 'Choose the language subtitles are translated into, the languages expected in your library, and the output format.'),
+    sectionHead('Language profile', 'Choose the language subtitles are translated into, the languages to expect in your library, and the output format.'),
     h('div', { class: 'card settings-panel' },
       h('div', { class: 'form-grid' },
-        fieldWrap('Target language', targetSelect),
+        fieldWrap('Target language', targetSelect, {
+          hint: 'Subtitles are translated into this language.',
+        }),
         fieldWrap('Output format', formatSelect, {
-          hint: 'Always written next to the video; existing target-language subtitles in any format are detected and skip translation.',
+          hint: 'Output files are saved next to the video. If a target-language subtitle already exists in any format, translation is skipped.',
         }),
         fieldWrap('Track preview lines', previewLinesInput, {
-          hint: 'How many lines subtitle track previews show (0 = all lines). Preview boxes scroll through longer results.',
+          hint: 'How many lines each subtitle track preview shows (0 = all lines). Longer previews scroll.',
         })),
       h('div', { class: 'field' },
         h('span', { class: 'field-label' }, 'Source languages (priority order)'),
         langListHost,
         h('div', { class: 'lang-add-row' }, addSelect, addBtn)),
       fieldWrap('Subtitle track preference', trackPreferenceSelect, {
-        hint: 'Used when several tracks share the same source language: standard dialogue, SDH/HI, any dialogue, or first matching track in file order (embedded streams by stream index, then sidecars alphabetically). Forced, signs/songs, commentary and credits are treated as non-dialogue. Manual selection on a title page always overrides this.',
+        hint: 'Used when several tracks share the same source language. File order means embedded tracks in their listed order, then sidecar files alphabetically. Forced, signs/songs, commentary and credits count as non-dialogue. Picking a track manually on a title page always overrides this.',
       }),
       fieldWrap('How the app sends source language to LLM', sourceLangModeSelect, { info: SOURCE_LANG_MODE_INFO }),
       fieldWrap("What action should be performed when a track's subtitle language is not tagged (undefined)", untaggedSubtitleModeSelect, {

@@ -150,6 +150,13 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   Integration tests depending on ffmpeg skip automatically when tools are missing.
 - Frontend changes: syntax-check ESM files and verify the actual rendered surface in a
   browser (settings tabs/badges, queue live preview, banners/status bar).
+- **User-facing descriptions**: settings labels, descriptions, hints, help badges, and
+  search index entries (`src/web/js/settings-search.js`) must be written for an average
+  user, not developers: plain everyday language, short sentences, say what the feature
+  does, when it runs/is needed (triggers), and what the user will see. Avoid unexplained
+  jargon, internal job/state names, and implementation details; keep defaults, ranges,
+  setup steps, and placeholder names needed to configure things. Any new setting/feature
+  must update its visible description and matching search entry together.
 - Do not run production deploy or create/push release tags unless the user explicitly
   asks. A container restart requeues the active translation job from the beginning.
 - Update `docs/` (and `README.md` for quick-start/user-facing changes) when behavior,

@@ -98,7 +98,7 @@ export function renderConnectionsSettings(host, sctx) {
       h('div', { class: 'webhook-input-row' },
         h('label', { class: 'small muted', for: `webhook-token-${key}` }, 'Webhook token'),
         tokenInput, copyTokenBtn, regenBtn),
-      h('span', { class: 'hint' }, `Secret token for this ${label} webhook URL only (not a ${label} API key). Regenerating invalidates the old URL immediately.`)));
+      h('span', { class: 'hint' }, `This private token is only for the ${label} webhook link above. It is not your ${label} API key. If you regenerate it, the old webhook URL stops working right away.`)));
   }
 
   // Sonarr/Radarr API connections power "Pull from Sonarr/Radarr" and the
@@ -130,7 +130,7 @@ export function renderConnectionsSettings(host, sctx) {
   });
   const arrIntervalBox = h('div', { class: 'arr-health-settings' },
     fieldWrap('Arr sync & availability check interval (seconds)', arrCheckInput, {
-      hint: 'How often configured Sonarr/Radarr/Bazarr API connections are pinged for availability and, when Sonarr/Radarr URL + API key are configured, how often the full library is pulled to pick up newly added titles, monitored/unmonitored changes (including Season Pass and new monitored series/seasons/episodes), episode/movie file updates, path changes, and upstream deletions — and to prune/queue newly eligible or ineligible files. Sonarr/Radarr do not send webhooks for monitored-state-only changes, so this periodic sync is how those changes are noticed without a manual Pull. Default 300 (5 min); 0 disables both availability probes and periodic sync; values below 60 clamp to 60 and above 86400 to 86400. Availability probes use sequential checks with jitter and failure backoff (up to 24h); periodic sync is single-flight every interval; manual Test is limited to once per 5 s per source.',
+      hint: 'How often the app checks that your saved Sonarr, Radarr, and Bazarr connections still respond, and (when a Sonarr or Radarr URL and API key are saved) how often it refreshes your library. A refresh picks up new titles, monitored/unmonitored changes (including Season Pass changes), episode/movie file updates, path changes, and deletions, and adds or removes files from automatic translation. Sonarr/Radarr do not send webhook notices when only the monitored setting changes, so this refresh is how those changes are noticed without a manual Pull. Default 300 (5 min). 0 turns off both checks and refreshes. Values below 60 are raised to 60, and values above 86400 are lowered to 86400. Manual Test can be used once every 5 seconds per app.',
     }),
     h('div', { class: 'form-actions' }, saveIntervalBtn));
 
@@ -242,7 +242,7 @@ export function renderConnectionsSettings(host, sctx) {
         h('div', { class: 'field' },
           h('label', { for: `arr-${key}-api-key` }, `${label} API key`),
           keyInput,
-          h('span', { class: 'hint' }, `Settings → General → Security → API Key. Used to list all ${label} titles.`))),
+          h('span', { class: 'hint' }, `In ${label}, open Settings → General → Security → API Key. The app uses this key to import your ${label} titles.`))),
       h('div', { class: 'backend-test-row' }, testBtn, probeState, saveBtn, syncState),
       statusEl));
   }
@@ -356,7 +356,7 @@ export function renderConnectionsSettings(host, sctx) {
         h('div', { class: 'field' },
           h('label', { for: 'arr-bazarr-api-key' }, 'Bazarr API key'),
           keyInput,
-          h('span', { class: 'hint' }, 'Bazarr → Settings → General → Security → API Key. Separate from the Bazarr webhook token above. Used to trigger Bazarr scan-disk immediately after translations are written.'))),
+          h('span', { class: 'hint' }, 'In Bazarr, open Settings → General → Security → API Key. This is different from the Bazarr webhook token above. The app uses it to ask Bazarr to scan for new subtitles right after a translation is saved.'))),
       h('div', { class: 'backend-test-row' }, testBtn, testState, saveBtn),
       statusEl));
   }
@@ -366,7 +366,7 @@ export function renderConnectionsSettings(host, sctx) {
   const sonarrGuidance = h('details', { class: 'guidance', open: true },
     h('summary', null, 'Sonarr webhook setup'),
     h('div', { class: 'guidance-body' },
-      h('div', null, 'In Sonarr: Settings → Connect → Add → Webhook. Use the Sonarr URL above.'),
+      h('div', null, 'In Sonarr: Settings → Connect → Add → Webhook. Paste the Sonarr webhook URL shown above into the URL field.'),
       h('div', null, h('strong', null, 'Method: '), 'POST', ' · ', h('strong', null, 'Payload: '), 'JSON'),
       h('div', null, h('strong', null, 'Trigger on: ')),
       list(['On Import', 'On Import Complete', 'On Upgrade', 'On Rename', 'On Series Add', 'On Series Delete', 'On Episode File Delete'])));
@@ -374,7 +374,7 @@ export function renderConnectionsSettings(host, sctx) {
   const radarrGuidance = h('details', { class: 'guidance', open: true },
     h('summary', null, 'Radarr webhook setup'),
     h('div', { class: 'guidance-body' },
-      h('div', null, 'In Radarr: Settings → Connect → Add → Webhook. Use the Radarr URL above.'),
+      h('div', null, 'In Radarr: Settings → Connect → Add → Webhook. Paste the Radarr webhook URL shown above into the URL field.'),
       h('div', null, h('strong', null, 'Method: '), 'POST', ' · ', h('strong', null, 'Payload: '), 'JSON'),
       h('div', null, h('strong', null, 'Trigger on: ')),
       list(['On Import', 'On File Upgrade', 'On Rename', 'On Movie Added', 'On Movie Delete', 'On Movie File Delete'])));
@@ -390,10 +390,10 @@ export function renderConnectionsSettings(host, sctx) {
   const bazarrGuidance = h('details', { class: 'guidance', open: true },
     h('summary', null, 'Bazarr communication setup (two-way)'),
     h('div', { class: 'guidance-body' },
-      h('p', null, 'Bazarr is optional, but configuring both directions removes scan delays.'),
+      h('p', null, 'Bazarr is optional, but setting up both directions avoids waiting for scheduled scans.'),
       h('ul', null,
-        h('li', null, 'App → Bazarr: save the Bazarr API connection above. After each translation the app immediately calls Bazarr scan-disk for that series/movie, so the new sidecar is indexed without waiting for a scheduled disk scan.'),
-        h('li', null, 'Bazarr → App: in Bazarr open Settings → Notifications → Apprise, add the JSON notification URL below, and enable subtitle downloaded/upgraded notifications. Bazarr fills in the {bazarr_*} media paths, and this app rescans the file immediately (dropping/skipping queued work when a target subtitle appears). Bazarr 1.5.7+ is required for media variables.')),
+        h('li', null, 'App → Bazarr: save the Bazarr API connection above. After each translation, the app asks Bazarr to scan that series or movie right away, so the new subtitle file is picked up without waiting for a scheduled disk scan.'),
+        h('li', null, 'Bazarr → App: in Bazarr, open Settings → Notifications → Apprise, add the JSON notification URL below, and turn on subtitle downloaded/upgraded notifications. Bazarr fills in the {bazarr_*} media paths, and the app rescans the file immediately (removing or skipping queued work when a target subtitle appears). Bazarr 1.5.7 or newer is required for these media path variables.')),
       h('p', null, 'Apprise JSON notification URL:'),
       h('pre', null, appriseUrl),
       h('p', null, 'Or POST JSON to the Bazarr webhook URL with a media path:'),
@@ -406,7 +406,7 @@ export function renderConnectionsSettings(host, sctx) {
     clear(mappingHost);
     const mappings = draft.arr.pathMappings;
     if (!mappings || mappings.length === 0) {
-      mappingHost.appendChild(h('p', { class: 'muted small' }, 'No path mappings. Paths reported by webhooks are used as-is.'));
+      mappingHost.appendChild(h('p', { class: 'muted small' }, 'No path mappings yet. Paths sent by webhooks are used unchanged.'));
       return;
     }
     mappings.forEach((mapping, index) => {
@@ -474,24 +474,24 @@ export function renderConnectionsSettings(host, sctx) {
   });
 
   host.appendChild(h('div', { class: 'settings-panel' },
-    sectionHead('Connections', 'Webhook URLs use a separate secret token per source (Sonarr, Radarr, Bazarr), shown below and independently regenerable. API connections use each app\'s own API key — never the webhook token.'),
+    sectionHead('Connections', 'Webhook links are addresses Sonarr, Radarr, and Bazarr call to tell the app when something changes. Each link has its own private token, and you can reset any of them separately. API connections use each app\'s own API key — never the webhook token.'),
     h('div', { class: 'card settings-panel' }, webhookList),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Sonarr / Radarr / Bazarr API connections'),
-      h('p', { class: 'muted small' }, 'Sonarr/Radarr API connections power "Pull from Sonarr/Radarr", the title list, startup sync, and the periodic library sync (new titles, monitored/unmonitored changes, file updates/deletions). Sonarr/Radarr do not send webhooks for monitored-state-only changes such as toggling monitored or running a Season Pass, so configure the API connection if you want those picked up automatically. The Bazarr API connection lets this app trigger immediate Bazarr disk scans after translations. These API keys are separate from the webhook tokens above. Test probes the URL/API key typed above without saving (or the saved connection when blank) and reports whether the app is alive.'),
+      h('p', { class: 'muted small' }, 'Adding a Sonarr or Radarr API connection lets the app talk to that app directly. It is needed for "Pull from Sonarr/Radarr", the title list, the sync at startup, and the regular library refresh (new titles, monitored/unmonitored changes, and file updates or deletions). Sonarr/Radarr do not send webhook notices when only the monitored setting changes — for example when you toggle monitored or run a Season Pass — so add the API connection if you want those changes picked up automatically. The Bazarr API connection lets the app ask Bazarr to scan for new subtitles right after translations. These API keys are different from the webhook tokens above. Test checks the URL and API key you typed above without saving (or the saved connection if left blank) and shows whether the app responds.'),
       arrIntervalBox,
       apiConnectionsHost),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Library monitoring'),
-      h('p', { class: 'muted small' }, 'Controls which Sonarr/Radarr items are monitored for automatic translation work. Monitored-state-only changes made in Sonarr/Radarr do not emit webhooks; with an API connection configured, the periodic Arr sync picks them up on the interval above.'),
+      h('p', { class: 'muted small' }, 'Chooses which Sonarr/Radarr items are included in automatic translation. Sonarr/Radarr do not send webhook notices when only the monitored setting changes; if an API connection is set up, the regular refresh above picks those changes up.'),
       fieldWrap('Library monitor mode', monitorSelect, {
-        hint: 'Only items monitored in Sonarr/Radarr (default): automatically queue and keep work only for items marked monitored in Sonarr/Radarr; unmonitored items are ignored and their automatic jobs are removed. All items in Sonarr/Radarr: ignore monitored flags. None — manual queueing only: nothing is queued automatically; webhooks still update/prune library metadata and manual queue actions still work, but Requeue with this mode queues nothing.',
+        hint: 'Only items monitored in Sonarr/Radarr (default): only items marked monitored in Sonarr/Radarr are queued automatically; unmonitored items are ignored and their automatic jobs are removed. All items in Sonarr/Radarr: ignores the monitored setting and includes everything. None — manual queueing only: nothing is queued automatically; webhooks still update and clean up your library, and manual queue actions still work, but Requeue does nothing in this mode.',
       }),
       h('div', { class: 'settings-save-row' }, monitorSaveBtn)),
     h('div', { class: 'card settings-panel' }, sonarrGuidance, radarrGuidance, bazarrGuidance),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Path mappings'),
-      h('p', { class: 'muted small' }, 'Map paths reported by Sonarr/Radarr (for example inside their containers) to paths visible to this app.'),
+      h('p', { class: 'muted small' }, 'Fix paths that Sonarr/Radarr send (for example, paths inside Docker containers) so they match paths this app can open.'),
       mappingHost,
       h('div', { class: 'form-actions' }, addMappingBtn),
       h('div', { class: 'settings-save-row' }, saveButton('Save path mappings', () => saveConnections(sctx)))),

@@ -37,18 +37,18 @@ const DEFAULT_CONTEXT_SAMPLING = {
   reasoning: 'off',
 };
 
-const CONTEXT_MODE_INFO = 'Choose what the LLM sees. Every prompt (system, default): sends the title brief, characters, glossary and style rules with every request, like repeating the instructions on each prompt; fastest, no chat history. Conversation (window): sends the brief first, then carries up to History lines recent source/translated line pairs as chat history for continuity; slower and uses more tokens. No context (none): sends only the subtitle batch being translated — no brief, glossary or history, and glossary validation is disabled.';
+const CONTEXT_MODE_INFO = 'Choose what the AI model (LLM) sees while translating. Every prompt (default): sends the title brief, characters, glossary and style rules with every request, like repeating the instructions each time; fastest, with no chat history. Conversation: sends the brief first, then includes recent source and translated lines as chat history for continuity; slower and uses more tokens (tokens are how text length is measured for the AI). No context: sends only the subtitle lines being translated — no brief, glossary or history, and glossary checking is turned off.';
 const CONTEXT_MODE_HELP = [
-  ['system', 'Every prompt', 'Default. The title brief, characters, glossary and style rules are sent with every LLM prompt, like re-sending the instructions on each request. No chat history between batches; fastest and lowest token use.'],
-  ['window', 'Conversation', 'Starts the conversation with the same brief, then carries up to "History lines" recent source→translated line pairs as chat history so names, formality and tone stay consistent. Resets at scene gaps when enabled; slower and uses more tokens.'],
-  ['none', 'No context', 'No title brief, glossary, style rules or history are sent at all — the model sees only the subtitle batch being translated. Glossary validation is disabled.'],
+  ['system', 'Every prompt', 'Default. The title brief, characters, glossary and style rules are sent with every request, like repeating the instructions each time. No chat history is kept between batches, so this is the fastest option and uses the fewest tokens (tokens measure text length for the AI).'],
+  ['window', 'Conversation', 'Starts with the same brief, then includes recent source → translated line pairs (up to "History lines") as chat history so names, formality and tone stay consistent. Resets at scene gaps when that option is on; slower and uses more tokens (text length units for the AI).'],
+  ['none', 'No context', 'No title brief, glossary, style rules or history are sent — the model sees only the subtitle lines being translated. Glossary checking is turned off.'],
 ];
-const HISTORY_LINES_INFO = 'Number of recent source/translated line pairs kept for continuity when Context mode is window. Ignored in system and none modes.';
-const MAX_LINES_INFO = 'Maximum subtitle lines sent in one translation request. Smaller batches reduce dropped or renumbered lines and memory use; requests also split to fit the context budget.';
-const EXTRA_JSON_INFO = 'Extra fields merged into every chat-completions request body for provider-specific options such as min_p or repetition_penalty. Must be a JSON object; reserved fields (model, messages, stream, response_format, max_tokens, max_completion_tokens) are rejected.';
-const SYSTEM_PROMPT_INFO = 'Edit the system message sent with translation requests. Supported placeholders: {{source}} = source language name, {{target}} = target language name, {{context}} = generated title brief, characters, glossary, style rules and notes for the file\'s season. Keep the JSON reply contract ("history"/"lines" user message and {"1":"..."} reply shape) because the app validates numbered JSON answers. Leave the {{context}} placeholder out to omit context. Reset restores the built-in prompt; an empty/unchanged value also uses the built-in default. The plain-text fallback for servers that reject JSON response formats keeps its built-in numbered-line contract.';
-const SYSTEM_PROMPT_HELP = 'Template for the translation system prompt. Placeholders: {{source}} (source language), {{target}} (target language), {{context}} (season translation brief, characters, glossary, style and notes). Keep the JSON-reply instruction; use Reset to restore the built-in prompt.';
-const CONTEXT_SYSTEM_PROMPT_HELP = 'Template for the system message used when generating a season/movie context & glossary profile. Placeholders: {{source}} = source language name, {{target}} = target language name, {{metadata}} = instructions about whether title metadata was supplied and how to use it (the metadata itself is sent separately in the user JSON). Keep the JSON-only reply instructions and field names; leave this empty or unchanged to use the built-in default.';
+const HISTORY_LINES_INFO = 'How many recent source/translated line pairs are kept as chat history for continuity when Context mode is Conversation. Ignored in Every prompt and No context modes.';
+const MAX_LINES_INFO = 'The most subtitle lines sent in one translation request. Smaller batches are less likely to drop or renumber lines and use less memory; requests are also split to fit the context budget.';
+const EXTRA_JSON_INFO = 'For advanced, provider-specific options such as min_p or repetition_penalty. Must be a JSON object. These reserved fields cannot be used: model, messages, stream, response_format, max_tokens, max_completion_tokens.';
+const SYSTEM_PROMPT_INFO = 'Edit the instructions sent to the AI with translation requests. Supported placeholders: {{source}} = source language name, {{target}} = target language name, {{context}} = generated title brief, characters, glossary, style rules and notes for the file\'s season. Keep the JSON reply format (a "history"/"lines" user message and a {"1":"..."} reply shape) because the app checks the numbered JSON answers. Leave out the {{context}} placeholder to send no context. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in prompt. For servers that reject JSON response formats, the plain-text fallback keeps its built-in numbered-line format.';
+const SYSTEM_PROMPT_HELP = 'Instructions sent to the AI with translation requests. Placeholders: {{source}} (source language), {{target}} (target language), {{context}} (season brief, characters, glossary, style rules and notes). Keep the JSON-reply instruction; use Reset to restore the built-in prompt.';
+const CONTEXT_SYSTEM_PROMPT_HELP = 'Instructions sent to the AI when generating a season/movie context and glossary profile. Placeholders: {{source}} = source language name, {{target}} = target language name, {{metadata}} = instructions on whether title metadata was supplied and how to use it (the metadata itself is sent separately in the user JSON). Keep the JSON-only reply instructions and field names; leave this empty or unchanged to use the built-in prompt.';
 
 const CONTEXT_TOKEN_OPTIONS = [
   { value: '', label: "Model's default (auto)" },
@@ -228,8 +228,8 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
   });
   const reasoningSelect = makeSelect([
     { value: 'off', label: 'Off — default (fastest)' },
-    { value: 'low', label: 'Low — some deliberation' },
-    { value: 'default', label: 'Provider default' },
+    { value: 'low', label: 'Low — some extra thinking' },
+    { value: 'default', label: 'Provider default — let the backend decide' },
   ], settings.reasoning || 'off', { id: fieldId('reasoning'), class: 'input', 'data-field': 'reasoning' });
 
   const topPInput = h('input', {
@@ -330,23 +330,33 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
   },
   h('div', { class: 'form-grid' },
     fieldWrap('Thinking', reasoningSelect, {
-      hint: 'Thinking roughly doubles tokens per batch and does not fix dropped lines.',
+      hint: 'When supported, lets the model think before answering. This roughly doubles tokens used per batch (tokens measure text length for the AI) and does not fix missing lines.',
     })),
   h('details', { class: 'sampling-details', open: true },
     h('summary', null, 'Advanced sampling'),
     h('div', { class: 'form-grid sampling-grid' },
       fieldWrap('Temperature', temperatureInput, {
-        hint: "Model's default lets the provider use its own preset; 0–1 overrides it per request.",
+        hint: "How creative or random the wording is, from 0 to 1. Leave blank for the model's default.",
       }),
-      fieldWrap('Top P', topPInput),
-      fieldWrap('Top K', topKInput),
-      fieldWrap('Presence penalty', presencePenaltyInput),
-      fieldWrap('Frequency penalty', frequencyPenaltyInput),
-      fieldWrap('Seed', seedInput),
+      fieldWrap('Top P', topPInput, {
+        hint: "Limits the model to its most likely word choices. Most people can leave this blank.",
+      }),
+      fieldWrap('Top K', topKInput, {
+        hint: "Limits how many word choices the model considers. Most people can leave this blank; it is removed automatically if your provider does not support it.",
+      }),
+      fieldWrap('Presence penalty', presencePenaltyInput, {
+        hint: "Discourages repeating words that have already appeared. Leave blank for the model's default.",
+      }),
+      fieldWrap('Frequency penalty', frequencyPenaltyInput, {
+        hint: "Discourages repeating the same words too often. Leave blank for the model's default.",
+      }),
+      fieldWrap('Seed', seedInput, {
+        hint: "Makes results repeatable: the same number gives the same output for the same requests. Leave blank for the model's default.",
+      }),
       fieldWrap('Extra JSON', extraJsonInput, {
         className: 'span-2',
         info: EXTRA_JSON_INFO,
-        hint: 'Extra request-body fields merged into chat completions requests.',
+        hint: 'Advanced: extra options sent with each request as JSON. Only use this if your provider tells you to.',
       })),
     h('div', { class: 'sampling-actions' },
       taskPresetBtn,
@@ -354,7 +364,7 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
       resetBtn,
       noteEl,
       h('span', { class: 'hint' },
-        'Top K is sent as a provider extension and dropped automatically if a server rejects it; standard OpenAI supports temperature, top_p, presence_penalty, frequency_penalty and seed. min_p and repetition_penalty stay in Extra JSON (e.g. {"min_p":0.05,"repetition_penalty":1.05}).'))));
+        "Top K is sent as a provider extra and is removed automatically if the server rejects it. OpenAI's standard API supports temperature, top_p, presence_penalty, frequency_penalty and seed; for other options like min_p and repetition_penalty, use Extra JSON (for example {\"min_p\":0.05,\"repetition_penalty\":1.05})."))));
 
   if (tab === 'translation') {
     const systemPromptInput = h('textarea', {
@@ -400,10 +410,10 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
       h('details', { class: 'system-prompt-info' },
         h('summary', null, 'What corresponds to what in this prompt'),
         h('ul', { class: 'hint' },
-          h('li', null, 'User message JSON sent alongside this prompt: source_language, target_language, lines (sampled subtitle lines) and optional metadata (title, overview, genres, tags, characters, season/episode info). The {{metadata}} placeholder expands to the instructions about whether that metadata was supplied and how to use it.'),
-          h('li', null, 'JSON reply keys expected by the app: synopsis (story summary), genre, tone, setting, characters (array of {source, target, gender, role, relations, speech, notes}; most important recurring characters, up to 12), glossary (array of {source, target} recurring names/terms, up to 40) and noTranslate (array of terms to keep unchanged).'),
-          h('li', null, 'relations and speech must each be ONE plain string, never an object or list; keep each under about 200 characters and keep every field concise. The app parses the reply as JSON, so answer with only the JSON object — no markdown or commentary. Keep the JSON reply contract and field names.'),
-          h('li', null, 'Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive: {{source}} (source language name), {{target}} (target language name), {{metadata}} (metadata instructions).')))));
+          h('li', null, 'The user message sent with this prompt is JSON containing source_language, target_language, lines (a sample of subtitle lines) and optional metadata (title, overview, genres, tags, characters, season/episode info). The {{metadata}} placeholder is replaced with instructions on whether that metadata was supplied and how to use it.'),
+          h('li', null, 'The app expects a JSON reply with these keys: synopsis (story summary), genre, tone, setting, characters (array of {source, target, gender, role, relations, speech, notes}; the most important recurring characters, up to 12), glossary (array of {source, target} recurring names/terms, up to 40) and noTranslate (array of terms to keep unchanged).'),
+          h('li', null, 'relations and speech must each be ONE plain string, never an object or list; keep each under about 200 characters and keep every field short. The app reads the reply as JSON, so return only the JSON object — no markdown or extra text. Keep the JSON reply format and field names.'),
+          h('li', null, 'Reset restores the built-in prompt; an empty or unchanged value also uses the built-in prompt. Placeholders are case-insensitive: {{source}} (source language name), {{target}} (target language name), {{metadata}} (metadata instructions).')))));
   }
 
   return { panel, applyValues, setNote, taskPresetBtn, modelPresetBtn, resetBtn };
@@ -464,7 +474,7 @@ function buildModelSettingsTabs(ui, getModelValue) {
   return {
     node: h('div', { class: 'model-settings' },
       tabList,
-      h('p', { class: 'hint model-tabs-hint' }, 'Translation and Context / glossary sampling are saved independently.'),
+      h('p', { class: 'hint model-tabs-hint' }, 'Sampling settings for Translation and Context / glossary are saved separately.'),
       panelsHost),
     updateModelNotes,
   };
@@ -493,12 +503,12 @@ export function renderBackendsSettings(host, sctx) {
 
   host.appendChild(h('div', { class: 'settings-panel' },
     sectionHead('Backends',
-      'OpenAI-compatible backends are tried in priority order. When all are unreachable, queued jobs wait without failing and start when one comes online.'),
+      'OpenAI-compatible backends (AI services or local servers) are tried in priority order. If none can be reached, queued jobs wait instead of failing and start when a backend comes online.'),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Backend availability'),
       h('div', { class: 'form-grid' },
         fieldWrap('Backend online check interval (seconds)', backendCheckInput, {
-          hint: 'How often backends are re-tested while queued jobs wait for one to come online and for idle availability probes (5–300 s; default 300 s). New jobs are tried immediately.',
+          hint: 'How often backends are checked again while queued jobs are waiting for one to come online, and when idle (5–300 seconds; default 300). New jobs are tried right away.',
         }))),
     cardsHost,
     h('div', { class: 'form-actions' }, addBtn),
@@ -515,7 +525,7 @@ function renderBackendCards() {
   const list = state.backendUi;
   if (list.length === 0) {
     cardsHost.appendChild(h('div', { class: 'card empty-state' },
-      h('p', null, 'No backends configured. Add an OpenAI-compatible endpoint (base URL, model, optional API key).')));
+      h('p', null, 'No backends yet. Add an OpenAI-compatible server or service by entering its base URL, model and (if needed) API key.')));
     return;
   }
 
@@ -565,9 +575,9 @@ function renderBackendCards() {
     });
 
     const contextModeSelect = makeSelect([
-      { value: 'system', label: 'Every prompt — title/glossary brief sent with each request (default)' },
-      { value: 'window', label: 'Conversation — brief + recent translated lines kept as chat history' },
-      { value: 'none', label: 'No context — translate each batch alone (no brief or history)' },
+      { value: 'system', label: 'Every prompt (default) — sends the title brief and glossary with each request' },
+      { value: 'window', label: 'Conversation — sends the brief, then recent lines as chat history' },
+      { value: 'none', label: 'No context — translates each batch on its own (no brief or history)' },
     ], b.contextMode || 'system', { id: inputId('contextMode'), class: 'input', 'data-field': 'contextMode' });
     const historyInput = h('input', {
       type: 'number', id: inputId('historyLines'), class: 'input', 'data-field': 'historyLines',
@@ -686,16 +696,16 @@ function appendBackendCardContent(card, parts) {
       h('div', { class: 'actions' }, parts.upBtn, parts.downBtn, parts.deleteBtn)),
     h('div', { class: 'form-grid' },
       fieldWrap('Name', parts.nameInput),
-      fieldWrap('Base URL', parts.baseUrlInput, { hint: 'OpenAI-compatible API root, for example http://localhost:1234/v1.' }),
+      fieldWrap('Base URL', parts.baseUrlInput, { hint: 'The API address of an OpenAI-compatible server, for example http://localhost:1234/v1.' }),
       fieldWrap('API key', parts.keyInput, { className: 'span-2' }),
       h('div', { class: 'field span-2' }, parts.clearKeyBox.label),
-      fieldWrap('Model', parts.modelInput, { hint: 'Type a model ID or use Test to load the backend’s model list.' })),
+      fieldWrap('Model', parts.modelInput, { hint: 'Type a model ID, or click Test to load the backend’s list of models.' })),
     h('div', { class: 'form-grid cols-4' },
       fieldWrap('Context mode', parts.contextModeSelect, { info: CONTEXT_MODE_INFO }),
       fieldWrap('History lines', parts.historyInput, { info: HISTORY_LINES_INFO }),
       fieldWrap('Max lines per request', parts.maxLinesInput, { info: MAX_LINES_INFO }),
       fieldWrap('Context budget', parts.contextTokensSelect, {
-        hint: "Model's default uses the model-reported context window; pick a value to cap batching.",
+        hint: "Model's default uses the model's own limit for how much text it can handle at once. Pick a value to cap request sizes (in tokens, which measure text length for the AI).",
       })),
     h('div', { class: 'context-mode-help' },
       h('div', { class: 'context-mode-help-title' }, 'Context mode options'),

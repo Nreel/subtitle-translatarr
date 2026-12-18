@@ -32,16 +32,16 @@ export function renderStatusBarSettings(host, sctx) {
   refs.statusBar = { noticeSecondsInput, showBoxes };
 
   host.appendChild(h('div', { class: 'settings-panel' },
-    sectionHead('Status bar', 'Choose how long recent event and notification rows stay visible in the status bar, and filter which notification rows appear. Persistent rows are all shown by default.'),
+    sectionHead('Status bar', 'Choose how long short messages about recent activity stay visible in the status bar, and which kinds appear there. Status and progress messages that stay until the work finishes are always shown.'),
     h('div', { class: 'card settings-panel' },
       h('div', { class: 'form-grid' },
         fieldWrap('Notification display duration (seconds)', noticeSecondsInput, {
-          hint: 'Applies to recent webhook, integration, queue, warning, and action notifications (1–300 s; default 10 s). Each notification shows a shrinking countdown bar and remaining seconds; bursts queue so none are dropped. Persistent progress rows are not affected.',
+          hint: 'How long short notices stay on screen — webhooks, connected apps (integrations), the queue, warnings, and actions (1–300 seconds; default 10). Each one shows a countdown bar and the seconds left. If several arrive at once, they are shown one after another so none are missed. Ongoing progress messages are not affected.',
         })),
       h('div', { class: 'field' },
         h('span', { class: 'field-label' }, 'Show in status bar'),
         h('div', { class: 'checkbox-column' }, showLabels),
-        h('span', { class: 'hint' }, 'Uncheck a row type to hide those transient notifications from the status bar. Persistent status and progress rows are shown by default.')),
+        h('span', { class: 'hint' }, 'Uncheck a kind to hide those short-lived notices from the status bar. Status and progress messages that stay until the work finishes are always shown.')),
       h('div', { class: 'settings-save-row' }, saveButton('Save status bar settings', () => saveStatusBarSettings(sctx))))));
 }
 
