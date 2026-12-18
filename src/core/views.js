@@ -1,6 +1,6 @@
 'use strict';
 
-const { episodeLabel } = require('./tracks');
+const { episodeLabel, trackLanguageCode } = require('./tracks');
 const { languageProfileKey } = require('./language-profile');
 const { normalizePath } = require('./util');
 const {
@@ -143,6 +143,10 @@ function buildTitleSummary(title, queue, targetLang = null) {
 }
 
 function trackView(track) {
+  const guessCode = track.guess && (track.guess.code || track.guess.lmCode)
+    ? String(track.guess.code || track.guess.lmCode).toUpperCase()
+    : null;
+  const languageGuessed = !track.language?.code && Boolean(guessCode);
   return {
     id: track.id,
     kind: track.kind,
@@ -150,7 +154,8 @@ function trackView(track) {
     fileName: track.fileName
       ?? (track.videoPath ? normalizePath(track.videoPath).split('/').pop() : null),
     ordinal: track.ordinal ?? null,
-    languageCode: track.language?.code ?? null,
+    languageCode: track.language?.code ?? guessCode,
+    languageGuessed,
     languageRawTag: track.languageTag ?? track.language?.tag ?? null,
     title: track.title ?? null,
     format: track.format ?? null,
@@ -192,10 +197,17 @@ function buildTitleView({ state, settings, queue, titleId }) {
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
     const activeJob = queue.findActiveForFile(file.path);
     const targetTracks = tracks
-      .filter((track) => track.language?.code && profile.targetLang
-        && languageProfileKey(track.language.code) === languageProfileKey(profile.targetLang))
       .map((track) => ({
-        languageCode: track.language.code,
+        track,
+        code: trackLanguageCode(track, profile.sourceLangMode, {
+          untaggedSubtitleMode: profile.untaggedSubtitleMode,
+        }),
+      }))
+      .filter(({ code }) => code && profile.targetLang
+        && languageProfileKey(code) === languageProfileKey(profile.targetLang))
+      .map(({ track, code }) => ({
+        languageCode: code,
+        languageGuessed: !track.language?.code && Boolean(track.guess),
         source: track.source,
         fileName: track.fileName ?? null,
       }));

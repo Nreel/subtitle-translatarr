@@ -113,7 +113,7 @@ export function renderConnectionsSettings(host, sctx) {
   });
   const saveIntervalBtn = h('button', {
     type: 'button', class: 'btn btn-sm', id: 'arr-check-interval-save',
-  }, 'Save check interval');
+  }, 'Save sync interval');
   saveIntervalBtn.addEventListener('click', async () => {
     if (saveIntervalBtn.disabled) return;
     const raw = arrCheckInput.value.trim();
@@ -122,15 +122,15 @@ export function renderConnectionsSettings(host, sctx) {
     try {
       await sctx.saveSettingsPayload({
         arr: { checkIntervalSeconds: raw === '' ? 300 : Number(raw) },
-      }, 'Arr availability check interval saved');
+      }, 'Arr sync & availability interval saved');
     } catch (err) {
-      toast(err.message || 'Could not save check interval.', 'error');
-      if (saveIntervalBtn.isConnected) { saveIntervalBtn.disabled = false; saveIntervalBtn.textContent = 'Save check interval'; }
+      toast(err.message || 'Could not save sync interval.', 'error');
+      if (saveIntervalBtn.isConnected) { saveIntervalBtn.disabled = false; saveIntervalBtn.textContent = 'Save sync interval'; }
     }
   });
   const arrIntervalBox = h('div', { class: 'arr-health-settings' },
-    fieldWrap('Arr availability check interval (seconds)', arrCheckInput, {
-      hint: 'How often configured Sonarr/Radarr/Bazarr API connections are pinged in the background. Default 300 (5 min); 0 disables background checks; values below 60 clamp to 60 and above 86400 to 86400. Checks run sequentially with jitter, single-flight per source, failure backoff (up to 24h), and manual Test is limited to once per 5 s per source.',
+    fieldWrap('Arr sync & availability check interval (seconds)', arrCheckInput, {
+      hint: 'How often configured Sonarr/Radarr/Bazarr API connections are pinged for availability and, when Sonarr/Radarr URL + API key are configured, how often the full library is pulled to pick up newly added titles, monitored/unmonitored changes (including Season Pass and new monitored series/seasons/episodes), episode/movie file updates, path changes, and upstream deletions — and to prune/queue newly eligible or ineligible files. Sonarr/Radarr do not send webhooks for monitored-state-only changes, so this periodic sync is how those changes are noticed without a manual Pull. Default 300 (5 min); 0 disables both availability probes and periodic sync; values below 60 clamp to 60 and above 86400 to 86400. Availability probes use sequential checks with jitter and failure backoff (up to 24h); periodic sync is single-flight every interval; manual Test is limited to once per 5 s per source.',
     }),
     h('div', { class: 'form-actions' }, saveIntervalBtn));
 
@@ -478,12 +478,12 @@ export function renderConnectionsSettings(host, sctx) {
     h('div', { class: 'card settings-panel' }, webhookList),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Sonarr / Radarr / Bazarr API connections'),
-      h('p', { class: 'muted small' }, 'Sonarr/Radarr API connections power "Pull from Sonarr/Radarr", the title list, and startup sync. The Bazarr API connection lets this app trigger immediate Bazarr disk scans after translations. These API keys are separate from the webhook tokens above. Test probes the URL/API key typed above without saving (or the saved connection when blank) and reports whether the app is alive.'),
+      h('p', { class: 'muted small' }, 'Sonarr/Radarr API connections power "Pull from Sonarr/Radarr", the title list, startup sync, and the periodic library sync (new titles, monitored/unmonitored changes, file updates/deletions). Sonarr/Radarr do not send webhooks for monitored-state-only changes such as toggling monitored or running a Season Pass, so configure the API connection if you want those picked up automatically. The Bazarr API connection lets this app trigger immediate Bazarr disk scans after translations. These API keys are separate from the webhook tokens above. Test probes the URL/API key typed above without saving (or the saved connection when blank) and reports whether the app is alive.'),
       arrIntervalBox,
       apiConnectionsHost),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Library monitoring'),
-      h('p', { class: 'muted small' }, 'Controls which Sonarr/Radarr items are monitored for automatic translation work.'),
+      h('p', { class: 'muted small' }, 'Controls which Sonarr/Radarr items are monitored for automatic translation work. Monitored-state-only changes made in Sonarr/Radarr do not emit webhooks; with an API connection configured, the periodic Arr sync picks them up on the interval above.'),
       fieldWrap('Library monitor mode', monitorSelect, {
         hint: 'Only items monitored in Sonarr/Radarr (default): automatically queue and keep work only for items marked monitored in Sonarr/Radarr; unmonitored items are ignored and their automatic jobs are removed. All items in Sonarr/Radarr: ignore monitored flags. None — manual queueing only: nothing is queued automatically; webhooks still update/prune library metadata and manual queue actions still work, but Requeue with this mode queues nothing.',
       }),

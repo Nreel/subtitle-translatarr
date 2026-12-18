@@ -53,9 +53,13 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
   configured flags; credentials are not returned.
 - `metadata.checkIntervalSeconds` and `arr.checkIntervalSeconds` are the background
   availability check intervals (default `300`, `0` disables, `60–86400`).
-  `arr.checkIntervalSeconds` also drives the periodic Sonarr/Radarr monitored-state
-  refresh when a Sonarr/Radarr URL + API key is configured; `0` disables both the health
-  probes and periodic monitor sync.
+  `arr.checkIntervalSeconds` (UI: **Arr sync & availability check interval (seconds)**)
+  also drives the periodic full Sonarr/Radarr library sync when a Sonarr/Radarr URL +
+  API key is configured. That sync pulls newly added titles, monitored/unmonitored
+  changes (including Season Pass, which Arr webhooks do not emit), file metadata
+  updates/deletions, and prunes/queues eligible work. `0` disables both health probes
+  and periodic sync; the sync timer runs at the exact interval, single-flight, without
+  the availability probes' jitter/backoff.
 - `metadata.health[providerId]` and `arr.health[source]` expose last probe health:
   `{ ok, error, latencyMs, checkedAt, failures, nextCheckAt, detail }` or `null` if never
   checked. Health contains no secrets.
@@ -80,8 +84,8 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 ```
 
 Saving a changed language profile (`languageProfile.targetLang`, `sourceLanguages`,
-`preferDialogue`, `trackPreference`, `sourceLangMode`, `sourceLangLlmConfirm`,
-`sourceLangLlmPrompt`) persists it, reconciles titles, records a
+`preferDialogue`, `trackPreference`, `sourceLangMode`, `untaggedSubtitleMode`,
+`sourceLangLlmConfirm`, `sourceLangLlmPrompt`) persists it, reconciles titles, records a
 `language-profile-changed` notification event, and keeps existing auto-context behavior
 (target-language change or auto context enabled). Saving `library.monitorMode` reconciles
 all titles, pruning automatic translation jobs for now-ineligible files while preserving
@@ -203,7 +207,7 @@ Processing continues asynchronously and is recorded in `state.events`.
       "health": { "ok": true, "error": null, "checkedAt": "...", "cooldownUntil": null, "lastUsedAt": null } }
   ],
   "tools": { "ffmpeg": true, "ffprobe": true, "version": "..." },
-  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "" },
+  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "" },
   "activeJobs": [ /* job views */ ],
   "history": [ /* latest 50 job views */ ],
   "titles": [ /* title summaries with counts/poster */ ],

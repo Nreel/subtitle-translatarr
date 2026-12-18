@@ -3,9 +3,13 @@
 The app integrates with Sonarr, Radarr, and Bazarr through two complementary paths:
 
 1. **Inbound webhooks** — push immediate updates for additions, downloads/imports,
-   upgrades, renames, deletions, and Bazarr subtitle downloads.
+   upgrades, renames, deletions, and Bazarr subtitle downloads. Sonarr/Radarr do not emit
+   webhooks for monitored/unmonitored-only changes or Season Pass.
 2. **Outbound API connections** — configure Sonarr/Radarr URL + API key for full library
-   title/file sync and Bazarr URL + API key for post-translation `scan-disk`.
+   title/file sync (startup, manual Pull, and periodic sync on `arr.checkIntervalSeconds`)
+   and Bazarr URL + API key for post-translation `scan-disk`. Periodic sync is how
+   monitored-state-only changes, new monitored titles/seasons/episodes, file updates, and
+   upstream deletions are picked up automatically; no other polling channel exists.
 
 Webhook processing is asynchronous: the HTTP endpoint validates the token/payload, records
 acceptance, returns `200`, and chains processing serially in arrival order. Webhook file
@@ -134,23 +138,48 @@ notification template uses real path variables/fields.
 Configure Sonarr/Radarr in **Settings → Connections** (URL + API key). On startup, if any
 of those are configured, the app runs a silent library sync; **Pull from Sonarr/Radarr**
 triggers the same via `POST /api/arr/sync` (optionally `{ "source": "sonarr" | "radarr" }`).
-The app also runs a silent periodic sync on `arr.checkIntervalSeconds` (default 300 s,
-`0` disables, minimum 60 s) whenever a Sonarr/Radarr URL + API key is configured, so
-monitored-state changes made in Sonarr/Radarr are noticed without waiting for a webhook.
-Startup sync, manual Pull, and periodic sync all react identically; periodic runs are
-single-flight and never overlap an in-flight sync.
+The app also runs a silent periodic full-library sync on `arr.checkIntervalSeconds`
+(default 300 s, `0` disables, minimum 60 s, clamped 60–86400) whenever a Sonarr/Radarr
+URL + API key is configured. Startup sync, manual Pull, and periodic sync all react
+identically; periodic runs are single-flight and never overlap an in-flight sync.
+
+**Why periodic sync is required:** Sonarr/Radarr webhooks only fire for lifecycle events
+(see the tables above — `SeriesAdd`, `Download`, `Rename`, `SeriesDelete`,
+`EpisodeFileDelete`, etc.). Neither app emits a webhook when you only toggle
+monitored/unmonitored on a series, season, or episode, or when you run a Season Pass.
+The app does not poll Sonarr/Radarr for this through any other channel; the API library
+sync is how those changes are noticed. It fetches all series/movies (plus Sonarr episode
+and episode-file resources) and persists the `monitored` flags reported by the API.
+Without a configured API connection, monitored-state-only changes are not picked up
+automatically until a lifecycle webhook for that title happens to carry the new flags
+or you configure the connection. The interval setting is shown in the UI as
+**Settings → Connections → Arr sync & availability check interval (seconds)**
+(`arr.checkIntervalSeconds`); it drives both the full-library Arr library sync and the
+lightweight Arr availability probes. `0` disables both. Sync runs at the exact interval
+(no jitter), single-flight; availability probes add jitter/failure backoff separately.
 
 Sync behavior:
 
-- Fetches all series/movies via Sonarr/Radarr v3 APIs.
+- Fetches all series/movies via Sonarr/Radarr v3 APIs, pulling newly added titles/files
+  into the title list even if an add webhook was missed and picking up upstream deletions.
 - For Sonarr, also fetches `episodefile?seriesId=...` and `episode?seriesId=...` per series;
-  Radarr movie resources include `movieFile`.
+  Radarr movie resources include `movieFile`. These resources carry the monitored flags
+  for seasons/episodes/movies that webhooks cannot report on a monitoring-only change.
 - Upserts title metadata and file metadata (paths mapped via path mappings), persisting
-  the `monitored` flags reported by Sonarr/Radarr on both titles and files. Imported files
-  start as **unscanned** until a fast background scan or rescan/webhook probes tracks.
+  the `monitored` flags reported by Sonarr/Radarr on both titles and files. Newly
+  monitored series/seasons/episodes become eligible for automatic translation according
+  to `library.monitorMode`; newly unmonitored items have automatic queued work pruned.
+  Imported files start as **unscanned** until a fast background scan or rescan/webhook
+  probes tracks.
 - After each title/files upsert, sync evaluates the title so queued automatic work for
   items that became unmonitored is pruned according to the current monitor mode; manual
   and `userQueued` bulk jobs are preserved.
+- When an existing title transitions from unmonitored to monitored/eligible during a
+  sync or webhook, its folder is rescanned from disk with the fast probe before queueing
+  so files/tracks are refreshed and target-language sidecars already on disk are detected
+  (those files are skipped, not translated). This also picks up untagged subtitle tracks
+  and guesses their language from subtitle text when `untaggedSubtitleMode` is `guess`
+  (default); `skip` leaves them unselected and reports no source-language subtitle track.
 - For files that became newly eligible under the current monitor mode during the sync,
   scanned existing files missing a target subtitle are auto-queued for translation (and
   auto context for their season when `queue.autoContext` is enabled). Newly eligible
@@ -177,7 +206,10 @@ and reports **Alive** or **Unavailable** with latency/error. Sonarr/Radarr use
 `GET /api/v3/system/status`; Bazarr uses `GET /api/series?start=0&length=1`. The same
 lightweight probes run in the background every `arr.checkIntervalSeconds` (default 300 s;
 `0` disables; minimum 60 s; failure backoff up to 24 h; manual Test limited to once per
-5 s per source) so the UI shows whether each app is alive and available.
+5 s per source) so the UI shows whether each app is alive and available. The UI label
+**Arr sync & availability check interval (seconds)** reflects that this single setting
+schedules both these availability probes and the full Sonarr/Radarr library sync above;
+changing it restarts both timers, and `0` disables both.
 
 The optional Bazarr API connection (Settings → Connections; also validated by
 `POST /api/bazarr/test` with `{ ok, total, error }`) is used after a translation writes a
@@ -197,6 +229,7 @@ The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:
 | Sonarr `SeriesDelete` / Radarr `MovieDelete` | `title-delete`: title removed; all queued translation and context jobs for that title are skipped/cancelled (running job aborted). |
 | Sonarr `EpisodeFileDelete` / Radarr `MovieFileDelete` | Matching file removed; queue jobs for that file removed by arrFileId, path, or relative path. |
 | Rename event | Old file path queued jobs removed; new file path imported; if target subtitle moved alongside, no new translation job is queued. |
+| Periodic Sonarr/Radarr library sync (`arr.checkIntervalSeconds`) | Pulls newly added titles, monitored/unmonitored changes (including Season Pass), and file updates/deletions; removes work for newly unmonitored or upstream-deleted items, auto-queues newly eligible scanned files, and fast-scans newly eligible unscanned files first. |
 | Track selection changes | Queued auto job track updated; running auto job canceled and requeued if new track selected; manual jobs not silently replaced. |
 | Manual context edit | Waiting/running auto or manual context job for that title and season removed; context profile saved for that season. |
 | File becomes missing on disk | File marked missing and its queued jobs removed. |

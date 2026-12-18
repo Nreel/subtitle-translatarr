@@ -237,7 +237,11 @@ Placeholders are expanded per request:
   language follows `languageProfile.sourceLangMode`: `tag` (default) uses the selected
   subtitle track metadata/sidecar filename language; `guess` uses app language detection
   on the subtitle text (even if the tag says otherwise). When the chosen source is
-  unavailable (missing tag or inconclusive guess), the other is used as fallback.
+  unavailable (missing tag or inconclusive guess), the other is used as fallback. An
+  untagged track selected under `untaggedSubtitleMode: "guess"` (default) is probed for
+  its subtitle-content language, which drives selection/target detection and provides
+  `{{source}}`; `untaggedSubtitleMode: "skip"` leaves untagged tracks unselected so
+  automatic work stops with `No source-language subtitle track available`.
   With `guess` mode and `languageProfile.sourceLangLlmConfirm` enabled (off by default),
   each translation job runs one LLM language-confirmation request immediately before
   translating a track: up to 10 dialogue lines (max 800 chars) from the loaded track are

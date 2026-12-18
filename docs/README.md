@@ -48,10 +48,16 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
 
 - **Arr webhooks** — Sonarr/Radarr import, upgrade, rename, add, and delete events create
   or remove titles/files and adapt the queue; optional Bazarr notifications prune work
-  when target subtitles arrive.
+  when target subtitles arrive. Sonarr/Radarr emit no webhook for monitored/unmonitored
+  toggles or Season Pass.
 - **Full library sync** — optional Sonarr/Radarr API connections pull all series/movies
-  and file lists; a successful sync removes titles deleted upstream together with their
-  queued work.
+  and file lists on startup, manual **Pull from Sonarr/Radarr**, and periodically on
+  **Settings → Connections → Arr sync & availability check interval (seconds)**
+  (`arr.checkIntervalSeconds`). Periodic sync picks up newly added titles,
+  monitored/unmonitored changes (including Season Pass), file updates, and upstream
+  deletions, pruning/queueing eligible work; a successful sync removes deleted titles
+  together with their queued work. The same interval controls Arr availability probes;
+  `0` disables both.
 - **Subtitle probing** — ffprobe detects embedded text/image subtitle streams and sibling
   sidecar files; text subtitles are parsed as SRT/ASS/VTT and rebuilt with original cue
   timings. Tracks are classified as dialogue/non-dialogue, forced, SDH/HI and commentary;
@@ -74,7 +80,9 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
   events, app notifications).
 - **Availability monitoring** — Settings → Metadata and Settings → Connections test and
   periodically ping metadata sources and Sonarr/Radarr/Bazarr connections with safe
-  intervals/backoff and show Available/Alive badges with latency and errors.
+  intervals/backoff and show Available/Alive badges with latency and errors. The Arr
+  interval (**Arr sync & availability check interval (seconds)**) also schedules the
+  periodic Sonarr/Radarr library sync described above.
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
   sampled subtitle lines generate editable per-season context, characters, terminology and
   style rules.

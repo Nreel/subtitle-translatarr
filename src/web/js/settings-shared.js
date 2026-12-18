@@ -63,13 +63,16 @@ export function saveButton(label, action) {
 export function ensureDraftShape() {
   const draft = state.settingsDraft;
   if (!draft) return null;
-  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: true, trackPreference: 'standard', sourceLangMode: 'tag', sourceLangLlmConfirm: false, sourceLangLlmPrompt: '' };
+  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: true, trackPreference: 'standard', sourceLangMode: 'tag', untaggedSubtitleMode: 'guess', sourceLangLlmConfirm: false, sourceLangLlmPrompt: '' };
   if (!Array.isArray(draft.languageProfile.sourceLanguages)) draft.languageProfile.sourceLanguages = [];
   if (!draft.languageProfile.trackPreference) {
     draft.languageProfile.trackPreference = draft.languageProfile.preferDialogue === false ? 'first' : 'standard';
   }
   if (!['tag', 'guess'].includes(draft.languageProfile.sourceLangMode)) {
     draft.languageProfile.sourceLangMode = 'tag';
+  }
+  if (!['guess', 'skip'].includes(draft.languageProfile.untaggedSubtitleMode)) {
+    draft.languageProfile.untaggedSubtitleMode = 'guess';
   }
   if (typeof draft.languageProfile.sourceLangLlmConfirm !== 'boolean') draft.languageProfile.sourceLangLlmConfirm = false;
   if (typeof draft.languageProfile.sourceLangLlmPrompt !== 'string') draft.languageProfile.sourceLangLlmPrompt = '';

@@ -38,6 +38,7 @@ const DEFAULTS = {
     preferDialogue: true,
     trackPreference: 'standard',
     sourceLangMode: 'tag',
+    untaggedSubtitleMode: 'guess',
     sourceLangLlmConfirm: false,
     sourceLangLlmPrompt: '',
   },
@@ -158,12 +159,14 @@ function normalizeLanguageProfile(value) {
   const sourceLangLlmPrompt = typeof source.sourceLangLlmPrompt === 'string'
     ? source.sourceLangLlmPrompt.replace(/\r\n?/g, '\n').trim().slice(0, 12000)
     : '';
+  const untaggedSubtitleMode = source.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess';
   return {
     targetLang,
     sourceLanguages: sources,
     preferDialogue: trackPreference !== 'first',
     trackPreference,
     sourceLangMode: normalizeSourceLangMode(source.sourceLangMode),
+    untaggedSubtitleMode,
     sourceLangLlmConfirm: source.sourceLangLlmConfirm === true,
     sourceLangLlmPrompt,
   };

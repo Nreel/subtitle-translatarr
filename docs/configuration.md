@@ -32,8 +32,12 @@ credentials; use **Settings → Account** or reset the data directory.
 - **Source languages** — ordered priority list used to auto-select a source subtitle track
   per file. Lower entries are fallbacks; if a higher-priority language only has
   non-dialogue (signs/songs/forced/commentary) tracks, selection falls back to the next
-  language before using those as a last resort. Empty list means only manually selected
-  tracks can be queued.
+  language before using those as a last resort. When no configured language matches, an
+  untagged subtitle track (missing/`und` language metadata, common in older and anime
+  releases) is handled by `untaggedSubtitleMode`: with `guess` (default) its language is
+  guessed from subtitle text and used for selection/target detection/translation; with
+  `skip` it is not auto-selected and the file reports no source-language subtitle track.
+  Empty list means only manually selected tracks can be queued.
 - **Subtitle track preference** (`languageProfile.trackPreference`, default `standard`) —
   decides among multiple tracks sharing the same source language:
   - `standard` — prefer normal dialogue; avoid SDH/HI when a standard dialogue track
@@ -55,6 +59,19 @@ credentials; use **Settings → Account** or reset the data directory.
     tag says otherwise.
   When the chosen source is unavailable (missing tag or inconclusive guess), the other
   is used as a fallback.
+- **Subtitle language not tagged** (`languageProfile.untaggedSubtitleMode`, default
+  `guess`) — behavior for embedded tracks and sidecars with no usable language metadata
+  (missing/`und` tag and no filename language token). `guess` runs app language
+  detection on subtitle text (even while `sourceLangMode` is `tag`); the detected
+  language participates in source-language priority matching and target-subtitle
+  detection, so a guessed non-target track can be queued and a guessed target track is
+  recognized as an existing target subtitle. If detection is inconclusive, the untagged
+  track stays an unknown-language fallback (LLM confirmation can identify it later if
+  enabled). `skip` ignores untagged tracks for automatic selection, leaving the file
+  with `selectionReason: "no-source-track"` and context/translation skip reason
+  `No source-language subtitle track available`. Manual track selection on a title page
+  still overrides this setting. In `guess` mode, untagged scans/probes sample a short
+  subtitle preview; in `skip` mode untagged text detection is skipped.
 - **Use LLM to confirm the guessed source language before translation**
   (`languageProfile.sourceLangLlmConfirm`, default `false`) — shown in **Settings →
   Language profile** only when **Source language sent to LLM** is `guess`. Off by
@@ -290,10 +307,21 @@ Test limited to once per 5 s per provider.
   `POST /api/queue/requeue` and the Queue page **Requeue items** honor the current mode
   and language profile. Automatic work also reacts to file updates/upgrades/redownloads
   and monitoring changes in both Sonarr and Radarr.
-  While a Sonarr/Radarr API connection is configured, monitored-state changes are also
-  detected periodically by syncing with both apps on `arr.checkIntervalSeconds` (the same
-  interval as Arr health checks; no extra setting; `0` disables). Each sync that changes
-  monitored state records a `monitor-sync` integration event.
+  Sonarr/Radarr webhook events cover adds, imports/upgrades, renames, and deletes; they
+  do **not** emit a webhook for a monitored/unmonitored-only toggle or a Season Pass.
+  While a Sonarr/Radarr API connection (URL + API key) is configured, the app therefore
+  also runs a full library sync on `arr.checkIntervalSeconds` (UI:
+  **Settings → Connections → Arr sync & availability check interval (seconds)**; the same
+  interval as Arr health probes, no extra setting; `0` disables both). Each periodic sync
+  pulls all series/movies and episode/movie file metadata from Sonarr/Radarr to pick up
+  newly added titles, monitored/unmonitored changes (including new monitored
+  series/seasons/episodes), file updates/renames/path changes, and upstream deletions;
+  it then prunes automatic work for newly ineligible files and queues/fast-scans newly
+  eligible files exactly like webhooks. Sync runs at the exact interval (no jitter),
+  single-flight, and never overlaps an in-flight startup/manual sync. Each source sync
+  that changes monitored state or gains/loses titles/files records a `monitor-sync`
+  integration event; unchanged polls record nothing. Without an API connection, only
+  webhook lifecycle events update monitored flags.
 - **Sonarr/Radarr/Bazarr API connections** — URL + API key used for library sync
   (Sonarr/Radarr) and Bazarr `scan-disk` notifications; keys are stored separately from
   webhook tokens.
@@ -302,18 +330,31 @@ Test limited to once per 5 s per provider.
 - **Path mappings** — `{ from, to }` prefix mappings applied to paths reported by the Arr
   stack. Longest matching `from` prefix wins; backslashes are normalized to `/`; mappings
   can map remote host paths to container paths (e.g. `/mnt/media/tv` → `/media`).
-- **Availability monitoring and tests** — each API connection card shows **Alive /
-  Unavailable / Not checked** health and a **Test** button that uses the typed (unsaved)
-  URL/API key or the saved connection when blank (`POST /api/arr/test`). Sonarr/Radarr
-  probe `GET /api/v3/system/status`; Bazarr probes `GET /api/series?start=0&length=1`.
-  Background checks use `arr.checkIntervalSeconds` (default `300`, `0` disables, clamped
-  `60–86400`) with the same anti-spam guards as metadata monitoring (single-flight,
-  sequential 150 ms gap, jitter, failure backoff up to 24 h, manual Test cooldown 5 s).
-  The same interval also schedules the periodic Sonarr/Radarr library monitor refresh
-  when a Sonarr/Radarr URL + API key is configured (`0` disables it; it does not run
-  without a configured connection). Startup sync, manual **Pull from Sonarr/Radarr**, and
-  the periodic refresh all prune automatic work for newly unmonitored items, auto-queue
-  newly eligible scanned files, and fast-scan newly eligible unscanned files first.
+- **Arr sync & availability check interval (seconds)** (`arr.checkIntervalSeconds`,
+  input `arr-check-interval`, saved by `arr-check-interval-save`) — one interval that
+  governs two background jobs for the configured Arr API connections:
+  1. **Availability monitoring and tests** — each API connection card shows **Alive /
+     Unavailable / Not checked** health and a **Test** button that uses the typed
+     (unsaved) URL/API key or the saved connection when blank
+     (`POST /api/arr/test`). Sonarr/Radarr probe `GET /api/v3/system/status`; Bazarr
+     probes `GET /api/series?start=0&length=1`. Background probes use the same anti-spam
+     guards as metadata monitoring (single-flight, sequential 150 ms gap, jitter,
+     failure backoff up to 24 h, manual Test cooldown 5 s).
+  2. **Periodic full Sonarr/Radarr library sync** — runs only when a Sonarr/Radarr URL
+     + API key are configured. It pulls all titles/files, newly added series/movies,
+     monitored/unmonitored changes (including Season Pass and new monitored
+     series/seasons/episodes), file updates/paths, and upstream deletions; it prunes
+     automatic work for newly unmonitored items and auto-queues newly eligible scanned
+     files (fast-scanning newly eligible unscanned files first). This is required because
+     Sonarr/Radarr do **not** emit webhooks for monitored-state-only changes or Season
+     Pass. Periodic sync runs at the exact interval (no jitter), single-flight, and
+     never overlaps startup/manual sync; each source sync that changes monitored state
+     or gains/removes titles/files records a `monitor-sync` integration event (unchanged
+     polls record nothing).
+  Default `300` seconds (5 min); values clamp to `60–86400`; `0` disables **both**
+  availability probes and periodic sync. Changing the interval restarts both schedules.
+  Startup sync, manual **Pull from Sonarr/Radarr**, and the periodic refresh all behave
+  identically; without an API connection only webhooks update monitored flags.
 - **Bazarr API test** — `POST /api/bazarr/test` also validates URL/key with
   `GET /api/series?start=0&length=1` and returns `{ ok, total, error }` (kept for
   compatibility).
@@ -337,6 +378,7 @@ Defaults (normalized on load/save):
     "preferDialogue": true,
     "trackPreference": "standard",
     "sourceLangMode": "tag",
+    "untaggedSubtitleMode": "guess",
     "sourceLangLlmConfirm": false,
     "sourceLangLlmPrompt": ""
   },
@@ -390,9 +432,11 @@ Normalization rules include:
 
 - Language codes uppercase; source languages de-duplicated and never equal to target;
   `languageProfile.sourceLangMode` allows `tag` (default) or `guess`, unknown/missing
-  values normalize to `tag`. `sourceLangLlmConfirm` defaults to `false` (only `true`
-  enables); `sourceLangLlmPrompt` is CRLF-normalized, trimmed, capped at 12,000 chars
-  and defaults to empty.
+  values normalize to `tag`. `languageProfile.untaggedSubtitleMode` allows `guess`
+  (default) or `skip`, unknown/missing values normalize to `guess`.
+  `sourceLangLlmConfirm` defaults to `false` (only `true` enables);
+  `sourceLangLlmPrompt` is CRLF-normalized, trimmed, capped at 12,000 chars and
+  defaults to empty.
 - Output format allowed `ass` or `srt`; preview lines clamped 0–100,000; status bar
   notification duration clamped 1–300 seconds (default 10); `statusBar.show` categories
   (`jobs`, `scans`, `status`, `webhooks`, `integrations`, `queue`, `notifications`) are
@@ -400,9 +444,12 @@ Normalization rules include:
 - Library monitor mode allowed `monitored`, `all`, or `none`; unknown/invalid values
   normalize to `monitored`.
 - Queue concurrency always 1; backend check interval clamped 5–300 seconds.
-- Availability check intervals (`metadata.checkIntervalSeconds` and
-  `arr.checkIntervalSeconds`) default to 300 seconds; `0` disables background checks;
-  positive values clamp to 60–86400 seconds.
+- Check intervals (`metadata.checkIntervalSeconds` and `arr.checkIntervalSeconds`,
+  UI **Arr sync & availability check interval (seconds)**) default to 300 seconds;
+  positive values clamp to 60–86400 seconds; `0` disables background checks. For
+  `arr.checkIntervalSeconds`, `0` disables both Arr availability probes and the periodic
+  full Sonarr/Radarr library sync (new titles, monitored/unmonitored state, file
+  updates/deletions, prune/queue eligible work).
 - Backends normalized/clamped per field; unknown fields ignored; existing API keys
   preserved when omitted from a settings update.
 - Context sampling temperature 0–1 (default 0.2); penalties −2…2; seed integer

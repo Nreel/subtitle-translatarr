@@ -234,6 +234,14 @@ function buildLanguageEntries(entries) {
       keywords: ['source', 'source language', 'language', 'llm', 'tag', 'guess', 'guessed', 'detection', 'detect', 'prompt', 'fallback', 'metadata', 'sidecar'],
       selector: idSelector('lp-source-lang-mode'),
     }),
+    makeEntry({
+      id: 'language.untaggedSubtitleMode',
+      section: 'language',
+      label: 'Subtitle language not tagged',
+      description: 'What to do when a subtitle track has no language metadata: guess it from subtitle text and queue it, or skip it as no source-language subtitle track.',
+      keywords: ['untagged', 'und', 'unknown', 'language', 'not detected', 'detect', 'guess', 'skip', 'fallback', 'source track', 'sidecar', 'embedded'],
+      selector: idSelector('lp-untagged-subtitle-mode'),
+    }),
   );
   const profile = state.settingsDraft && state.settingsDraft.languageProfile;
   if (profile && profile.sourceLangMode === 'guess') {
@@ -352,9 +360,9 @@ function buildConnectionsEntries(entries) {
   entries.push(makeEntry({
     id: 'connections.arrCheckInterval',
     section: 'connections',
-    label: 'Arr availability check interval (seconds)',
-    description: 'How often configured Sonarr/Radarr/Bazarr API connections are pinged in the background. 0 disables background checks.',
-    keywords: ['arr', 'sonarr', 'radarr', 'bazarr', 'availability', 'health', 'ping', 'interval', 'check', 'seconds'],
+    label: 'Arr sync & availability check interval (seconds)',
+    description: 'How often configured Sonarr/Radarr/Bazarr API connections are pinged for availability and, for Sonarr/Radarr, how often the full library is pulled to pick up newly added titles, monitored/unmonitored changes, file updates and removals, and queue newly eligible items. 0 disables both.',
+    keywords: ['arr', 'sonarr', 'radarr', 'bazarr', 'availability', 'health', 'ping', 'interval', 'check', 'seconds', 'sync', 'pull', 'monitor', 'monitored', 'unmonitored', 'library', 'series', 'episodes', 'season'],
     selector: idSelector('arr-check-interval'),
   }));
   const apiConnections = [

@@ -848,6 +848,7 @@ class App {
               );
             }
           }
+          const wasTitleEligible = oldTitle ? this.library.isTitleMonitored(oldTitle) : false;
           const saved = this.library.upsertTitle(title);
           if (!saved) continue;
           if (existed) summary.updated += 1;
@@ -855,6 +856,15 @@ class App {
           const files = Array.isArray(title.files) ? title.files : [];
           for (const fileMeta of files) {
             if (this.library.upsertFileMetadata(saved, fileMeta)) entry.files += 1;
+          }
+          const titleEligible = this.library.isTitleMonitored(saved);
+          const becameMonitored = Boolean(oldTitle) && titleEligible && !wasTitleEligible;
+          if (becameMonitored && saved.path) {
+            // A title that just became eligible may have been imported while
+            // unmonitored or have sidecars/tracks that changed since its last
+            // scan. Refresh the folder from disk so target subtitles present
+            // on disk are detected before queueing translations.
+            await this.library.scanTitleFolder(saved, { inspectDialogue: false });
           }
           if (!oldTitle || oldTitle.monitored !== saved.monitored) sourceChanged = true;
           const savedFiles = Object.values(saved.files || {});

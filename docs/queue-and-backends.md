@@ -331,9 +331,12 @@ Arr/Bazarr updates actively trim/adapt the queue:
   translation.
 - Sonarr/Radarr title delete → remove all title jobs (translation + context); file delete
   → remove file jobs; rename → remove old-path jobs and queue/retain based on new path.
-- Arr API sync/delete → remove titles missing upstream and their queued jobs; periodic
-  Sonarr/Radarr monitor refresh (on `arr.checkIntervalSeconds`, alongside startup sync and
-  manual **Pull from Sonarr/Radarr**) reacts to monitored-state changes just like webhooks.
+- Arr API sync/delete → remove titles missing upstream and their queued jobs; the
+  periodic full Sonarr/Radarr library sync (on `arr.checkIntervalSeconds`, UI **Arr sync
+  & availability check interval (seconds)**, alongside startup sync and manual **Pull
+  from Sonarr/Radarr**) pulls newly added titles, monitored/unmonitored changes
+  (including Season Pass, which Arr webhooks do not emit), and file updates/deletions,
+  then reacts to monitored-state changes just like webhooks.
 - Monitored flag changes or library monitor mode changes → automatic translation/auto
   context skip unmonitored files; active automatic translation jobs for unmonitored
   files are removed (`File is not monitored`) while manual jobs and `userQueued` bulk jobs

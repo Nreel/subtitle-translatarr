@@ -42,12 +42,14 @@ function isCancelledError(error, signal = null) {
 
 function trackLabel(track) {
   if (!track) return null;
-  const lang = track.language?.code || track.languageTag || 'und';
+  const guessCode = track.guess?.code || track.guess?.lmCode || null;
+  const lang = track.language?.code || track.languageTag || guessCode || 'und';
+  const guessed = !track.language?.code && guessCode ? ` (guessed)` : '';
   const source = track.source === 'sidecar'
     ? (track.fileName || 'sidecar')
     : `embedded #${track.ordinal ?? 0}${track.title ? ` (${track.title})` : ''}`;
   const format = track.format ? ` .${track.format}` : '';
-  return `${lang} — ${source}${format}`;
+  return `${lang}${guessed} — ${source}${format}`;
 }
 
 /** True when an error means the backend itself could not be reached / answered. */

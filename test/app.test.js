@@ -241,6 +241,159 @@ test('LLM source-language confirmation runs once per translation job and feeds t
   }
 });
 
+test('untagged subtitles queue via guessed language and use LLM confirmation before translation', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-untagged-guess-');
+  const { video } = await makeMultiSubtitleVideoFixture(dir, [
+    { format: 'srt', content: SRT_EN, language: 'und' },
+  ], tools);
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    detectedLanguage: { language: 'English', language_name: 'English' },
+  });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        sourceLangMode: 'guess',
+        untaggedSubtitleMode: 'guess',
+        sourceLangLlmConfirm: true,
+      },
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    const payload = sonarrDownloadPayload({
+      videoPath: video, seriesId: 21, tvdbId: 2121, title: 'Untagged Show',
+    });
+    payload.series.monitored = true;
+    payload.episodes[0].monitored = true;
+    await sendWebhook(app, 'sonarr', payload);
+
+    const title = app.state.titles['sonarr:2121'];
+    assert.ok(title);
+    const file = Object.values(title.files)[0];
+    assert.equal(file.scanned, true);
+    const track = file.tracks[0];
+    assert.equal(track.language, null, 'fixture embedded track has no language tag');
+    assert.equal(track.guess?.code, 'EN', 'app language detection guesses the untagged track from text');
+    assert.equal(file.selectedTrackId, track.id);
+    assert.equal(file.selectionReason, null);
+    assert.equal(app.state.queue.filter((job) => job.type === 'translate').length, 1);
+
+    const finished = await waitForJob(app, (job) => job.type === 'translate' && job.state === 'done', 25_000);
+    assert.ok(finished.trackId);
+    const languageRequests = mock.requests.filter((request) => request.languageRequest);
+    assert.equal(languageRequests.length, 1, 'LLM source-language confirmation runs for the untagged track');
+    assert.equal(languageRequests[0].trackTag, null, 'confirmation is told the track has no metadata tag');
+    const translationRequests = mock.requests.filter((request) => !request.languageRequest && !request.contextRequest);
+    assert.ok(translationRequests.length > 0);
+    assert.ok(translationRequests.every((request) => /from English to Russian/.test(request.system)),
+      'confirmed language is used in translation prompts');
+    assert.equal(fs.existsSync(path.join(dir, 'multi-video.ru.ass')), true);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('untaggedSubtitleMode skip does not auto-queue untagged tracks and reports no source track', async () => {
+  const dir = tempDir('translatarr-app-untagged-skip-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  const mediaPath = media.replace(/\\/g, '/');
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        sourceLangMode: 'guess',
+        untaggedSubtitleMode: 'skip',
+      },
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const now = new Date().toISOString();
+    const title = {
+      id: 'sonarr:505',
+      source: 'sonarr',
+      kind: 'series',
+      title: 'Untagged Show',
+      monitored: true,
+      path: dir.replace(/\\/g, '/'),
+      contexts: {},
+      updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1',
+          path: mediaPath,
+          relativePath: 'Season1/e1.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          exists: true,
+          scanned: true,
+          hasTargetSub: false,
+          monitored: true,
+          manualTrackId: null,
+          selectedTrackId: null,
+          selectedSource: null,
+          selectionReason: null,
+          tracks: [{
+            id: 'und',
+            translatable: true,
+            language: null,
+            languageTag: null,
+            guess: { code: 'EN', name: 'English' },
+            dialogue: true,
+            source: 'embedded',
+            format: 'ass',
+            order: 0,
+          }],
+        },
+      },
+    };
+    app.state.titles[title.id] = title;
+    const contextJob = app.queue.enqueueContext({
+      titleId: title.id,
+      titleName: title.title,
+      kind: 'series',
+      seasonNumber: 1,
+      seasonLabel: 'Season 1',
+    });
+    app.library.evaluateTitle(title, {
+      kick: false,
+      autoQueue: true,
+      autoContextQueue: true,
+    });
+    const file = Object.values(title.files)[0];
+    assert.equal(file.selectedTrackId, null);
+    assert.equal(file.selectionReason, 'no-source-track');
+    assert.equal(app.state.queue.some((job) => job.type === 'translate'), false);
+    const skipped = app.state.history.find((entry) => entry.id === contextJob.job.id);
+    assert.equal(skipped.state, 'skipped');
+    assert.equal(skipped.reason, 'No source-language subtitle track available');
+
+    await app.updateSettings({ languageProfile: { untaggedSubtitleMode: 'guess' } });
+    app.library.evaluateTitle(title, {
+      kick: false,
+      autoQueue: true,
+      autoContextQueue: true,
+    });
+    const selected = Object.values(title.files)[0];
+    assert.equal(selected.selectedTrackId, 'und');
+    assert.equal(selected.selectionReason, null);
+    assert.equal(app.state.queue.filter((job) => job.type === 'translate').length, 1,
+      'switching to guess queues the untagged track using the detected language');
+  } finally {
+    await app.stop();
+  }
+});
+
 test('LLM source-language confirmation fallback is recorded as an error in history', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-llm-lang-fallback-');
   const { video } = await makeVideoFixtures(dir);
@@ -1828,6 +1981,216 @@ test('syncArr queues translation and auto context for newly monitored scanned fi
   } finally {
     await new Promise((resolve) => arrServer.close(resolve));
     await app.stop();
+  }
+});
+
+test('syncArr rescans a newly monitored title, uses untagged tracks, and skips files with target subtitles found on disk', async () => {
+  const dir = tempDir('translatarr-sync-monitored-rescan-');
+  const app = makeApp(dir);
+  const media1 = path.join(dir, 'e1.mkv');
+  const media2 = path.join(dir, 'e2.mkv');
+  fs.writeFileSync(media1, 'media');
+  fs.writeFileSync(media2, 'media');
+  const mediaPath1 = media1.replace(/\\/g, '/');
+  const mediaPath2 = media2.replace(/\\/g, '/');
+  const arrServer = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/api/v3/series') {
+      response.end(JSON.stringify([{ id: 6, title: 'Show', tvdbId: 101, path: dir, monitored: true }]));
+    } else if (url.pathname === '/api/v3/episodefile') {
+      response.end(JSON.stringify([
+        { id: 70, seasonNumber: 1, relativePath: path.basename(media1), path: mediaPath1, size: 5 },
+        { id: 71, seasonNumber: 1, relativePath: path.basename(media2), path: mediaPath2, size: 5 },
+      ]));
+    } else if (url.pathname === '/api/v3/episode') {
+      response.end(JSON.stringify([
+        { episodeFileId: 70, seasonNumber: 1, episodeNumber: 1, title: 'One', monitored: true },
+        { episodeFileId: 71, seasonNumber: 1, episodeNumber: 2, title: 'Two', monitored: true },
+      ]));
+    } else {
+      response.end(JSON.stringify([]));
+    }
+  });
+  await new Promise((resolve) => arrServer.listen(0, '127.0.0.1', resolve));
+  const arrUrl = `http://127.0.0.1:${arrServer.address().port}`;
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+      arr: { checkIntervalSeconds: 0, sonarr: { url: arrUrl, apiKey: 'sonarr-key' } },
+    }));
+    const now = new Date().toISOString();
+    const oldTrack = { id: 'old', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass' };
+    app.state.titles['sonarr:101'] = {
+      id: 'sonarr:101', source: 'sonarr', kind: 'series', title: 'Show', monitored: false,
+      path: dir.replace(/\\/g, '/'), contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: mediaPath1, arrFileId: 70, exists: true, scanned: true, hasTargetSub: false,
+          monitored: false, manualTrackId: null, selectedTrackId: 'old', selectedSource: 'auto',
+          selectionReason: null, tracks: [oldTrack],
+        },
+        f2: {
+          id: 'f2', path: mediaPath2, arrFileId: 71, exists: true, scanned: true, hasTargetSub: false,
+          monitored: false, manualTrackId: null, selectedTrackId: 'old', selectedSource: 'auto',
+          selectionReason: null, tracks: [oldTrack],
+        },
+      },
+    };
+    const scanCalls = [];
+    app.library.scanTitleFolder = async function stubRescan(title, options) {
+      scanCalls.push(options);
+      const files = Object.values(title.files);
+      files[0].tracks = [{
+        id: 'und', translatable: true, language: null, languageTag: null,
+        dialogue: null, source: 'embedded', format: 'ass', order: 0,
+      }];
+      files[0].hasTargetSub = false;
+      files[0].scanned = true;
+      files[1].tracks = [{
+        id: 'ru', translatable: true, language: { code: 'RU' },
+        dialogue: true, source: 'sidecar', format: 'srt', order: 1,
+      }];
+      files[1].hasTargetSub = true;
+      files[1].scanned = true;
+      return files.length;
+    };
+
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.equal(result.ok, true);
+    assert.equal(scanCalls.length, 1, 'newly monitored title folder is rescanned once');
+    assert.equal(scanCalls[0]?.inspectDialogue, false, 'monitor rescan uses the fast probe path');
+    const translateJobs = app.state.queue.filter((job) => job.type === 'translate');
+    assert.equal(translateJobs.length, 1, 'only the file without a target subtitle is queued');
+    assert.equal(translateJobs[0].filePath, mediaPath1);
+    assert.equal(translateJobs[0].trackId, 'und');
+    const contextJobs = app.state.queue.filter((job) => job.type === 'context');
+    assert.equal(contextJobs.length, 1);
+    assert.equal(contextJobs[0].seasonNumber, 1);
+    const monitorEvent = app.state.events.find((event) => (
+      event.kind === 'integration' && event.source === 'sonarr' && event.eventType === 'monitor-sync'
+    ));
+    assert.equal(monitorEvent.summary, 'Sonarr monitor sync — 2 newly monitored, 0 unmonitored, queued 1 translation(s)');
+  } finally {
+    await new Promise((resolve) => arrServer.close(resolve));
+    await app.stop();
+  }
+});
+
+test('webhook monitoring toggle rescans disk, queues untagged tracks, and prunes on unmonitor', async () => {
+  const dir = tempDir('translatarr-webhook-monitor-rescan-');
+  const app = makeApp(dir);
+  const media = path.join(dir, 'e1.mkv');
+  fs.writeFileSync(media, 'media');
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [],
+    }));
+    const scanCalls = [];
+    app.library.scanTitleFolder = async function stubRescan(title, options) {
+      scanCalls.push(options);
+      const file = Object.values(title.files)[0];
+      file.tracks = [{
+        id: 'und', translatable: true, language: null, languageTag: null,
+        dialogue: null, source: 'embedded', format: 'ass', order: 0,
+      }];
+      file.hasTargetSub = false;
+      file.scanned = true;
+      return 1;
+    };
+    const payload = sonarrDownloadPayload({
+      videoPath: media,
+      seriesId: 8,
+      tvdbId: 808,
+      title: 'GTO',
+    });
+    payload.series.monitored = false;
+    payload.episodes[0].monitored = false;
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(app.state.queue.length, 0, 'unmonitored webhook queues nothing');
+    assert.equal(scanCalls.length, 0, 'unmonitored title is not folder-scanned');
+
+    payload.series.monitored = true;
+    payload.episodes[0].monitored = true;
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(scanCalls.length, 1, 'becoming monitored rescans the title folder on disk');
+    assert.equal(scanCalls[0]?.inspectDialogue, false);
+    assert.equal(app.state.queue.filter((job) => job.type === 'translate').length, 1);
+    assert.equal(app.state.queue.filter((job) => job.type === 'context').length, 1);
+
+    payload.series.monitored = false;
+    payload.episodes[0].monitored = false;
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(app.state.queue.length, 0, 'unmonitoring webhook prunes automatic translation and context jobs');
+    const contextHistory = app.state.history.find((entry) => entry.type === 'context');
+    assert.equal(contextHistory.state, 'skipped');
+    assert.equal(contextHistory.reason, 'File is not monitored');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('unmonitoring while an automatic translation is queued or running cancels it and writes no subtitle', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-unmonitor-running-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({
+    catalogue: false,
+    chatDelayMs: 500,
+    models: [{ id: 'translate-gemma-4-sub-e4b', loaded: true, contextLength: 8192 }],
+  });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'monitored' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Slow', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b' }],
+    }));
+    const payload = sonarrDownloadPayload({ videoPath: video, seriesId: 12, tvdbId: 1212, title: 'Monitor Show' });
+    payload.series.monitored = true;
+    payload.episodes[0].monitored = true;
+    await sendWebhook(app, 'sonarr', payload);
+    const running = await app.waitFor(() => {
+      const job = app.state.queue.find((entry) => entry.type === 'translate');
+      if (!job) return false;
+      return job.state === 'running' && job.progress.phase === 'translating';
+    }, { timeoutMs: 15_000 });
+    assert.equal(running, true, 'automatic translation started');
+    const job = app.state.queue.find((entry) => entry.type === 'translate');
+    const file = Object.values(app.state.titles['sonarr:1212'].files)[0];
+
+    payload.series.monitored = false;
+    payload.episodes[0].monitored = false;
+    await sendWebhook(app, 'sonarr', payload);
+    const finished = await waitForJob(app, (entry) => entry.id === job.id, 15_000);
+    assert.equal(finished.state, 'skipped', 'running automatic translation is cancelled by unmonitor');
+    assert.equal(finished.reason, 'File is not monitored');
+    assert.equal(app.state.queue.length, 0, 'queue is empty after unmonitor cancels running work');
+    assert.equal(fs.existsSync(path.join(dir, `${path.parse(video).name}.ru.ass`)), false, 'no subtitle output is written');
+
+    // Re-monitor and leave the backend unavailable so the job stays queued; unmonitor must remove it too.
+    await app.updateSettings({
+      backends: [{ name: 'Offline', baseUrl: await closedBackendUrl() }],
+    });
+    payload.series.monitored = true;
+    payload.episodes[0].monitored = true;
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(await app.waitFor(() => app.state.queue.length === 1, { timeoutMs: 5000 }), true);
+    const queuedId = app.state.queue[0].id;
+    payload.series.monitored = false;
+    payload.episodes[0].monitored = false;
+    await sendWebhook(app, 'sonarr', payload);
+    assert.equal(app.state.queue.length, 0, 'queued automatic translation is removed by unmonitor');
+    const queuedFinished = app.state.history.find((entry) => entry.id === queuedId);
+    assert.equal(queuedFinished.state, 'skipped');
+    assert.equal(queuedFinished.reason, 'File is not monitored');
+    assert.equal(Object.values(app.state.titles['sonarr:1212'].files)[0].id, file.id);
+  } finally {
+    await app.stop();
+    await mock.close();
   }
 });
 

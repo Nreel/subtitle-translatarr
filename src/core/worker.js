@@ -553,7 +553,11 @@ class Worker {
       await this.library.reprobeFile(file);
       return { present: true, outputPath: validSidecar || file.path, source: 'sidecar' };
     }
-    if (hasTargetSubtitle(file.tracks, targetLang)) {
+    const languageProfile = this.settings.getLanguageProfile();
+    if (hasTargetSubtitle(file.tracks, targetLang, {
+      sourceLangMode: languageProfile.sourceLangMode,
+      untaggedSubtitleMode: languageProfile.untaggedSubtitleMode,
+    })) {
       return { present: true, outputPath: file.path, source: 'embedded' };
     }
     return { present: false, outputPath: null, source: null };

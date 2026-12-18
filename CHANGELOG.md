@@ -2,6 +2,41 @@
 
 Versions follow semver.
 
+## 2.9.0
+
+- **Untagged subtitle language detection policy** — new
+  `languageProfile.untaggedSubtitleMode` (`guess` default, `skip`; Settings → Language
+  profile → **Subtitle language not tagged**). In `guess` mode, probing samples untagged
+  embedded/sidecar subtitle text (even during fast probes) and stores the app-detected
+  language (`track.guess`); that guess drives source-track selection, target-subtitle
+  detection, translation/context source language, and the LLM source-language
+  confirmation request. Untagged tracks whose guessed language matches the target count
+  as an existing target subtitle; tracks without a confident guess still fall back to
+  selection so LLM confirmation can identify the source language. `skip` ignores
+  untagged tracks and reports `No source-language subtitle track available`; manual
+  track selection still overrides. Title/track views show guessed languages with a
+  `(guessed)` marker.
+- **Accurate skip and selection reporting** — automatic context pruning now reports the
+  actual season reason (`File is not monitored`, `Target-language subtitle is already
+  present`, `No source-language subtitle track available`, `No target language
+  configured`, `Media file is missing on disk`, or `No files need translation`) instead
+  of always claiming a target subtitle is present; file selection reasons are shown as
+  human-readable labels in the title file list.
+- **Monitored-transition rescan and probe resilience** — when a title becomes monitored
+  during Arr API sync or a webhook, its folder is rescanned from disk before queueing so
+  existing target sidecars and newly added untagged tracks are detected first; transient
+  probe failures preserve previously stored tracks when the media file is unchanged.
+- **Arr sync documentation and setting label** — Settings → Connections now labels
+  `arr.checkIntervalSeconds` as **Arr sync & availability check interval (seconds)** and
+  documents that it drives both Arr availability probes and the periodic full
+  Sonarr/Radarr library sync (new titles, monitored/unmonitored toggles, Season Pass,
+  file updates/deletions, prune/queue eligibility). README and docs explain that
+  Sonarr/Radarr do not emit webhooks for monitored-state-only changes or Season Pass,
+  and describe startup, manual Pull, and periodic API sync behavior.
+- **Tests** — added integration/unit coverage for untagged guessing with LLM
+  confirmation, `skip` mode, newly monitored rescan during sync/webhook, unmonitor
+  cancellation, language-profile normalization/UI, and embedded/sidecar probe guessing.
+
 ## 2.8.0
 
 - **Source language sent to LLM: tag or app guess** — new

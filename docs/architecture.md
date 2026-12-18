@@ -10,6 +10,7 @@ subtitle stream probing/extraction and container muxing (though output is always
 ```mermaid
 flowchart LR
   Arr[Sonarr / Radarr / Bazarr] -->|webhooks| HTTP[HTTP server]
+  App -->|API sync: startup / pull / periodic interval| Arr
   Browser[Browser UI] -->|JSON API / polling| HTTP
   HTTP --> App[App composition root]
   App --> Webhooks[WebhookService]
@@ -61,8 +62,13 @@ Startup:
 4. Evaluate every known title against the current language profile (recompute target-sub
    detection, track selection, and queue adaptation).
 5. Kick the worker.
-6. If Sonarr/Radarr API connections are configured, run a startup library sync; otherwise
-   schedule a background fast scan of unscanned files.
+6. If Sonarr/Radarr API connections are configured, run a startup library sync and start
+   the periodic full-library sync timer on `arr.checkIntervalSeconds` (same interval as
+   Arr availability probes; `0` disables both; sync runs single-flight, availability
+   probes have jitter/backoff); otherwise schedule a background fast scan of unscanned
+   files. The periodic sync is required for monitored-state-only changes and Season Pass
+   because Sonarr/Radarr emit no webhook for them; it also pulls newly added titles/files
+   and upstream deletions.
 
 Shutdown (`SIGINT`/`SIGTERM`): aborts the active job and file scan, waits up to ~2 seconds
 for already-accepted webhook events to finish, and persists state. Running jobs are left

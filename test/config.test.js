@@ -30,6 +30,7 @@ test('first load seeds credentials, tokens and defaults', () => {
   assert.equal(snapshot.languageProfile.preferDialogue, true);
   assert.equal(snapshot.languageProfile.trackPreference, 'standard');
   assert.equal(snapshot.languageProfile.sourceLangMode, 'tag');
+  assert.equal(snapshot.languageProfile.untaggedSubtitleMode, 'guess');
   assert.equal(snapshot.languageProfile.sourceLangLlmConfirm, false);
   assert.equal(snapshot.languageProfile.sourceLangLlmPrompt, '');
   assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{tag\}\}/);
@@ -115,6 +116,19 @@ test('language profile sourceLangMode accepts guess and normalizes invalid value
 
   store.save({ languageProfile: { sourceLangMode: 'tag' } });
   assert.equal(store.getLanguageProfile().sourceLangMode, 'tag');
+});
+
+test('language profile untaggedSubtitleMode accepts skip and normalizes invalid values to guess', () => {
+  const { store } = tmpStore();
+  store.save({ languageProfile: { untaggedSubtitleMode: 'skip' } });
+  assert.equal(store.getLanguageProfile().untaggedSubtitleMode, 'skip');
+  assert.equal(store.snapshot().languageProfile.untaggedSubtitleMode, 'skip');
+
+  store.save({ languageProfile: { untaggedSubtitleMode: 'bogus' } });
+  assert.equal(store.getLanguageProfile().untaggedSubtitleMode, 'guess');
+
+  store.save({ languageProfile: { untaggedSubtitleMode: 'guess' } });
+  assert.equal(store.getLanguageProfile().untaggedSubtitleMode, 'guess');
 });
 
 test('language profile LLM confirmation fields default off and round-trip prompt', () => {

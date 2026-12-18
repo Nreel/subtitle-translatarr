@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const { isVideoFile, probeSubtitles, extractStream } = require('./ffmpeg');
-const { fromTag, variantFromTitle, detectLanguage } = require('./lang');
+const { fromTag, variantFromTitle, detectLanguage, toSourceCode } = require('./lang');
 const { isSidecarOf, sidecarLanguageToken } = require('./naming');
 const subtitle = require('./subtitle');
 const { normalizeSourceLanguages, normalizeTrackPreference, languageProfileKey } = require('./language-profile');
@@ -153,7 +153,7 @@ async function extractAssText(track, tools, signal, cacheDir = null) {
  * Throws when the video itself is missing or unreadable; unreadable sidecars
  * and dialogue extraction failures are ignored.
  */
-async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialogue = true } = {}) {
+async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialogue = true, guessUntaggedLanguage = false } = {}) {
   if (signal?.aborted) throw createCancelledError();
   const stat = fs.statSync(videoPath);
   const fileName = path.basename(videoPath);
@@ -254,17 +254,43 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
     track.commentary = Boolean(track.commentary || flags.commentary);
     track.sdh = Boolean(flags.sdh);
     track.dialogue = (track.forced || track.commentary) ? false : classifyDialogueHints(track);
-    if (track.dialogue !== null) continue;
-    if (!inspectDialogue) continue;
-    if (track.format !== 'ass' || !track.translatable) continue;
+    let extractedText = null;
+    if (track.dialogue === null && inspectDialogue && track.format === 'ass' && track.translatable) {
+      try {
+        extractedText = await extractAssText(track, tools, signal, cacheDir);
+        if (extractedText !== null) track.dialogue = detectAssDialogue(extractedText);
+      } catch (error) {
+        if (isCancelledError(error, signal)) throw error;
+        // Dialogue detection is best effort; keep null on parse/extract failure.
+      }
+      if (track.dialogue === undefined) track.dialogue = null;
+    }
+    if (!guessUntaggedLanguage || !track.translatable || track.language?.code) continue;
+    let guessText = extractedText;
     try {
-      const text = await extractAssText(track, tools, signal, cacheDir);
-      if (text !== null) track.dialogue = detectAssDialogue(text);
+      if (guessText === null) {
+        if (track.source === 'sidecar') {
+          guessText = fs.readFileSync(track.path, 'utf8');
+        } else if (track.videoPath && tools?.ffmpeg && track.format) {
+          const streamed = await streamEmbeddedPreview(track.videoPath, track, tools, {
+            maxCues: 10,
+            timeoutMs: 10_000,
+            signal,
+          });
+          guessText = streamed.text || null;
+        }
+      }
+      if (guessText && guessText.trim()) {
+        const format = track.format === 'ass' || track.format === 'ssa'
+          ? 'ass'
+          : (track.format === 'vtt' ? 'vtt' : 'srt');
+        const parsed = subtitle.parse(guessText, format);
+        track.guess = detectLanguage(subtitle.preview(parsed, 12)) || null;
+      }
     } catch (error) {
       if (isCancelledError(error, signal)) throw error;
-      // Dialogue detection is best effort; keep null on parse/extract failure.
+      // Language guessing is best effort; selection still falls back to untagged matching.
     }
-    if (track.dialogue === undefined) track.dialogue = null;
   }
 
   if (signal?.aborted) throw createCancelledError();
@@ -278,12 +304,33 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
   };
 }
 
+/** App-detected subtitle language stored on a track, or null. */
+function trackGuessCode(track) {
+  const guess = track?.guess;
+  const raw = guess && typeof guess === 'object' ? (guess.code || guess.lmCode) : null;
+  return raw ? toSourceCode(raw) : null;
+}
+
+/**
+ * Effective language code for selection/target checks. In guess mode content
+ * detection wins over metadata; otherwise the metadata tag wins and a guessed
+ * language is used only when the tag is missing (matching resolveSourceLanguage).
+ */
+function trackLanguageCode(track, sourceLangMode = 'tag', { untaggedSubtitleMode = 'guess' } = {}) {
+  const hasTag = Boolean(track?.language?.code);
+  if (!hasTag && untaggedSubtitleMode === 'skip') return null;
+  const tagCode = hasTag ? toSourceCode(track.language.code) : null;
+  const guessCode = trackGuessCode(track);
+  if (sourceLangMode === 'guess') return guessCode || tagCode;
+  return tagCode || guessCode;
+}
+
 /** True when any track (including untranslatable ones) is already in targetLang. */
-function hasTargetSubtitle(tracks, targetLang) {
+function hasTargetSubtitle(tracks, targetLang, { sourceLangMode = 'tag', untaggedSubtitleMode = 'guess' } = {}) {
   const key = languageProfileKey(String(targetLang ?? '').trim());
   if (!key || !Array.isArray(tracks)) return false;
   return tracks.some((track) => {
-    const code = track?.language?.code;
+    const code = trackLanguageCode(track, sourceLangMode, { untaggedSubtitleMode });
     return Boolean(code) && languageProfileKey(code) === key;
   });
 }
@@ -307,35 +354,21 @@ function selectSourceTrack(tracks, profile = {}) {
   if (!targetKey) {
     return { action: 'skip', reason: 'no-target-language', targetPresent: false, track: null, sourceLang: null };
   }
-  if (hasTargetSubtitle(list, targetLang)) {
+  const sourceLangMode = profile?.sourceLangMode === 'guess' ? 'guess' : 'tag';
+  const untaggedSubtitleMode = profile?.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess';
+  if (hasTargetSubtitle(list, targetLang, { sourceLangMode, untaggedSubtitleMode })) {
     return { action: 'skip', reason: 'target-subtitle-present', targetPresent: true, track: null, sourceLang: null };
   }
 
   const priority = normalizeSourceLanguages(profile?.sourceLanguages);
+  if (priority.length === 0) {
+    return { action: 'skip', reason: 'no-source-track', targetPresent: false, track: null, sourceLang: null };
+  }
   const preference = normalizeTrackPreference(profile?.trackPreference, profile?.preferDialogue !== false);
   const isSdh = (track) => track.sdh === true;
-  let nonDialogueFallback = null;
-
-  for (const wanted of priority) {
-    const key = languageProfileKey(wanted);
-    const matches = list.filter((track) => {
-      if (!track || track.translatable === false) return false;
-      const code = track.language?.code;
-      return Boolean(code) && languageProfileKey(code) === key;
-    });
-    if (matches.length === 0) continue;
-
-    const candidates = matches.map((entry) => entry.id);
-    if (preference === 'first') {
-      return {
-        action: 'translate',
-        track: sortByOrder(matches)[0],
-        sourceLang: wanted,
-        targetPresent: false,
-        candidates,
-      };
-    }
-
+  const pickByPreference = (matches) => {
+    if (matches.length === 0) return null;
+    if (preference === 'first') return sortByOrder(matches)[0];
     const dialogue = matches.filter((track) => track.dialogue === true);
     const unknown = matches.filter((track) => track.dialogue === null || track.dialogue === undefined);
     let pool = [];
@@ -358,11 +391,25 @@ function selectSourceTrack(tracks, profile = {}) {
         else if (unknown.length > 0) pool = unknown;
       }
     }
+    return pool.length > 0 ? sortByOrder(pool)[0] : null;
+  };
+  let nonDialogueFallback = null;
 
-    if (pool.length > 0) {
+  for (const wanted of priority) {
+    const key = languageProfileKey(wanted);
+    const matches = list.filter((track) => {
+      if (!track || track.translatable === false) return false;
+      const code = trackLanguageCode(track, sourceLangMode, { untaggedSubtitleMode });
+      return Boolean(code) && languageProfileKey(code) === key;
+    });
+    if (matches.length === 0) continue;
+
+    const candidates = matches.map((entry) => entry.id);
+    const picked = pickByPreference(matches);
+    if (picked) {
       return {
         action: 'translate',
-        track: sortByOrder(pool)[0],
+        track: picked,
         sourceLang: wanted,
         targetPresent: false,
         candidates,
@@ -376,6 +423,39 @@ function selectSourceTrack(tracks, profile = {}) {
         action: 'translate',
         track: sortByOrder(matches)[0],
         sourceLang: wanted,
+        targetPresent: false,
+        candidates,
+      };
+    }
+  }
+
+  // Untagged tracks (common in older/anime releases and sidecars without a
+  // language suffix) cannot match a configured language via metadata. Use them
+  // as a fallback when priority list is non-empty and no tagged language
+  // matched; in guess mode the detected language already participated above.
+  const untagged = untaggedSubtitleMode === 'skip'
+    ? []
+    : list.filter((track) => (
+      track && track.translatable !== false && !track.language?.code
+    ));
+  if (untagged.length > 0) {
+    const candidates = untagged.map((entry) => entry.id);
+    const picked = pickByPreference(untagged);
+    if (picked) {
+      return {
+        action: 'translate',
+        track: picked,
+        sourceLang: trackGuessCode(picked),
+        targetPresent: false,
+        candidates,
+      };
+    }
+    if (!nonDialogueFallback) {
+      const first = sortByOrder(untagged)[0];
+      return {
+        action: 'translate',
+        track: first,
+        sourceLang: trackGuessCode(first),
         targetPresent: false,
         candidates,
       };
@@ -700,6 +780,7 @@ module.exports = {
   probeVideoFile,
   selectSourceTrack,
   hasTargetSubtitle,
+  trackLanguageCode,
   episodeLabel,
   findVideoFiles,
   TrackLoader,

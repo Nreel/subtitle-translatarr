@@ -7,6 +7,14 @@ import { truncatedText } from '../text-popup.js';
 // Inline track previews survive polling re-renders of the files section.
 const previewRows = new Map();
 
+const SELECTION_REASON_LABELS = {
+  'target-subtitle-present': 'Target-language subtitle present',
+  'no-source-track': 'No source-language subtitle track available',
+  'no-target-language': 'No target language configured',
+  'not-scanned': 'Not scanned yet',
+  'file-missing': 'Media file missing on disk',
+};
+
 export function chosenTrackFor(file, selections) {
   const chosen = selections[file.id];
   if (!chosen) return null;
@@ -160,7 +168,7 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     }
     for (const target of targetTracks) {
       targetRow.appendChild(badge(
-        `${target.languageCode || '?'} · ${target.source || 'track'} · ${target.fileName || ''}`.trim(),
+        `${target.languageCode || '?'}${target.languageGuessed ? ' (guessed)' : ''} · ${target.source || 'track'} · ${target.fileName || ''}`.trim(),
         'badge-success'));
     }
     if (file.selectedSource) {
@@ -168,7 +176,10 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
         file.selectedSource === 'auto' ? 'auto-selected' : 'manual selection',
         file.selectedSource === 'auto' ? 'badge-info' : 'badge-accent'));
     }
-    if (file.selectionReason && scanned) targetRow.appendChild(h('span', { class: 'small muted' }, file.selectionReason));
+    if (file.selectionReason && scanned) {
+      targetRow.appendChild(h('span', { class: 'small muted' },
+        SELECTION_REASON_LABELS[file.selectionReason] || file.selectionReason));
+    }
 
     fileCard.appendChild(h('div', { class: 'file-head' },
       h('div', { class: 'file-title' },
@@ -307,8 +318,10 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
           selectCell,
           h('td', null, h('div', { class: 'cell-stack' },
             h('span', null, track.languageCode || '—'),
-            track.languageRawTag && track.languageRawTag !== track.languageCode
-              ? h('span', { class: 'sub mono' }, track.languageRawTag) : null)),
+            track.languageGuessed
+              ? h('span', { class: 'sub' }, 'guessed')
+              : (track.languageRawTag && track.languageRawTag !== track.languageCode
+                ? h('span', { class: 'sub mono' }, track.languageRawTag) : null))),
           h('td', { class: 'nowrap' }, badge(track.kind || 'track',
             track.kind === 'embedded' ? 'badge-info' : (track.kind === 'sidecar' ? 'badge-muted' : 'badge-warning'))),
           h('td', { class: 'nowrap' }, track.format || '—'),

@@ -8,15 +8,21 @@ video file.
 
 ## What it does
 
-- **Webhook-driven processing** — Sonarr and Radarr events (add/import/upgrade/rename/delete/monitor/unmonitor)
-  trigger work without a manual folder scan. Bazarr notifications are optional.
+- **Webhook-driven processing** — Sonarr and Radarr lifecycle events (add/import/upgrade/rename/delete)
+  trigger work without a manual folder scan. Sonarr/Radarr do not send webhooks for
+  monitored/unmonitored-only changes or Season Pass; configure the optional API connection
+  so periodic Arr sync picks those up. Bazarr notifications are optional.
 - **Full library title + file list** — optional Sonarr/Radarr API connections list all
   series and movies with posters, search, kind filters and sorting, including each title's
-  episode/movie file entries from the arr APIs. A manual **Pull from Sonarr/Radarr** button
-  refreshes titles and files (and startup sync keeps them updated). Imported files are
-  listed immediately as **Not scanned yet**; subtitle tracks/sidecars are probed by
-  **Rescan title** or by webhook events, which keeps large libraries from being probed or
-  queued all at once.
+  episode/movie file entries from the arr APIs. Startup sync, manual **Pull from
+  Sonarr/Radarr**, and periodic sync on **Settings → Connections → Arr sync &
+  availability check interval (seconds)** refresh titles, files, monitored flags, file
+  updates/deletions, and newly monitored/eligible work. Sonarr/Radarr do not webhook
+  monitored-state-only changes (monitored/unmonitored toggles or Season Pass), so the
+  periodic API sync is what picks those up automatically. Imported files are listed
+  immediately as **Not scanned yet**; subtitle tracks/sidecars are probed by **Rescan
+  title** or by webhook events, which keeps large libraries from being probed or queued
+  all at once.
 - **Subtitle detection** — ffprobe reads embedded subtitle streams and sibling sidecar
   files. A target-language subtitle that already exists is left alone.
 - **OpenAI-compatible backends** — configure an ordered priority list of OpenAI-compatible
@@ -220,7 +226,10 @@ require API keys.
 
 - Copy webhook URLs and tokens for Sonarr/Radarr (and optionally Bazarr).
 - Optionally add Sonarr/Radarr **API connections** (URL + API key from Settings → General →
-  Security) for the **Pull from Sonarr/Radarr** button and startup title sync.
+  Security) for the **Pull from Sonarr/Radarr** button, startup title sync, and periodic
+  full-library sync on **Settings → Connections → Arr sync & availability check interval
+  (seconds)**. Recommended if you want monitored/unmonitored toggles and Season Pass
+  changes picked up automatically, because Arr webhooks do not emit events for those.
 - Configure path mappings between what Sonarr/Radarr report and the paths mounted in this
   container.
 - Choose the **Library monitor mode** (monitored-only default, all items, or manual-only)
@@ -259,6 +268,17 @@ URL), shown separately under **Settings → Connections**. These webhook tokens 
 are **not** Sonarr/Radarr/Bazarr API keys. Use **Regenerate** next to a token to replace it on
 demand; the old URL stops working immediately, so update that source's webhook URL afterward.
 Sonarr/Radarr/Bazarr API keys are configured separately in the API connection cards.
+
+**Webhooks vs API sync:** Sonarr and Radarr webhooks cover only the lifecycle events
+listed below. They do **not** fire when you only toggle monitored/unmonitored on a series,
+season, or episode, or when you run a Season Pass. Those changes are picked up by the
+Sonarr/Radarr API library sync — startup, manual **Pull from Sonarr/Radarr**, and the
+periodic full-library sync on **Settings → Connections → Arr sync & availability check
+interval (seconds)** (`arr.checkIntervalSeconds`). That one interval also controls Arr
+availability health probes; `0` disables both. Periodic sync refreshes newly added titles,
+monitored/unmonitored flags, file updates/renames/deletions, prunes automatic work for
+newly unmonitored items, and queues/fast-scans newly eligible ones. Without an API
+connection, only lifecycle webhooks update monitored state.
 
 ### Sonarr
 

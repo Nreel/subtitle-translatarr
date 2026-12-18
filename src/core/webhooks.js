@@ -193,12 +193,20 @@ class WebhookService {
     if (!action || typeof action !== 'object') return;
     switch (action.type) {
       case 'title-upsert': {
+        const previous = this.state.titles[action.title.sourceId] ?? null;
+        const wasEligible = previous ? this.library.isTitleMonitored(previous) : false;
         const title = this.library.upsertTitle(action.title);
         if (!title) return;
-        if (action.scanFolder && this.library.isTitleMonitored(title)) {
+        const eligible = this.library.isTitleMonitored(title);
+        const becameMonitored = Boolean(previous) && eligible && !wasEligible;
+        if ((action.scanFolder || becameMonitored) && eligible) {
           await this.library.scanTitleFolder(title, { inspectDialogue: false });
         }
-        this.library.evaluateTitle(title, { kick: false, autoQueue: Boolean(action.scanFolder) });
+        this.library.evaluateTitle(title, {
+          kick: false,
+          autoQueue: Boolean(action.scanFolder || becameMonitored),
+          autoContextQueue: Boolean(action.scanFolder || becameMonitored),
+        });
         this.persistNow();
         this.kick();
         return;

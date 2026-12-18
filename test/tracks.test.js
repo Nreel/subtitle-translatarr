@@ -18,7 +18,7 @@ const {
   findVideoFiles,
   TrackLoader,
 } = require('../src/core/tracks');
-const { makeVideoFixtures, writeSidecar, ASS_EN, SRT_IT } = require('./helpers/fixtures');
+const { makeVideoFixtures, writeSidecar, ASS_EN, SRT_EN, SRT_IT } = require('./helpers/fixtures');
 
 const tools = resolveTools();
 
@@ -211,6 +211,70 @@ test('selectSourceTrack falls back to the next source language when a language o
     trackPreference: 'standard',
   });
   assert.equal(onlySigns.track.id, 'en-signs', 'non-dialogue track remains last resort when nothing else exists');
+});
+
+test('selectSourceTrack prefers tagged source tracks and falls back to untagged tracks', () => {
+  const taggedJa = makeTrack({ id: 'ja', language: { code: 'JA' }, dialogue: true, order: 2 });
+  const untaggedDialogue = makeTrack({ id: 'und-dialogue', language: null, dialogue: true, order: 3 });
+  const untaggedUnknown = makeTrack({ id: 'und-unknown', language: { code: null, tag: null }, dialogue: null, order: 0 });
+  const untaggedSigns = makeTrack({ id: 'und-signs', language: null, dialogue: false, order: 1 });
+
+  const taggedWins = selectSourceTrack([untaggedDialogue, taggedJa], {
+    targetLang: 'RU',
+    sourceLanguages: ['EN', 'JA'],
+  });
+  assert.equal(taggedWins.track.id, 'ja');
+  assert.equal(taggedWins.sourceLang, 'JA');
+
+  const fallback = selectSourceTrack([untaggedUnknown, untaggedDialogue, untaggedSigns], {
+    targetLang: 'RU',
+    sourceLanguages: ['EN', 'JA'],
+  });
+  assert.equal(fallback.action, 'translate');
+  assert.equal(fallback.track.id, 'und-dialogue');
+  assert.equal(fallback.sourceLang, null);
+
+  const onlySigns = selectSourceTrack([untaggedSigns], {
+    targetLang: 'RU',
+    sourceLanguages: ['EN'],
+  });
+  assert.equal(onlySigns.track.id, 'und-signs', 'untagged track remains last resort');
+
+  const emptyProfile = selectSourceTrack([untaggedDialogue], {
+    targetLang: 'RU',
+    sourceLanguages: [],
+  });
+  assert.equal(emptyProfile.reason, 'no-source-track', 'empty source list stays manual-only');
+});
+
+test('selectSourceTrack uses guessed untagged languages and honors untaggedSubtitleMode', () => {
+  const guessedEn = makeTrack({
+    id: 'und-en', language: null, guess: { code: 'EN', name: 'English' }, dialogue: true, order: 0,
+  });
+  const guessedRu = makeTrack({
+    id: 'und-ru', language: null, guess: { code: 'RU', name: 'Russian' }, dialogue: true, order: 0,
+  });
+  const base = { targetLang: 'RU', sourceLanguages: ['JA', 'EN'] };
+
+  const byGuess = selectSourceTrack([guessedEn], base);
+  assert.equal(byGuess.action, 'translate');
+  assert.equal(byGuess.track.id, 'und-en');
+  assert.equal(byGuess.sourceLang, 'EN');
+
+  assert.equal(
+    selectSourceTrack([guessedRu], { ...base, sourceLangMode: 'guess' }).reason,
+    'target-subtitle-present',
+    'guessed target language is detected as an existing target subtitle',
+  );
+
+  const skipped = selectSourceTrack([guessedEn], { ...base, untaggedSubtitleMode: 'skip' });
+  assert.equal(skipped.action, 'skip');
+  assert.equal(skipped.reason, 'no-source-track', 'skip policy ignores untagged tracks even when a guess exists');
+  assert.equal(
+    selectSourceTrack([guessedRu], { ...base, sourceLangMode: 'guess', untaggedSubtitleMode: 'skip' }).reason,
+    'no-source-track',
+    'skip policy does not infer a target subtitle from an untagged guess',
+  );
 });
 
 test('selectSourceTrack honors standard, sdh, dialogue, and first preferences', () => {
@@ -454,7 +518,16 @@ test('probeVideoFile detects embedded streams, sidecars, languages, order, and d
   assert.equal(toGerman.sourceLang, 'EN');
   assert.deepEqual(toGerman.candidates, [ass.id]);
 
-  const noSource = selectSourceTrack(file.tracks, { targetLang: 'RU', sourceLanguages: ['JA'] });
+  const untaggedFallback = selectSourceTrack(file.tracks, { targetLang: 'RU', sourceLanguages: ['JA'] });
+  assert.equal(untaggedFallback.action, 'translate');
+  assert.equal(untaggedFallback.track.id, srt.id, 'untagged embedded track is used when no tagged source language matches');
+  assert.equal(untaggedFallback.sourceLang, null);
+  assert.deepEqual(untaggedFallback.candidates, [srt.id]);
+
+  const noSource = selectSourceTrack(
+    file.tracks.filter((track) => track.id !== srt.id),
+    { targetLang: 'RU', sourceLanguages: ['JA'] },
+  );
   assert.equal(noSource.reason, 'no-source-track');
 
   const loader = new TrackLoader({ tools, cacheDir: path.join(dir, '.cache') });
@@ -466,6 +539,30 @@ test('probeVideoFile detects embedded streams, sidecars, languages, order, and d
   const lines = await loader.sampleLines(file.tracks);
   assert.ok(lines.includes('Hello, world'));
   assert.ok(lines.includes('Ciao, come stai?'));
+});
+
+test('probeVideoFile guesses untagged embedded and sidecar languages when enabled', async (t) => {
+  if (!tools.ffmpeg) return t.skip(tools.error ?? 'ffmpeg not available');
+  const dir = tempDir();
+  const { video } = await makeVideoFixtures(dir, tools);
+  writeSidecar(dir, 'video.und.srt', SRT_EN);
+
+  const plain = await probeVideoFile(video, tools, { cacheDir: path.join(dir, '.cache') });
+  assert.equal(plain.tracks.find((track) => track.format === 'srt' && track.source === 'embedded').guess, undefined);
+  assert.equal(plain.tracks.find((track) => track.fileName === 'video.und.srt').guess, undefined);
+
+  const guessed = await probeVideoFile(video, tools, {
+    cacheDir: path.join(dir, '.cache'),
+    guessUntaggedLanguage: true,
+  });
+  const embeddedSrt = guessed.tracks.find((track) => track.format === 'srt' && track.source === 'embedded');
+  assert.equal(embeddedSrt.language, null);
+  assert.equal(embeddedSrt.guess?.code, 'EN');
+  const untaggedSidecar = guessed.tracks.find((track) => track.fileName === 'video.und.srt');
+  assert.equal(untaggedSidecar.language?.code, null);
+  assert.equal(untaggedSidecar.guess?.code, 'EN');
+  const taggedAss = guessed.tracks.find((track) => track.format === 'ass' && track.source === 'embedded');
+  assert.equal(taggedAss.guess, undefined, 'tagged tracks keep metadata language');
 });
 
 test('probeVideoFile throws for a missing video file', async () => {

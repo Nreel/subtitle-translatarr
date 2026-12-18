@@ -91,6 +91,10 @@ class Library {
     this.cacheDir = cacheDir;
   }
 
+  guessUntaggedLanguage() {
+    return this.settings.getLanguageProfile().untaggedSubtitleMode !== 'skip';
+  }
+
   // ---------------------------------------------------------------------------
   // Titles
   // ---------------------------------------------------------------------------
@@ -334,13 +338,18 @@ class Library {
 
     if (file.exists) {
       try {
-        const probed = await probeVideoFile(mappedPath, this.tools, { inspectDialogue, cacheDir: this.cacheDir });
+        const probed = await probeVideoFile(mappedPath, this.tools, {
+          inspectDialogue,
+          guessUntaggedLanguage: this.guessUntaggedLanguage(),
+          cacheDir: this.cacheDir,
+        });
         file.tracks = probed.tracks;
         file.mtimeMs = probed.mtimeMs;
         file.size = probed.size;
         file.error = null;
       } catch (error) {
-        file.tracks = [];
+        const previousTracks = Array.isArray(existing?.tracks) ? existing.tracks : [];
+        file.tracks = !mediaChanged && previousTracks.length > 0 ? previousTracks : [];
         file.error = errorText(error);
       }
     }
@@ -370,7 +379,12 @@ class Library {
     try {
       const stat = fs.statSync(file.path);
       if (!stat.isFile()) throw new Error('not a regular file');
-      const probed = await probeVideoFile(file.path, this.tools, { inspectDialogue: false, signal, cacheDir: this.cacheDir });
+      const probed = await probeVideoFile(file.path, this.tools, {
+        inspectDialogue: false,
+        guessUntaggedLanguage: this.guessUntaggedLanguage(),
+        signal,
+        cacheDir: this.cacheDir,
+      });
       snapshot = {
         exists: true,
         tracks: probed.tracks,
@@ -399,7 +413,10 @@ class Library {
     file.error = snapshot.error;
     const profile = this.settings.getLanguageProfile();
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
-    file.hasTargetSub = hasTargetSubtitle(tracks, profile.targetLang);
+    file.hasTargetSub = hasTargetSubtitle(tracks, profile.targetLang, {
+      sourceLangMode: profile.sourceLangMode,
+      untaggedSubtitleMode: profile.untaggedSubtitleMode,
+    });
     if (file.hasTargetSub) {
       file.selectedTrackId = null;
       file.selectedSource = null;
@@ -438,7 +455,10 @@ class Library {
       const stat = fs.statSync(file.path);
       if (!stat.isFile()) throw new Error('not a regular file');
       file.exists = true;
-      const probed = await probeVideoFile(file.path, this.tools, { cacheDir: this.cacheDir });
+      const probed = await probeVideoFile(file.path, this.tools, {
+        guessUntaggedLanguage: this.guessUntaggedLanguage(),
+        cacheDir: this.cacheDir,
+      });
       file.tracks = probed.tracks;
       file.mtimeMs = probed.mtimeMs;
       file.size = probed.size;
@@ -767,6 +787,11 @@ class Library {
           seasonNumber: normalizedSeason,
           needs: false,
           unscanned: false,
+          unmonitored: false,
+          targetPresent: false,
+          noSource: false,
+          noTarget: false,
+          missing: false,
         };
         seasonActivity.set(key, activity);
       }
@@ -784,6 +809,7 @@ class Library {
         if (this.isFileMonitored(title, file)) {
           activity.unscanned = true;
         } else {
+          activity.unmonitored = true;
           this.queue.removeForFile(file.path, { reason: 'File is not monitored', keepManual: true });
         }
         file.hasTargetSub = false;
@@ -793,6 +819,7 @@ class Library {
         continue;
       }
       if (!file.exists) {
+        activity.missing = true;
         file.hasTargetSub = false;
         file.selectedTrackId = null;
         file.selectedSource = null;
@@ -801,9 +828,13 @@ class Library {
         continue;
       }
       const tracks = Array.isArray(file.tracks) ? file.tracks : [];
-      const hasTarget = hasTargetSubtitle(tracks, profile.targetLang);
+      const hasTarget = hasTargetSubtitle(tracks, profile.targetLang, {
+        sourceLangMode: profile.sourceLangMode,
+        untaggedSubtitleMode: profile.untaggedSubtitleMode,
+      });
       file.hasTargetSub = hasTarget;
       if (hasTarget) {
+        activity.targetPresent = true;
         file.selectedTrackId = null;
         file.selectedSource = null;
         file.selectionReason = 'target-subtitle-present';
@@ -833,6 +864,8 @@ class Library {
       file.selectionReason = reason;
 
       if (!selected) {
+        if (reason === 'no-target-language') activity.noTarget = true;
+        else activity.noSource = true;
         const removalReason = reason === 'no-source-track'
           ? 'No source-language subtitle track available'
           : (reason === 'no-target-language' ? 'No target language configured' : 'No subtitle track to translate');
@@ -841,6 +874,7 @@ class Library {
       }
 
       if (!this.isFileMonitored(title, file)) {
+        activity.unmonitored = true;
         this.queue.removeForFile(file.path, { reason: 'File is not monitored', keepManual: true });
         continue;
       }
@@ -891,11 +925,25 @@ class Library {
     for (const activeContext of this.queue.findActiveContexts(title.id)) {
       if (activeContext.manual) continue;
       const key = seasonKeyFor(activeContext.seasonNumber ?? null);
-      const activity = seasonActivity.get(key) || { needs: false, unscanned: false };
+      const activity = seasonActivity.get(key) || {
+        needs: false,
+        unscanned: false,
+        unmonitored: false,
+        targetPresent: false,
+        noSource: false,
+        noTarget: false,
+        missing: false,
+      };
       if (!activity.needs && !activity.unscanned) {
+        let reason = 'No files need translation';
+        if (activity.unmonitored) reason = 'File is not monitored';
+        else if (activity.targetPresent) reason = 'Target-language subtitle is already present';
+        else if (activity.noTarget) reason = 'No target language configured';
+        else if (activity.noSource) reason = 'No source-language subtitle track available';
+        else if (activity.missing) reason = 'Media file is missing on disk';
         this.queue.removeContextForTitle(title.id, {
           seasonNumber: activeContext.seasonNumber ?? null,
-          reason: 'Target-language subtitle is already present',
+          reason,
         });
       }
     }
@@ -967,8 +1015,12 @@ class Library {
     const track = (file.tracks || []).find((entry) => entry.id === trackId);
     if (!track) throw httpError(404, 'Track not found');
     if (!track.translatable) throw httpError(400, track.reason || 'Track cannot be translated');
-    const targetLang = this.settings.getLanguageProfile().targetLang;
-    if (file.hasTargetSub || hasTargetSubtitle(file.tracks, targetLang)) {
+    const profile = this.settings.getLanguageProfile();
+    const targetLang = profile.targetLang;
+    if (file.hasTargetSub || hasTargetSubtitle(file.tracks, targetLang, {
+      sourceLangMode: profile.sourceLangMode,
+      untaggedSubtitleMode: profile.untaggedSubtitleMode,
+    })) {
       throw httpError(400, 'Target-language subtitle already exists for this file');
     }
 
