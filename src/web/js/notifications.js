@@ -33,3 +33,14 @@ export function notify(message, variant) {
   }
   return notice;
 }
+
+// The active row already reports these transitions. Keep every event in History.
+const routineSteps = new Set([
+  'queued', 'started', 'updated', 'stage-ready', 'speakers-preparing',
+  'speakers-prepared', 'speakers-progress', 'language-confirm-started',
+  'language-confirm-done', 'verify-verified', 'agreement-started', 'agreement-done',
+]);
+
+export function showQueueNotice(event) {
+  return event.ok === false || Boolean(event.error) || !routineSteps.has(event.eventType);
+}

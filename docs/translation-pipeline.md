@@ -201,6 +201,13 @@ Each season's optional context profile can be:
   the Context & glossary card; tabs show current target, stale target, missing, queued or
   generating status).
 
+The sampler spreads up to 400 distinct lines and 12,000 characters over up to 12
+tracks throughout the season, sampling short exchanges across each track. Smaller model
+windows can reduce this sample. AniList contributes up to 20 characters. TMDB and TVmaze
+supply character names instead of performer names. Shared nicknames alone cannot merge
+two characters. For a newly generated character with an unambiguous metadata match,
+the provider's explicit gender takes priority. Manual edits remain authoritative.
+
 Generation output is bounded (long output budget ~8192 tokens; schema limits synopsis
 1200 etc. in the model prompt). Structured output is requested as JSON schema, degrading
 to `json_object` then plain JSON when a server rejects/truncates the grammar; 502
@@ -356,7 +363,7 @@ guidance per batch regardless of `window` history; they are not translated.
 
 - `batchLimits({ context, history })` estimates prompt tokens (system prompt + context +
   history) and subtracts from the backend context budget (`contextTokens`, or client
-  fallback 8192), leaving reply reserve. It caps lines by `maxLines` (default 12, max 50)
+  fallback 8192), leaving reply reserve. It caps lines by `maxLines` (default 8, max 50)
   and returns a byte cap (`lines * 320`, min 240) used by `chunkUnits`.
 - **Scene gaps only split batches when continuity resets at scenes**: in `window` mode
   with `resetContinuityAtScene` true. In `system`/`none` modes, or window with scene reset
@@ -394,7 +401,7 @@ Translation protocol:
 - Primary reply shape: JSON schema requiring keys `"1".."n"` with string translations
   (`response_format: json_schema`); degrades to `json_object`, then plain numbered text on
   server rejection (400/422) or 502 invalid structured output; accepted shape is remembered.
-- Input user message JSON has `{ history: [...], lines: [{ n, text }] }`.
+- Input user message JSON has `{ history: [...], lines: [{ n, text }] }` plus optional [speaker and listener hints](#speaker-and-listener-hints).
 - Reply parsing handles JSON keys by number, wrapped/fenced JSON, numbered text fallbacks.
 - Guards reject incomplete replies (missing keys), echoed source text, shifted/merged rows
   (duplicate target from a different source), and placeholder/emptied lines. Bad batches
@@ -441,24 +448,32 @@ is accepted and a `track:warning` (`phase: terms`) is emitted/recorded using the
 violations only (terms fixed by the retry are not reported), and no warning is emitted when
 the retry resolves everything. Warnings are logged at job completion.
 
-This automatic check covers literal glossary/character/no-translate term usage only.
-Adherence to character gender, relations and speech style (pronouns, gender agreement,
-forms of address and similar) is driven by the translation system prompt and the strict
-brief rules; it is not automatically validated or retried.
+When a character is recognized, each line can include `speakerName`,
+`speakerGender` and `listenerGender` alongside its IDs. Use the speaker for
+first-person agreement and the listener for direct address.
+
+For Russian targets with context enabled, the pipeline checks common first-person
+forms after glossary retries, including “Я хочу побыть один/одна”. Explicit labels
+can trigger this check without the optional mapping pass. Unknown genders and quoted
+speech are skipped. One targeted retry requests only the flagged line at temperature
+zero, with the original text, draft and requested inflection. Only the expected change
+is accepted, preserving punctuation and glossary terms. Unresolved lines keep the
+draft and produce a warning in Queue history. Backend outages follow normal requeue
+rules. This limited check cannot verify every grammatical form, character identity
+or relationship.
 
 ## 10. Live progress events
 
 The pipeline emits per-track progress events consumed by `Worker`:
 
 - `translate` — character progress `{ done, total, totalLines, batches }`.
-- `line:start` — batch being requested: `{ from, to, totalLines, count, source }` (1-based
+- `line:start` — batch being requested: `{ from, to, totalLines, count, source, stage, lines }` (1-based
   line numbers of subtitle units).
 - `lines:done` — translated results for that batch:
   `[{ line, source, target }, ...]`.
 - `state`, `track:error`, `track:warning`, `track:done`, `step`, `done`.
 
-The worker maps these to job progress and `progress.live` (current batch and last up to 4
-results, each text truncated to 400 chars). Note translation is batch-based: a batch's
+The worker maps these to job progress and `progress.live` (every numbered source line in the actual request, including smaller retries, and all source/target pairs from the last completed batch). Note translation is batch-based: a batch's
 lines return together; live results appear per completed batch, not token streaming.
 
 ## 11. Output and post-processing
@@ -488,8 +503,8 @@ After a track's batches complete:
 - Apply the **Gemma 4 model preset** for Gemma 4 backends (temperature 1.0, top_p 0.95,
   top_k 64) to avoid degenerate sampling/retry loops; verify the server actually stops
   thinking tokens when `reasoning` is off.
-- Tune **Max lines per request**: 12 default; 16–24 can reduce request overhead if the model
-  does not drop/renumber lines; too-large batches risk retries/halving.
+- Tune **Max lines per request**: start with 8. Larger batches can reduce overhead but
+  may make the model confuse speakers or skip lines. Saved limits stay unchanged.
 - **Context budget** in the app caps batching; for local servers the loaded model context
   (`n_ctx`) and its KV-cache memory largely determine speed. If memory/GPU constrained,
   relaunch the backend model with a smaller context (e.g. 16k–32k) and set the app budget
@@ -548,3 +563,19 @@ subtitles**, off by default) adds a third queue job type, `verify` (language che
   sidecars are renamed to `.mismatch-<timestamp>[-n].bak` (embedded tracks are never
   modified; a correct sidecar is written alongside), the file is reprobed, and a fresh
   verification is scheduled.
+
+## Speaker and listener hints
+
+ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra model pass.
+With speaker identification enabled, the model reviews 24 lines at a time plus up to three
+neighboring lines on each side. It can only assign saved cast IDs. Missing evidence, duplicate
+line assignments and conflicts with recognized labels are discarded. Dialogue alone may
+leave identities unknown or yield mistakes. No audio analysis is performed.
+
+In context modes system and window the translation request may include a `speakers`
+dictionary and optional `speaker`, `to` and unverified `label` on lines. History carries
+the same hints. The plain fallback includes hints separately. Output remains numbered
+translations only. No context mode omits speaker hints. Russian case endings on short
+Cyrillic words in multiword glossary entries are tolerated unless strict matching applies.
+Within one batch, a non-strict term can move to an adjacent display line of the same
+timed cue with the same explicit speaker label if that line does not also require it.

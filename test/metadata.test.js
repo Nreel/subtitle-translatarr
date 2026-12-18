@@ -11,6 +11,7 @@ const {
   searchAllMetadata,
   fetchMetadata,
   mergeMetadata,
+  contextSources,
   probeMetadataProvider,
 } = require('../src/core/metadata');
 
@@ -451,7 +452,7 @@ test('AniList fetch maps character gender, age, aliases, native name and clean d
   const longDescription = 'x'.repeat(1500);
   const fetchImpl = scriptedFetch((call) => {
     const payload = JSON.parse(call.body);
-    assert.match(payload.query, /perPage: 16/);
+    assert.match(payload.query, /perPage: 20/);
     assert.match(payload.query, /name \{ full native alternative \}/);
     assert.match(payload.query, /description\(asHtml: false\)/);
     assert.match(payload.query, /gender/);
@@ -936,18 +937,18 @@ test('fetchMetadata retrieves TMDB series details with season/episode info', asy
   assert.deepEqual(result.tags, ['throne', 'winter']);
   assert.deepEqual(result.characters, [
     {
-      name: 'Emilia Clarke',
+      name: 'Daenerys Targaryen',
       nativeName: '',
-      role: 'Daenerys Targaryen',
+      role: '',
       description: '',
       gender: '',
       age: '',
       aliases: [],
     },
     {
-      name: 'Kit Harington',
+      name: 'Jon Snow',
       nativeName: '',
-      role: 'Jon Snow',
+      role: '',
       description: '',
       gender: '',
       age: '',
@@ -1179,18 +1180,18 @@ test('fetchMetadata retrieves TVmaze show details, cast and episode', async () =
   assert.deepEqual(result.genres, ['Drama', 'Adventure']);
   assert.deepEqual(result.characters, [
     {
-      name: 'Emilia Clarke',
+      name: 'Daenerys Targaryen',
       nativeName: '',
-      role: 'Daenerys Targaryen',
+      role: '',
       description: '',
       gender: '',
       age: '',
       aliases: [],
     },
     {
-      name: 'Kit Harington',
+      name: 'Jon Snow',
       nativeName: '',
-      role: 'Jon Snow',
+      role: '',
       description: '',
       gender: '',
       age: '',
@@ -1916,4 +1917,24 @@ test('probeMetadataProvider reports missing credentials, provider errors and inv
     () => probeMetadataProvider({ providerId: 'nope', fetchImpl }),
     /Unknown metadata provider/,
   );
+});
+
+test('shared aliases cannot merge siblings or mix their profiles', () => {
+  const { characters } = mergeMetadata([{ characters: [
+    { name: 'Aya Mori', gender: 'Female', aliases: ['Mori', 'The Twins'] },
+    { name: 'Ken Mori', gender: 'Male', aliases: ['Mori', 'The Twins'], description: 'Her older brother.' },
+  ] }]);
+  assert.equal(characters.length, 2);
+  assert.equal(characters[0].description, '');
+  assert.equal(characters[1].gender, 'Male');
+});
+
+test('context enrichment chooses exact matches and rejects spin-offs, remakes and duplicates', () => {
+  const title = { title: 'The Apothecary Diaries', year: 2023, kind: 'series' };
+  const first = { ...title, providerId: 'anilist' };
+  const second = { ...title, providerId: 'tvmaze' };
+  assert.deepEqual(contextSources([
+    { ...first, title: 'Spin-off' }, first, { ...second, year: 2022 }, second,
+    { ...second, id: 'duplicate' }, { ...second, providerId: 'jikan', year: 2025 },
+  ], title), [first, second]);
 });

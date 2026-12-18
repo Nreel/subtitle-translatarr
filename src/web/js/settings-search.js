@@ -65,7 +65,7 @@ const BACKEND_FIELDS = [
   {
     field: 'maxLines',
     label: 'Max lines per request',
-    description: 'The most subtitle lines sent to the AI in one translation request.',
+    description: 'Send up to 8 subtitle lines at a time by default (1–50). Smaller groups can help the model keep track of speakers. The app may send fewer lines to fit the model’s memory.',
     keywords: ['batch', 'batch size', 'lines', 'request'],
   },
   {
@@ -262,6 +262,14 @@ function buildLanguageEntries(entries) {
   const profile = state.settingsDraft && state.settingsDraft.languageProfile;
   if (profile && profile.sourceLangMode === 'guess') {
     entries.push(
+      makeEntry({
+        id: 'language.identifySpeakers',
+        section: 'language',
+        label: 'Identify speakers and listeners before translation',
+        description: 'Read subtitle labels offline. When the model connects, check dialogue against saved characters for gender and forms of address. Adds a queue step when context is enabled. Off by default. Known speakers get a Russian gender check even with this off. See Queue history for unresolved lines.',
+        keywords: ['speaker', 'listener', 'relationships', 'gender', 'dialogue', 'characters'],
+        selector: idSelector('lp-identify-speakers'),
+      }),
       makeEntry({
         id: 'language.sourceLangLlmConfirm',
         section: 'language',
@@ -477,7 +485,7 @@ function buildStatusBarEntries(entries) {
     },
     {
       key: 'queue', label: 'Queue events',
-      description: 'Show queue event notifications in the status bar.',
+      description: 'Show the latest job results and separate errors in the status bar. See Queue → History for every step.',
       keywords: ['queue', 'events', 'show', 'visibility', 'status bar', 'statusbar', 'notifications'],
     },
     {

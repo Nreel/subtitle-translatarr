@@ -456,7 +456,7 @@ Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,Second line
   assert.deepEqual(lines, ['Hello World', 'Second line', 'Ciao, come stai?', 'Sto bene, grazie.']);
 
   const cappedLines = await loader.sampleLines([assTrack, srtTrack], { maxLines: 2 });
-  assert.deepEqual(cappedLines, ['Hello World', 'Second line']);
+  assert.deepEqual(cappedLines, ['Hello World', 'Ciao, come stai?']);
 
   const cappedChars = await loader.sampleLines([assTrack, srtTrack], { maxChars: 12 });
   assert.deepEqual(cappedChars, ['Hello World']);
@@ -623,4 +623,17 @@ test('findVideoFiles ignores generated subtitle-translator temp files', () => {
   fs.writeFileSync(path.join(dir, 'real.mkv'), '');
   fs.writeFileSync(path.join(dir, 'real.subtitle-translator-123-0.tmp.mkv'), '');
   assert.deepEqual(findVideoFiles(dir).map((file) => path.basename(file)), ['real.mkv']);
+});
+
+test('season sampler covers multiple scenes even when one episode fills the budget', async () => {
+  const loader = new TrackLoader();
+  loader.loadTrack = async (id) => ({ subtitle: { events: Array.from({ length: 420 }, (_, i) =>
+    ({ lines: [id + ' ' + i], speaker: 'Aya' })) } });
+  const lines = await loader.sampleLines(['ep1', 'ep2', 'ep3']);
+  assert.ok(lines.length <= 400);
+  assert.ok(lines.join('').length <= 12000);
+  for (const episode of ['ep1', 'ep2', 'ep3']) {
+    assert.ok(lines.includes('[Aya] ' + episode + ' 0'));
+    assert.ok(lines.includes('[Aya] ' + episode + ' 280'));
+  }
 });

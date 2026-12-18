@@ -1,5 +1,12 @@
 # Deployment
 
+## Upgrading to 2.12.0
+
+Existing backend limits and season profiles are preserved. To use the new default
+on a saved backend, set **Max lines per request** to 8. Optional speaker mapping
+uses the existing model endpoint and needs no extra container. Wait for active
+translations to finish before restarting if you want to avoid redoing them.
+
 ## Published container images (GHCR)
 
 Releases publish multi-arch images (`linux/amd64`, `linux/arm64`) to GitHub Container
@@ -7,8 +14,8 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.3.0   (from tag v2.3.0)
-ghcr.io/nreel/subtitle-translatarr:2.3
+ghcr.io/nreel/subtitle-translatarr:2.12.0   (from tag v2.12.0)
+ghcr.io/nreel/subtitle-translatarr:2.12
 ghcr.io/nreel/subtitle-translatarr:2
 ```
 
@@ -45,7 +52,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.3.0 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.12.0 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
@@ -121,7 +128,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.2.8` → `2.3.0`), then
+- Compose: change the image tag (e.g. `2.11.4` → `2.12.0`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`
@@ -141,7 +148,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 Release steps:
 
 ```bash
-# update package.json version and CHANGELOG.md
+# update package.json, package-lock.json and CHANGELOG.md
 npm test
 git add ... && git commit -m "Release vX.Y.Z"
 git tag -a vX.Y.Z -m "vX.Y.Z"

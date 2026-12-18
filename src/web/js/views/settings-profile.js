@@ -38,6 +38,7 @@ function normalizeLanguageProfile(profile) {
     untaggedSubtitleMode,
     sourceLangLlmConfirm,
     sourceLangLlmPrompt,
+    identifySpeakers: raw.identifySpeakers === true,
     verifyTargetSubtitles: raw.verifyTargetSubtitles === true,
     verifyTargetScope: raw.verifyTargetScope === 'all' ? 'all' : 'monitored',
   };
@@ -131,6 +132,9 @@ export function renderLanguageSettings(host, sctx) {
     'lp-source-lang-llm-confirm',
     'Use LLM for language checks — confirm source language before translation and verify target subtitles',
     Boolean(lp.sourceLangLlmConfirm),
+  );
+  const identifySpeakersBox = checkboxWrap(
+    'lp-identify-speakers', 'Identify speakers and listeners before translation', Boolean(lp.identifySpeakers),
   );
   const verifyTargetSubtitlesBox = checkboxWrap(
     'lp-verify-target-subtitles',
@@ -292,6 +296,7 @@ export function renderLanguageSettings(host, sctx) {
     sourceLangModeSelect,
     untaggedSubtitleModeSelect,
     sourceLangLlmConfirmBox,
+    identifySpeakersBox,
     verifyTargetSubtitlesBox,
     verifyTargetScopeSelect,
     sourceLangLlmPromptInput,
@@ -366,6 +371,8 @@ export function renderLanguageSettings(host, sctx) {
       fieldWrap("What action should be performed when a track's subtitle language is not tagged (undefined)", untaggedSubtitleModeSelect, {
         info: UNTAGGED_SUBTITLE_INFO,
       }),
+      h('div', { class: 'field' }, identifySpeakersBox.label,
+        h('span', { class: 'hint' }, 'Off by default. Reads subtitle labels while your model is offline. When it connects, the model checks dialogue against the saved characters to help choose gender and forms of address. Adds a queue step per file. Requires a character list and context enabled. No audio is sent. When a speaker is known, Russian translations also get a check for common gender mistakes, even with this option off. Unresolved lines appear in Queue history.')),
       verifyTargetSubtitlesField,
       verifyTargetScopeField,
       sourceLangLlmField,
@@ -392,6 +399,7 @@ export function collectLanguageProfile() {
   const untaggedSubtitleMode = lang.untaggedSubtitleModeSelect.value === 'skip' ? 'skip' : 'guess';
   draft.languageProfile.sourceLangMode = sourceLangMode;
   draft.languageProfile.untaggedSubtitleMode = untaggedSubtitleMode;
+  draft.languageProfile.identifySpeakers = lang.identifySpeakersBox.input.checked;
   draft.languageProfile.sourceLangLlmConfirm = sourceLangMode === 'guess'
     && Boolean(lang.sourceLangLlmConfirmBox.input.checked);
   draft.languageProfile.verifyTargetSubtitles = Boolean(lang.verifyTargetSubtitlesBox.input.checked);
@@ -428,6 +436,7 @@ async function saveLanguageSettings(sctx) {
     trackPreference: lp.trackPreference || 'standard',
     sourceLangMode,
     untaggedSubtitleMode: lp.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess',
+    identifySpeakers: Boolean(lp.identifySpeakers),
     sourceLangLlmConfirm: sourceLangMode === 'guess' && Boolean(lp.sourceLangLlmConfirm),
     sourceLangLlmPrompt: typeof lp.sourceLangLlmPrompt === 'string' ? lp.sourceLangLlmPrompt : '',
     verifyTargetSubtitles: Boolean(lp.verifyTargetSubtitles),

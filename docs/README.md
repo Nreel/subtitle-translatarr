@@ -34,9 +34,9 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.3.0` (and `2.3`, `2` for a `v2.3.0` tag) — pinned release tags
+- `2.12.0` (and `2.12`, `2` for a `v2.12.0` tag) — pinned release tags
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.3.0` in the environment or edit `docker-compose.yml` to
+Set `SUBTITLE_TRANSLATOR_TAG=2.12.0` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 
@@ -86,6 +86,10 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
   sampled subtitle lines generate editable per-season context, characters, terminology and
   style rules.
+- **Speaker identification** — use embedded character labels, edit relationships
+  in season profiles and optionally match speakers and listeners with a local model.
+  See [speaker settings](configuration.md#speaker-identification) and
+  [Russian agreement checks](translation-pipeline.md#speaker-and-listener-hints).
 - **Backend priority queue** — ordered OpenAI-compatible backends (local servers or hosted
   APIs). Offline backends leave jobs queued/waiting; the queue re-checks them on the
   configured interval.
@@ -93,7 +97,8 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
   thinking, context budget, advanced sampling, Extra JSON, editable translation system
   prompt, and model/task presets.
 - **Durable, serialized queue** — one LLM job/request at a time, jobs survive restarts,
-  live line monitoring shows current source and latest translated results, and deletions/
+  active cards show all lines in the current request and previous completed batch,
+  new backends default to eight lines per translation request, and deletions/
   target subtitles prune obsolete work automatically.
 - **Secure single-user web UI** — scrypt-hashed password, HMAC-signed session cookie,
   login rate limiting, CSP/security headers, redacted API keys in settings snapshots.

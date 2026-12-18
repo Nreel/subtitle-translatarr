@@ -357,6 +357,7 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       const body = await readJsonBody(req);
       const result = app.queueTranslation(id, fileId, body.trackId, {
         replaceTarget: body.replaceTarget === true,
+        identifySpeakers: body.identifySpeakers === true,
       });
       sendJson(res, 200, { ok: true, jobId: result.jobId });
       return true;

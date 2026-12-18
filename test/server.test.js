@@ -426,7 +426,7 @@ test('translate route replaceTarget re-targets a file with an existing target su
 
     const response = await call(route, {
       method: 'POST',
-      body: JSON.stringify({ trackId: 'en', replaceTarget: true }),
+      body: JSON.stringify({ trackId: 'en', replaceTarget: true, identifySpeakers: true }),
     });
     assert.equal(response.status, 200);
     const body = await response.json();
@@ -436,6 +436,8 @@ test('translate route replaceTarget re-targets a file with an existing target su
       ?? ctx.app.state.history.find((entry) => entry.id === body.jobId);
     assert.ok(job);
     assert.equal(job.replaceTarget, true);
+    assert.equal(job.identifySpeakers, true);
+    assert.equal(ctx.app.settings.getLanguageProfile().identifySpeakers, false);
     assert.equal(job.manual, true);
     assert.equal(job.userQueued, true);
     assert.equal(job.trackId, 'en');

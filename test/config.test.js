@@ -559,3 +559,10 @@ test('availability check intervals default to 300s, clamp safely and allow disab
   assert.equal(reloaded.snapshot().metadata.checkIntervalSeconds, 120);
   assert.equal(reloaded.snapshot().arr.checkIntervalSeconds, 0);
 });
+
+test('speaker mapping is opt-in and requires a boolean', () => {
+  const { normalizeLanguageProfile } = require('../src/core/config');
+  assert.equal(normalizeLanguageProfile({}).identifySpeakers, false);
+  assert.equal(normalizeLanguageProfile({ identifySpeakers: 'false' }).identifySpeakers, false);
+  assert.equal(normalizeLanguageProfile({ identifySpeakers: true }).identifySpeakers, true);
+});

@@ -38,6 +38,8 @@ video file.
   (honoring the current monitor mode and language profile), language-profile change
   requeue prompt, full **Rescan all files** on the Titles page, and scan status/events in
   the status bar and Queue tab.
+- **Live translation** — Active jobs show every line in the current request with available speaker details and the complete previous batch alongside its translations. New backends default to eight lines per request.
+- **Speaker identification** — under Settings → Language profile, enable **Identify speakers and listeners before translation** for an extra dialogue pass. The server reads subtitle labels offline and waits for your model to match dialogue to saved characters. Edit relationships and speech in the season’s character cards. With context enabled, Russian translations automatically retry common first-person gender mistakes for known speakers.
 - **Per-season context** — translation context, characters, and glossary are generated
   per season of a series (per title for movies) from metadata sources, auto-generated for
   every season missing the current target language, and can be reviewed/edited/generated
@@ -59,7 +61,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.3.0 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.12.0 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source
@@ -216,8 +218,9 @@ Automatic translation queueing has no separate toggle: it follows the **Library 
   Webhooks and API sync carry the monitored flags; when a file becomes unmonitored, its automatic active jobs are removed while manual and user-queued bulk jobs remain. Same-path media updates/upgrades move old target-language sidecars aside to `.stale-<timestamp>[-n].bak`, replace active jobs, and queue a fresh translation when eligible, recording a `file-updated` notification.
 - **Queue context links** — each translation queue item shows which title/season context it uses and links straight to that season's Context & glossary tab in the title card.
 - **Concurrency** — fixed at 1: one LLM request runs at a time (context and translation never run in parallel).
-- **Live line monitor** — active translation cards show the line/batch currently being
-  translated and the most recent returned source → translated results.
+- **Live line monitor** — active jobs show each numbered line sent to the model,
+  including smaller retries, and the last full batch of source and translated text.
+  The page refreshes every 1.5 seconds, so fast requests can finish between refreshes.
 - **Bulk queue missing translations** — **Queue missing translations** on the Queue page
   queues every scanned file across all titles missing a target subtitle; each title card
   has a **Queue missing (N)** button for that title only. On a title page, the Files list

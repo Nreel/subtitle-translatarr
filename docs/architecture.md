@@ -90,6 +90,8 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 | `src/core/openai.js` | Base URL normalization and `OpenAIClient` specialization over `OpenAICompatibleClient` (direct base path, Bearer key, sequential requests). |
 | `src/core/model-presets.js` | Model-specific sampling presets (Gemma 4) and task defaults; public serialized preset list for the browser. |
 | `src/core/worker.js` | Single-job execution loop, backend failover/requeue, context/translation job execution, live progress relay, Bazarr scan trigger. |
+| `src/core/speakers.js` | Match explicit speaker labels, validate model assignments and key a job's map to its track, dialogue and cast. |
+| `src/core/russian-agreement.js` | Detect common first-person gender mismatches for a targeted correction before serialization. |
 | `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |
 | `src/core/batch.js` | Generic `chunkUnits`, `mapLimit` concurrency helper, byte length (shared pipeline utilities). |
 | `src/core/library.js` | Title/file upsert, monitored eligibility helpers (`isTitleMonitored`, `isFileMonitored`), fast probing/scanning, sidecar detection, track selection, `evaluateTitle` queue adaptation (automatic translation eligibility follows monitor mode; unmonitored automatic jobs pruned while `manual`/`userQueued` jobs are protected; same-path media update stale-sidecar backup), manual queue actions (`queueMissingTranslations` marking `userQueued`), context saving. |
@@ -131,7 +133,9 @@ The web UI (`src/web/`) is plain HTML/CSS/ES modules with no bundler:
 
 The browser polls `GET /api/overview` every 1.5 seconds while visible; no WebSocket/SSE
 channel is used. Active job cards update in place from the overview data (including live
-translation previews).
+translation previews). The client reports request indices after splitting. The pipeline
+maps them to source line numbers. The worker keeps one active request and the last
+completed batch, so a request can finish between polls without building a preview backlog.
 
 ## Persistence model
 

@@ -108,7 +108,7 @@ manual and `userQueued` bulk jobs, and recalculating auto context for eligible f
       "model": "gemma-4-26b-a4b-qat-ud-q4_k_xl",
       "enabled": true,
       "contextMode": "system",
-      "maxLines": 12,
+      "maxLines": 8,
       "backendCheckSeconds": 300,
       "temperature": 1,
       "topP": 0.95,
@@ -143,6 +143,10 @@ connectivity/model list before saving.
 
 ### Titles, context, files & queue
 
+An optional `identifySpeakers: true` on a manual file translation enables a dialogue
+pass for that job only. The global switch is `languageProfile.identifySpeakers` (default
+false). The pass needs a season character profile and a backend with context enabled.
+
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/titles/:id` | — | `{ title }` full title view (metadata, context, files/tracks/selection, active jobs). |
@@ -150,7 +154,7 @@ connectivity/model list before saving.
 | PUT | `/api/titles/:id/context` | `{ profile, season? }` | `{ ok: true, title }`; saves normalized profile for that season (omitted `season` = title's default/first season, `null` = movie/title-wide) and cancels queued context jobs for that season only. |
 | POST | `/api/titles/:id/context/generate` | `{ season? }` | `{ ok: true, jobId, queued, seasonNumber, seasonLabel, reason? }` (queues manual context job for that season; same-season jobs dedupe). |
 | POST | `/api/titles/:id/queue` | `{ files: [{ fileId, trackId? }] }` | Queue selected files for one title using explicit/selected/profile tracks; returns the same summary counters as `/api/queue/missing`. |
-| POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId, replaceTarget? }` | `{ ok: true, jobId }`; validates file/scanned/track, marks manual track, queues job. Files that already have a target subtitle are normally rejected (`400`); `replaceTarget: true` queues a user-requested replacement (job persisted with `replaceTarget: true`). When the job runs, old target sidecars are moved to `.replaced-<timestamp>[-n].bak` backups (never overwritten) and the new translation becomes the canonical sidecar; embedded target tracks are untouched (a sidecar is written alongside). |
+| POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId, replaceTarget?, identifySpeakers? }` | `{ ok: true, jobId }`; validates file/scanned/track, marks manual track, queues job. Files that already have a target subtitle are normally rejected (`400`); `replaceTarget: true` queues a user-requested replacement (job persisted with `replaceTarget: true`). When the job runs, old target sidecars are moved to `.replaced-<timestamp>[-n].bak` backups (never overwritten) and the new translation becomes the canonical sidecar; embedded target tracks are untouched (a sidecar is written alongside). |
 | GET | `/api/titles/:id/files/:fileId/tracks/:trackId/preview` | — | `{ ok: true, ...preview }`; preview lines/cache for a translatable track. |
 | POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`. Manual queueing ignores the library monitor mode (including in `none` mode) and marks jobs `userQueued` so they survive monitor-mode pruning until cancelled, a target subtitle appears, or the file/title is deleted; `unmonitored` is `0` unless a monitored-only pass is requested. |
 | POST | `/api/queue/mismatches` | optional `{ titleId, fileId }` | Queue translations for files whose current-target `targetVerification.status` is `mismatch` (verified target subtitle actually in another language). Returns `{ ok, titles, files, queued, updated, alreadyQueued, mismatches, unscanned, noSourceTrack, missing, unmonitored }`. Sets `replaceMismatch: true` and `userQueued: true`; uses verified detected language as source override for mislabeled target tracks; mismatched target sidecars are moved aside to `.mismatch-*.bak` after successful replacement. |
@@ -289,7 +293,7 @@ Job view (`progress` plus metadata):
     "backendName": "Local PC gemma-4-26b",
     "updatedAt": "2026-12-14T23:00:00.000Z",
     "live": {
-      "active": { "from": 142, "to": 153, "total": 1800, "count": 12, "source": "..." },
+      "active": { "from": 142, "to": 142, "total": 1800, "count": 1, "source": "...", "stage": "translate", "lines": [{ "line": 142, "source": "...", "speaker": "Jinshi", "gender": "Мужской" }] },
       "results": [{ "line": 141, "source": "...", "target": "..." }]
     }
   },
@@ -318,8 +322,7 @@ For `type: "verify"` jobs, `verification` is an object with `status`
 `llmAttempted`, `llmDetected`, `llmFailed`, `detected`, `detectedBy`, `disagreement`,
 `status`, `error`), and `tokensUsed` when LLM mode ran. `sourceLanguage` appears on
 completed/active translation jobs and drives the **Source track:** history line.
-`progress.live` is `null` when no active line preview exists; active results are limited
-to latest 3 in `toView`.
+`progress.live` is `null` when no active line preview exists; `active.lines` lists the current request in order and `results` contains the entire last completed batch.
 
 ### Settings & title views
 

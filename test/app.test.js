@@ -857,6 +857,8 @@ test('active translation reports live current line and latest translated results
     assert.equal(sawActive, true, 'queue progress exposed the line currently being translated');
     const activeJob = app.state.queue.find((entry) => entry.type === 'translate');
     assert.equal(activeJob.progress.live.active.from, 1);
+    const active = app.overview().activeJobs[0].progress.live.active;
+    assert.deepEqual(active.lines.map((entry) => entry.source), [active.source]);
     assert.equal(typeof activeJob.progress.live.active.total, 'number');
 
     const sawResults = await app.waitFor(() => {
@@ -4761,4 +4763,61 @@ test('replaceTarget with an embedded target track warns, keeps media unchanged, 
     await app.stop();
     await mock.close();
   }
+});
+
+test('offline preparation and queued speaker mapping pass the saved cast to translation', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-speakers-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({ catalogue: false, behavior: 'gender' });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], identifySpeakers: true },
+      library: { monitorMode: 'none' }, queue: { autoContext: false }, backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const id = 'sonarr:101';
+    assert.ok(await app.waitFor(() => app.titleView(id).files[0]?.selectedTrackId, { timeoutMs: 15000 }));
+    const file = app.titleView(id).files[0];
+    app.saveContext(id, { characters: [
+      { source: 'Aya', gender: 'female', relations: 'Sister of Ken' },
+      { source: 'Ken', gender: 'male' },
+    ] }, 1);
+    const { jobId } = app.queueTranslation(id, file.id, file.selectedTrackId);
+    assert.ok(await app.waitFor(() => app.state.queue.some((job) => job.preparedTrack && job.state === 'queued')));
+    await app.updateSettings({ backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }] });
+    assert.ok(await app.waitFor(() => app.state.history.some((job) => job.id === jobId && job.state === 'done'), { timeoutMs: 20000 }));
+    const batch = mock.requests.map((request) => JSON.parse(request.lastUser)).find((body) => body.speakers);
+    assert.equal(batch.lines[0].speaker, 'C1');
+    assert.equal(batch.lines[0].to, 'C2');
+    assert.equal(batch.speakers.C1.relations, 'Sister of Ken');
+    assert.equal(batch.lines[0].speakerGender, 'female');
+    assert.equal(batch.lines[0].listenerGender, 'male');
+    for (const eventType of ['agreement-started', 'agreement-done']) {
+      assert.ok(app.state.events.some((event) => event.jobId === jobId && event.eventType === eventType && event.ok));
+    }
+    const done = app.state.history.find((job) => job.id === jobId);
+    assert.match(fs.readFileSync(done.outputPath, 'utf8'), /Я хочу побыть одна/);
+    assert.ok(app.state.events.some((event) => event.jobId === jobId && event.eventType === 'speakers-done'));
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('overview preserves all active and translated rows of an eight-line batch', async () => {
+  const app = makeApp(tempDir('translatarr-live-batch-'));
+  try {
+    const rows = Array.from({ length: 8 }, (_, i) => ({
+      line: i + 1, source: 'Source ' + i + 'x'.repeat(410), target: 'Translation ' + i,
+    }));
+    const lines = rows.map(({ line, source }) => ({ line: line + 8, source, speaker: 'Jinshi', gender: 'Мужской' }));
+    app.state.queue.push({
+      id: 'live', type: 'translate', state: 'running', titleId: 'demo',
+      progress: { live: { active: { from: 9, to: 16, count: 8, lines }, results: rows } },
+    });
+    const live = app.overview().activeJobs[0].progress.live;
+    assert.deepEqual(live.active.lines, lines);
+    assert.deepEqual(live.results, rows);
+  } finally { await app.stop(); }
 });

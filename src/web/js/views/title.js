@@ -9,7 +9,7 @@ import { api } from '../api.js';
 import { state } from '../store.js';
 import {
   emptyProfileClient, emptyContextRecord, buildContextPanel, buildContextForm,
-  parseCharacters, parseGlossary, parseLines, seasonKeyOf, seasonLabelOf,
+  parseLines, seasonKeyOf, seasonLabelOf,
 } from './title-context.js';
 import { renderFilesSection, chosenTrackFor } from './title-files.js';
 
@@ -458,8 +458,8 @@ async function saveContextForm() {
     tone: fields.tone.value,
     setting: fields.setting.value,
     notes: fields.notes.value,
-    characters: parseCharacters(fields.characters.value),
-    glossary: parseGlossary(fields.glossary.value),
+    characters: fields.characters.read(),
+    glossary: fields.glossary.read(),
     noTranslate: parseLines(fields.noTranslate.value),
     style: {
       formality: fields.formality.value,

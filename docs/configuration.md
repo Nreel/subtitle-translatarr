@@ -88,6 +88,9 @@ credentials; use **Settings → Account** or reset the data directory.
   verification use the LLM instead of app-level detection (LLM answers are cross-checked
   against app detection; see below). Source confirmation remains lazy per translation
   job: scans, queueing and context generation do not call the LLM for it.
+- **Identify speakers and listeners before translation** (`languageProfile.identifySpeakers`,
+  default `false`) — see [speaker identification](#speaker-identification) for the
+  offline preparation, model pass and automatic Russian agreement check.
 - **Check existing target-language subtitles** (`languageProfile.verifyTargetSubtitles`,
   default `false`) — when enabled, a `verify` (language-check) job runs for scanned files
   that already have target-language subtitle tracks (sidecars and/or embedded tracks).
@@ -148,7 +151,7 @@ Backends form an ordered priority list. Fields:
 | `enabled` | Disabled backends are skipped by the pool. |
 | `contextMode` | `system` (default, **Every prompt**), `window` (**Conversation**), or `none` (**No context**) — see [Translation pipeline](translation-pipeline.md). |
 | `historyLines` | 2–60 (default 12): previous source/target pairs retained in `window` mode. |
-| `maxLines` | 1–50 (default 12): maximum subtitle lines per translation request. |
+| `maxLines` | 1–50 (default 8): maximum subtitle lines per translation request. |
 | `contextTokens` | `null` (auto) or 1024–1,000,000: app-side loaded context cap used for batch/context calculations. |
 | `temperature` | `null` (model default) or 0–1. |
 | `topP` | `null` or 0–1. |
@@ -270,9 +273,9 @@ monitor-mode eligibility.
   default **10 seconds**. Controls how long transient status-bar notifications stay visible:
   incoming webhooks, Bazarr `scan-disk` integration results, queue events, translation
   warnings, and UI action/error notifications. Each notification row shows a shrinking
-  countdown bar and remaining seconds; bursts queue behind the visible rows instead of
-  being dropped, and recent events already in the overview when the page loads within this
-  duration are shown too. Persistent progress/status rows (running job, background file
+  countdown bar and remaining seconds. Routine steps update the active job row. The latest
+  result for a job replaces its previous success notice. Errors remain separate and
+  Queue → History keeps detailed events. Persistent progress/status rows (running job, background file
   scan, per-title rescan, recovery, waiting/queued/idle states) are not affected by this
   duration setting. Scan start/completion/cancellation/failure events also feed the
   bottom-right status bar and Queue tab indicators.
@@ -293,7 +296,7 @@ monitor-mode eligibility.
 
 ### Metadata sources
 
-Select one or more providers for title metadata / context generation:
+Select one or more providers for title metadata / context generation. With multiple providers, the app looks for matching titles and release years and combines up to three sources. For anime, AniList provides character details and TVmaze can add cast names.
 
 | Provider | Credentials | Best for |
 | --- | --- | --- |
@@ -419,6 +422,7 @@ Defaults (normalized on load/save):
     "trackPreference": "standard",
     "sourceLangMode": "tag",
     "untaggedSubtitleMode": "guess",
+    "identifySpeakers": false,
     "sourceLangLlmConfirm": false,
     "sourceLangLlmPrompt": "",
     "verifyTargetSubtitles": false,
@@ -529,3 +533,15 @@ temperature 0.2 and an 8192-token output budget, and degrades `json_schema` →
   credentials; regenerate if leaked.
 - The session signing secret is random per installation and cached in `settings.json`.
 - `.env` and `data/` are gitignored; never commit runtime data or keys.
+
+### Speaker identification
+
+In Settings → Language profile, **Identify speakers and listeners before translation**
+(`languageProfile.identifySpeakers`, off by default) adds a dialogue pass to each queued
+translation with a matching season cast and context enabled. The server can read subtitle
+labels while your model is offline. The model receives text and saved characters, no audio.
+Open a character under **Edit context** to correct gender, relationships or how they speak.
+Even with the extra pass off, a matching subtitle label can trigger Russian first-person
+agreement checks when context is enabled. The app requests one correction at temperature
+zero for a flagged line and reports unresolved wording in Queue history.
+Use **Keep original wording** for glossary terms that should stay unchanged.

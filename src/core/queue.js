@@ -408,7 +408,7 @@ class Queue {
     this.saveSoon();
   }
 
-  requeue(job, { message = 'Waiting for a translation backend', backendName = null } = {}) {
+  requeue(job, { message = 'Waiting for a translation backend', backendName = null, nextStage = false } = {}) {
     if (job.state !== 'running') return job;
     job.state = 'queued';
     job.startedAt = null;
@@ -425,7 +425,7 @@ class Queue {
       updatedAt: this.iso(),
     };
     this.save();
-    this.emitQueueEvent(job, 'requeued', {
+    this.emitQueueEvent(job, nextStage ? 'stage-ready' : 'requeued', {
       summary: `Requeued ${this.jobDescription(job)} — ${message}`,
     });
     return job;
@@ -599,6 +599,8 @@ class Queue {
     if (index < 0) return null;
     const job = this.state.queue[index];
     this.state.queue.splice(index, 1);
+    delete job.speakerMap;
+    delete job.preparedTrack;
     job.state = state;
     job.error = error;
     job.reason = reason;
@@ -681,8 +683,11 @@ class Queue {
         total: Number.isFinite(active.total) ? active.total : null,
         count: Number.isFinite(active.count) ? active.count : null,
         source: typeof active.source === 'string' ? active.source : '',
+        stage: active.stage || 'translate',
+        lines: Array.isArray(active.lines) ? active.lines.map(({ line, source, speaker, gender }) =>
+          ({ line, source, speaker, gender })) : [],
       } : null,
-      results: results.slice(-3).map((entry) => ({
+      results: results.map((entry) => ({
         line: Number.isFinite(entry?.line) ? entry.line : null,
         source: typeof entry?.source === 'string' ? entry.source : '',
         target: typeof entry?.target === 'string' ? entry.target : '',

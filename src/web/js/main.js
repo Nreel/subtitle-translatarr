@@ -7,7 +7,7 @@ import { renderTitlesView } from './views/titles.js';
 import { renderTitleDetailView, refreshDetail } from './views/title.js';
 import { renderQueueView } from './views/queue.js';
 import { renderSettingsView, resetSettingsState } from './views/settings.js';
-import { onNotice } from './notifications.js';
+import { onNotice, showQueueNotice } from './notifications.js';
 
 const headerEl = document.getElementById('app-header');
 const bannersEl = document.getElementById('banners');
@@ -73,11 +73,24 @@ function promoteActivityNotices(now = Date.now()) {
 function enqueueActivityNotices(notices) {
   if (!Array.isArray(notices) || notices.length === 0) return false;
   let added = false;
+  // Overview events are newest first. Keep the latest success per job, but
+  // always show errors even when a fallback succeeds in the same poll.
+  const updatedJobs = new Set();
   for (const raw of notices) {
     if (!raw || typeof raw !== 'object') continue;
     const id = raw.id || `notice:local:${++localNoticeSequence}`;
     if (activityNotices.some((notice) => notice.id === id)
       || pendingActivityNotices.some((notice) => notice.id === id)) continue;
+    if (eventKind(raw) === 'queue') {
+      if (!showQueueNotice(raw)) continue;
+      if (raw.jobId && raw.ok !== false && !raw.error) {
+        if (updatedJobs.has(raw.jobId)) continue;
+        updatedJobs.add(raw.jobId);
+        const keep = (notice) => notice.jobId !== raw.jobId || notice.ok === false || notice.error;
+        activityNotices = activityNotices.filter(keep);
+        pendingActivityNotices = pendingActivityNotices.filter(keep);
+      }
+    }
     pendingActivityNotices.push({
       ...raw,
       id,
@@ -609,6 +622,7 @@ function buildEventStatusTask(event) {
     };
   }
   const type = String(event.eventType || '').trim();
+  const speakers = type.startsWith('speakers-') || type.startsWith('agreement-');
   const languageConfirm = type.startsWith('language-confirm-');
   const languageCheck = type.startsWith('verify-');
   return {
@@ -617,11 +631,11 @@ function buildEventStatusTask(event) {
     category,
     dotClass: !ok
       ? 'bad'
-      : (languageCheck
+      : speakers ? 'ok' : (languageCheck
         ? (type === 'verify-verified' ? 'ok' : 'warn')
         : (['done', 'queued', 'started', 'updated', 'requeued', 'language-confirm-started', 'language-confirm-done'].includes(type) ? 'ok' : 'warn')),
     warning: !ok,
-    stateText: languageCheck ? 'Language check' : (languageConfirm ? 'Language' : 'Queue'),
+    stateText: speakers ? 'Speakers' : languageCheck ? 'Language check' : (languageConfirm ? 'Language' : 'Queue'),
     stateRunning: false,
     taskText: event.summary || `Queue ${type || 'changed'}`,
     modelText: '',

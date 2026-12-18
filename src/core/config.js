@@ -41,6 +41,7 @@ const DEFAULTS = {
     untaggedSubtitleMode: 'guess',
     sourceLangLlmConfirm: false,
     sourceLangLlmPrompt: '',
+    identifySpeakers: false,
     verifyTargetSubtitles: false,
     verifyTargetScope: 'monitored',
   },
@@ -172,6 +173,7 @@ function normalizeLanguageProfile(value) {
     untaggedSubtitleMode,
     sourceLangLlmConfirm: sourceLangMode === 'guess' && source.sourceLangLlmConfirm === true,
     sourceLangLlmPrompt,
+    identifySpeakers: source.identifySpeakers === true,
     verifyTargetSubtitles: source.verifyTargetSubtitles === true,
     verifyTargetScope: source.verifyTargetScope === 'all' ? 'all' : 'monitored',
   };

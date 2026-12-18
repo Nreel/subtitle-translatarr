@@ -660,6 +660,8 @@ test('system-context LLM batches pack lines across scene gaps instead of splitti
   assert.equal(starts[0].to, 4);
   assert.equal(starts[0].totalLines, 4);
   assert.equal(starts[0].source, 'Yume arrives');
+  assert.deepEqual(starts[0].lines.map((row) => row.source), requests[0].texts);
+  assert.deepEqual(starts[0].lines.map((row) => row.line), [1, 2, 3, 4]);
   assert.equal(done.length, 1);
   assert.deepEqual(done[0].results.map((entry) => entry.line), [1, 2, 3, 4]);
   assert.equal(done[0].results[0].source, 'Yume arrives');
@@ -1220,3 +1222,43 @@ Yume calls Alpha
   assert.ok(events.some((event) => event.type === 'track:warning' && event.message === warning.message));
 });
 
+
+test('Russian gender correction retries only the affected line before preview and serialization', async () => {
+  for (const mode of ['correct', 'wrong', 'invalid', 'none', 'other-language']) {
+    const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'I want to be alone...\nShe was alone.'));
+    const loaded = await ctx.scan.loadTrack(ctx.track);
+    loaded.subtitle.events[0].speaker = 'Jinshi';
+    const requests = [];
+    const events = [];
+    const client = {
+      engine: 'llm', contextMode: mode === 'none' ? 'none' : 'window',
+      async translate(request) {
+        requests.push(request);
+        if (requests.length === 1) return { texts: ['Я хочу побыть одна...', 'Она была одна.'] };
+        if (mode === 'invalid') throw new Error('Malformed reply');
+        return { texts: [mode === 'correct' ? 'Я хочу побыть один…' : 'Я хочу быть с ней.'] };
+      },
+    };
+    const result = await runTranslation({
+      jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: mode === 'other-language' ? 'DE' : 'RU',
+      contextProfile: { characters: [{ source: 'Jinshi', gender: 'Мужской' }] },
+      outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client, tools, emit: (event) => events.push(event),
+    });
+    assert.deepEqual(result.errors, []);
+    const checked = mode !== 'none' && mode !== 'other-language';
+    assert.equal(requests.length, checked ? 2 : 1);
+    if (checked) {
+      assert.deepEqual(requests[1].texts, ['I want to be alone...']);
+      assert.equal(requests[1].hints[0].genderCorrection.with, 'один');
+      const retry = events.find((event) => event.type === 'line:start' && event.stage === 'agreement');
+      assert.deepEqual(retry.lines, [{ line: 1, source: 'I want to be alone...', speaker: 'Jinshi', gender: 'Мужской' }]);
+      assert.equal(requests[1].history, null);
+      assert.ok(events.some((e) => e.type === 'agreement:started'));
+      assert.ok(events.some((e) => e.type === (mode === 'correct' ? 'agreement:done' : 'agreement:fallback')));
+    }
+    const expected = mode === 'correct' ? 'Я хочу побыть один...' : 'Я хочу побыть одна...';
+    assert.equal(events.find((e) => e.type === 'lines:done').results[0].target, expected);
+    assert.equal(result.warnings.length, checked && mode !== 'correct' ? 1 : 0);
+    assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(expected + '\nОна была одна.'));
+  }
+});

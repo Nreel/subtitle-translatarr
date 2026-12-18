@@ -244,6 +244,26 @@
   gap: 16px;
 }
 
+.context-form, .ctx-editor, .ctx-entry, .ctx-grid .field { min-width: 0; }
+.ctx-list { display: grid; gap: 8px; margin: 12px 0; }
+.ctx-entry {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 12px;
+}
+.ctx-entry summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.ctx-entry[open] summary { margin-bottom: 14px; color: var(--accent); }
+.ctx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ctx-entry[open] .ctx-grid { margin-bottom: 12px; }
+.ctx-wide { grid-column: 1 / -1; }
+.ctx-term { display: flex; gap: 12px; align-items: center; }
+.ctx-term .ctx-grid { flex: 1; min-width: 0; }
+@media (max-width: 700px) {
+  .ctx-grid { grid-template-columns: minmax(0, 1fr); }
+  .ctx-term { display: grid; justify-items: stretch; }
+}
+
 .context-form .form-actions {
   margin-top: 0;
 }

@@ -921,7 +921,7 @@ test('generateContext drafts a structured profile from sampled lines', async () 
   assert.deepEqual(schema.properties.characters.items.required, [
     'source', 'target', 'gender', 'role', 'relations', 'speech', 'notes',
   ]);
-  assert.equal(schema.properties.characters.maxItems, 15);
+  assert.equal(schema.properties.characters.maxItems, 20);
   assert.equal(schema.properties.characters.items.properties.source.maxLength, 100);
   assert.equal(schema.properties.characters.items.properties.target.maxLength, 100);
   assert.equal(schema.properties.characters.items.properties.gender.maxLength, 40);
@@ -1380,4 +1380,58 @@ test('generateContext reports the finish reason for unusable and empty context d
       && /empty context draft \(finish_reason=length\)/.test(error.message),
   );
   await mock.close();
+});
+
+test('speaker hints follow recursive splits and do not enter translations', async () => {
+  const mock = await startMockOpenAICompatible({ behavior: 'drops' });
+  try {
+    const texts = ['First', 'Second', 'Third', 'Fourth'];
+    const batches = [];
+    const c = client(mock.url);
+    assert.equal(c.maxLines, 8);
+    const result = await c.translate({
+      onBatchStart: (indices) => batches.push(indices.map((i) => texts[i])),
+      texts, targetLang: 'RU', hints: texts.map((_, i) => ({ speaker: 'C' + i })),
+      cast: Object.fromEntries(texts.map((source, i) => ['C' + i, { source }])),
+    });
+    assert.equal(result.texts.length, 4);
+    assert.deepEqual(batches, mock.requests.map((request) => request.lines));
+    assert.deepEqual(batches.at(-1), ['Third', 'Fourth']);
+    for (const request of mock.requests) {
+      const body = JSON.parse(request.lastUser);
+      for (const line of body.lines) assert.equal(body.speakers[line.speaker].source, line.text);
+    }
+  } finally { await mock.close(); }
+});
+
+test('plain fallback separates hints from subtitle text and disabled context omits them', async () => {
+  for (const mode of ['system', 'none']) {
+    const mock = await startMockOpenAICompatible({ rejectFormats: true });
+    try {
+      await client(mock.url, { contextMode: mode }).translate({
+        texts: ['I was worried.'], targetLang: 'RU',
+        cast: { C1: { source: 'Maomao', gender: 'Female' } }, hints: [{ speaker: 'C1' }],
+      });
+      const request = mock.requests.at(-1);
+      assert.equal(request.system.includes('Maomao'), mode === 'system');
+      assert.equal(request.lastUser, '1: I was worried.');
+      if (mode === 'none') assert.ok(mock.requests.every((entry) => !entry.lastUser.includes('C1')));
+    } finally { await mock.close(); }
+  }
+});
+
+test('gender retry sends inline speaker and listener gender with zero temperature', async () => {
+  const mock = await startMockOpenAICompatible();
+  try {
+    const hint = { speaker: 'C1', speakerName: 'Jinshi', speakerGender: 'Мужской', listenerGender: 'Женский',
+      genderCorrection: { draft: 'Я хочу побыть одна...', replace: 'одна', with: 'один' } };
+    await client(mock.url, { temperature: 1 }).translate({
+      texts: ['I want to be alone...'], targetLang: 'RU', cast: { C1: { source: 'Jinshi' } }, hints: [hint],
+    });
+    const request = mock.requests[0];
+    assert.equal(request.body.temperature, 0);
+    assert.equal(JSON.parse(request.lastUser).lines[0].speakerGender, 'Мужской');
+    assert.equal(JSON.parse(request.lastUser).lines[0].listenerGender, 'Женский');
+    assert.match(request.system, /first-person singular/);
+  } finally { await mock.close(); }
 });

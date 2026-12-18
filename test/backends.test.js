@@ -78,7 +78,7 @@ test('normalizeBackend fills defaults for null/undefined', () => {
     contextSystemPrompt: '',
     reasoning: 'off',
     contextTokens: null,
-    maxLines: 12,
+    maxLines: 8,
     contextSettings: null,
   };
   assert.deepEqual(normalizeBackend(null), expected);

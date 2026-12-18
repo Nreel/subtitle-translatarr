@@ -334,3 +334,12 @@ Dialogue: 0,0:00:06.10,0:00:06.20,Signs,,0,0,0,,1jβj?
   // Serializing an unmodified parse reproduces the source edit-for-edit.
   assert.equal(subtitle.serialize(parsed, 'ass'), ass);
 });
+
+test('actor fields and per-line VTT voices remain separate from dialogue', () => {
+  const ass = '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,Aya,0,0,0,,I was ready.';
+  const parsed = subtitle.parse(ass, 'ass');
+  assert.equal(subtitle.toUnits(parsed)[0].speaker, 'Aya');
+  assert.match(subtitle.serialize(subtitle.fromUnits(parsed, ['Я была готова.']), 'ass'), /,Aya,0,0,0,,Я была готова/);
+  const vtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<v Aya>Hello</v>\n<v Ken>Hi</v>\n<v Aya>Yes</v><v Ken>No</v>';
+  assert.deepEqual(subtitle.toUnits(subtitle.parse(vtt, 'vtt')).map((unit) => unit.speaker), ['Aya', 'Ken', undefined]);
+});

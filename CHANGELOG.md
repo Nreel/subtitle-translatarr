@@ -2,6 +2,22 @@
 
 Versions follow semver.
 
+## 2.12.0
+
+- Show every numbered line in the current translation request, including smaller
+  retries, and all source/translation pairs from the last completed batch. New
+  backends default to eight lines per request. Saved limits stay unchanged.
+- Use ASS and WebVTT speaker labels in translation. Optional **Identify speakers
+  and listeners before translation** checks dialogue against the season cast when
+  the model comes online. No audio processing is required.
+- Retry common Russian first-person gender mistakes on individual lines. Accept
+  inflected short nouns and same-speaker line wrapping in glossary checks.
+- Sample dialogue across the season, combine matching metadata providers and keep
+  characters with shared nicknames distinct. Use character names from TMDB and TVmaze.
+- Edit characters, relationships and glossary entries with labeled fields. Simplify
+  settings help and group routine status messages while keeping detailed history.
+- Re-translate individual files with automatic backups of existing target sidecars.
+
 ## 2.11.4
 
 - **Recheck stale non-verified language results after detector fixes** — verification

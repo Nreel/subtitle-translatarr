@@ -132,7 +132,7 @@ function normalizeBackend(value, index = 0, { existing } = {}) {
     contextSystemPrompt: normalizePromptTemplate(source.contextSystemPrompt),
     reasoning: normalizeReasoning(source.reasoning),
     contextTokens: clampNullableInt(source.contextTokens, 1024, 1_000_000),
-    maxLines: clampInt(source.maxLines, 1, 50, 12),
+    maxLines: clampInt(source.maxLines, 1, 50, 8),
     contextSettings: normalizeBackendContextSettings(contextSource),
   };
 }

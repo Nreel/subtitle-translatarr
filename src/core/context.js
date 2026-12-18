@@ -843,13 +843,18 @@ function inflectionMatches(expected, translated) {
   const translatedTokens = termTokens(translated);
   if (translatedTokens.length === 0) return false;
   return expectedTokens.every((token) => {
+    // Short Russian nouns in a longer name can take a case ending (Дом → Доме).
+    if (expectedTokens.length > 1 && /^[а-яё]{3}$/iu.test(token)) {
+      return translatedTokens.some((word) => word === token || (word.startsWith(token)
+        && /^(а|у|е|ом|ы|ов|ам|ами|ах)$/iu.test(word.slice(token.length))));
+    }
     if (token.length <= 3) return translatedTokens.includes(token);
     const stem = token.slice(0, Math.max(3, token.length - 2));
     return translatedTokens.some((candidate) => candidate.startsWith(stem) && candidate.length <= token.length + 3);
   });
 }
 
-function validateGlossary(profile, sourceTexts, translatedTexts, { lineOffset = 0 } = {}) {
+function validateGlossary(profile, sourceTexts, translatedTexts, { lineOffset = 0, units = [] } = {}) {
   const entries = effectiveGlossary(profile);
   if (entries.length === 0) return [];
   const sources = Array.isArray(sourceTexts) ? sourceTexts : [];
@@ -870,6 +875,14 @@ function validateGlossary(profile, sourceTexts, translatedTexts, { lineOffset = 
         : translatedLower.includes(expected.toLowerCase());
       if (present) continue;
       if (!entry.preserve && !entry.caseSensitive && inflectionMatches(expected, translatedLine)) continue;
+      // Natural word order can shift a term across a display break within
+      // the same speaker's timed cue. Never borrow from another cue or turn.
+      const unit = units[localIndex];
+      if (!entry.preserve && !entry.caseSensitive && unit?.speaker
+        && [localIndex - 1, localIndex + 1].some((i) => units[i]?.eventIndex === unit.eventIndex
+          && units[i]?.speaker === unit.speaker
+          && !termOccursInText(sources[i], entry.source, false)
+          && inflectionMatches(expected, translations[i]))) continue;
       violations.push({ lineIndex: offset + localIndex, source: entry.source, expected, preserve: entry.preserve });
     }
   });

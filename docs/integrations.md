@@ -231,6 +231,14 @@ sidecar: the app calls Bazarr `PATCH /api/series?seriesid=<arrId>&action=scan-di
 skipped, or failed) is logged and recorded in `state.events` as an integration event;
 failures never fail the translation job. Rapid requests for the same title are coalesced.
 
+## Speaker preparation for imported files
+
+The language profile's optional speaker check uses the selected subtitle track.
+Local extraction can run while the backend is offline. Model requests wait for season
+context and an available backend. Preparation, mapping and translation share one queue
+entry, so cancellation, file removal and Bazarr target arrivals apply across all stages.
+See [speaker identification](queue-and-backends.md#speaker-identification).
+
 ## Dynamic queue reconciliation
 
 The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:

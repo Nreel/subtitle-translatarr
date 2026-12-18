@@ -36,7 +36,7 @@ export function renderStatusBarSettings(host, sctx) {
     h('div', { class: 'card settings-panel' },
       h('div', { class: 'form-grid' },
         fieldWrap('Notification display duration (seconds)', noticeSecondsInput, {
-          hint: 'How long short notices stay on screen — webhooks, connected apps (integrations), the queue, warnings, and actions (1–300 seconds; default 10). Each one shows a countdown bar and the seconds left. If several arrive at once, they are shown one after another so none are missed. Ongoing progress messages are not affected.',
+          hint: 'How long short notices stay on screen — webhooks, connected apps (integrations), the queue, warnings, and actions (1–300 seconds; default 10). Each one shows a countdown bar and the seconds left. The status bar shows progress in one place and keeps the latest result for each job. Errors stay separate. See Queue → History for every step.',
         })),
       h('div', { class: 'field' },
         h('span', { class: 'field-label' }, 'Show in status bar'),

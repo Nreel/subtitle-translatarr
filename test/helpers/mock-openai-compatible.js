@@ -238,7 +238,13 @@ async function startMockOpenAICompatible({
       const json = format === 'json_schema' || format === 'json_object';
       let content;
 
-      if (behavior === 'empty') {
+      if (parsedUser?.cast && system.startsWith('Identify speakers')) {
+        content = JSON.stringify({ lines: [{ n: 1, speaker: 'C1', to: 'C2', evidence: [1] }] });
+      } else if (behavior === 'gender' && parsedUser?.speakers) {
+        const values = lines.map(translated);
+        values[0] = parsedUser.lines[0].genderCorrection ? 'Я хочу побыть одна...' : 'Я хочу побыть один...';
+        content = objectOf(values, 1);
+      } else if (behavior === 'empty') {
         content = '';
       } else if (behavior === 'source') {
         // Hand the source back untranslated (TranslateGemma does this on merged batches).

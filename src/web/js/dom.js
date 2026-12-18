@@ -158,19 +158,33 @@ function buildLivePreview(live) {
       const range = to !== null && to > from ? `Lines ${from}–${to}` : `Line ${from}`;
       label = total !== null ? `${range} of ${total}` : range;
     }
-    box.appendChild(h('div', { class: 'live-row live-active' },
-      h('span', { class: 'live-tag' }, label),
-      h('span', { class: 'live-text live-source' }, active.source || '…')));
+    const action = {
+      glossary: 'Retrying terminology', agreement: 'Checking gender', retry: 'Retrying translation',
+    }[active.stage] || 'Translating';
+    const lines = active.lines?.length ? active.lines : [{ line: from, source: active.source }];
+    const group = h('section', { class: 'live-group live-active' },
+      h('div', { class: 'live-heading' }, action, h('span', null, label)));
+    for (const entry of lines) {
+      group.appendChild(h('div', { class: 'live-row' },
+        h('span', { class: 'live-tag' }, entry.line ?? '–'),
+        h('span', { class: 'live-text live-source' },
+          entry.speaker ? h('span', { class: 'live-speaker' },
+            [entry.speaker, entry.gender].filter(Boolean).join(' · ') + ' ') : null,
+          entry.source || '…')));
+    }
+    box.appendChild(group);
   }
-  const recent = results.slice(-2).reverse();
-  for (const entry of recent) {
-    if (!entry || typeof entry !== 'object') continue;
-    const lineLabel = Number.isFinite(entry.line) ? `Line ${entry.line} result` : 'Latest result';
-    box.appendChild(h('div', { class: 'live-row live-result' },
-      h('span', { class: 'live-tag' }, lineLabel),
-      entry.source ? h('span', { class: 'live-text live-source' }, entry.source) : null,
-      entry.source ? h('span', { class: 'live-arrow', 'aria-hidden': 'true' }, '→') : null,
-      h('span', { class: 'live-text live-target' }, entry.target || '…')));
+  if (results.length) {
+    const group = h('section', { class: 'live-group live-completed' },
+      h('div', { class: 'live-heading' }, 'Last completed batch',
+        h('span', null, results.length === 1 ? '1 line' : results.length + ' lines')));
+    for (const entry of results) {
+      group.appendChild(h('div', { class: 'live-row live-result' },
+        h('span', { class: 'live-tag' }, entry.line ?? '–'),
+        h('span', { class: 'live-text live-source' }, entry.source),
+        h('span', { class: 'live-text live-target' }, entry.target || '…')));
+    }
+    box.appendChild(group);
   }
   return box;
 }

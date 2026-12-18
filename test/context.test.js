@@ -1023,3 +1023,20 @@ test('profileStats measures formatted LLM context and tokens', () => {
   assert.ok(truncated.chars <= 30);
   assert.equal(truncated.tokens, Math.ceil(truncated.chars / 3));
 });
+
+test('Russian case endings on short words in place names retain the glossary match', () => {
+  const profile = { glossary: [{ source: 'Verdigris House', target: 'Дом Вердегрис' }] };
+  assert.deepEqual(validateGlossary(profile, ['Verdigris House'], ['в Доме Вердегрис...']), []);
+  assert.equal(validateGlossary(profile, ['Verdigris House'], ['в Домике Вердегрис']).length, 1);
+});
+
+test('glossary accepts reordered terms only within the same labeled cue and speaker', () => {
+  const term = { source: 'Verdigris House', target: 'Дом Вердегрис' };
+  const check = (other, entry = term) => validateGlossary({ glossary: [entry] },
+    ['Did something happen', 'at the Verdigris House?!'], ['В Доме Вердегрис', 'что-то случилось?!'],
+    { units: [other, { eventIndex: 142, speaker: 'Maomao' }] });
+  assert.deepEqual(check({ eventIndex: 142, speaker: 'Maomao' }), []);
+  assert.equal(check({ eventIndex: 143, speaker: 'Maomao' }).length, 1);
+  assert.equal(check({ eventIndex: 142, speaker: 'Jinshi' }).length, 1);
+  assert.equal(check({ eventIndex: 142, speaker: 'Maomao' }, { ...term, caseSensitive: true }).length, 1);
+});

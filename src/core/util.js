@@ -69,7 +69,7 @@ function compactMetadataForPrompt(metadata) {
     .slice(0, limit);
   const characters = (Array.isArray(metadata.characters) ? metadata.characters : [])
     .filter((entry) => isPlainObject(entry))
-    .slice(0, 12)
+    .slice(0, 20)
     .map((entry) => ({
       name: typeof entry.name === 'string' ? entry.name : '',
       nativeName: typeof entry.nativeName === 'string' ? entry.nativeName : '',

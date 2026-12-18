@@ -1,5 +1,8 @@
 'use strict';
 
+const { agreementIssue } = require('./russian-agreement');
+const { speakerHints, speakerKey } = require('./speakers');
+
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -20,7 +23,7 @@ const { sidecarPath } = require('./naming');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, iso3ForCode, languageName, resolveSourceLanguage } = require('./lang');
 const { normalizeDetectedLanguage } = require('./language-check');
-const { trackLabel } = require('./util');
+const { trackLabel, isBackendUnavailableError } = require('./util');
 const subtitle = require('./subtitle');
 
 /**
@@ -145,6 +148,7 @@ async function runTranslation(options) {
     batchBytes = null,
     batchLines = null,
     historyLines = 12,
+    speakerMap = null,
     sourceLangMode = 'tag',
     sourceLangLlmConfirm = false,
     sourceLangLlmPrompt = '',
@@ -328,6 +332,8 @@ async function runTranslation(options) {
     const window = profile.window ?? {};
 
     const units = subtitle.toUnits(loaded.subtitle);
+    const mapping = speakerMap && speakerMap.key === speakerKey(track.id, units, profile.characters) ? speakerMap.rows : {};
+    const { cast, hints } = speakerHints(units, profile.characters, mapping);
     const totalLines = units.length;
     // Continuity history is per track: each track is its own conversation, and
     // 'window' mode needs batches in order, so they run one at a time. Scene
@@ -385,6 +391,7 @@ async function runTranslation(options) {
           }
           const request = {
             texts: sourceTexts,
+            ...(!contextDisabled ? { cast, hints: hints.slice(batch.startIndex, batch.endIndexExclusive) } : {}),
             targetLang,
             sourceLang,
             context: batchContext,
@@ -394,35 +401,43 @@ async function runTranslation(options) {
             signal: batchSignal ?? signal,
           };
 
-          const callClient = async (options) => {
-            const response = await client.translate(options);
-            if (!Array.isArray(response?.texts) || response.texts.length !== batch.units.length) {
+          const callClient = async (options, stage = 'translate', offset = 0) => {
+            const onBatchStart = (indices, attempt = 0) => {
+              const lines = indices.map((index) => {
+                const hint = options.hints?.[index];
+                return {
+                  line: batch.startIndex + offset + index + 1,
+                  source: options.texts[index],
+                  speaker: hint?.speakerName || cast[hint?.speaker]?.source || hint?.label || '',
+                  gender: hint?.speakerGender || '',
+                };
+              });
+              emit({
+                type: 'line:start', id: track.id, label, totalLines, lines,
+                stage: attempt && stage === 'translate' ? 'retry' : stage,
+                from: lines[0].line, to: lines.at(-1).line,
+                count: lines.length, source: lines[0].source,
+              });
+            };
+            if (!client.reportsBatchStart) onBatchStart(options.texts.map((_, index) => index));
+            const response = await client.translate({ ...options, onBatchStart });
+            if (!Array.isArray(response?.texts) || response.texts.length !== options.texts.length) {
               const returned = Array.isArray(response?.texts) ? response.texts.length : 0;
-              throw new Error(`${engineLabel} returned ${returned} lines for ${batch.units.length} requested`);
+              throw new Error(`${engineLabel} returned ${returned} lines for ${options.texts.length} requested`);
             }
             billedChars += response.billed ?? 0;
             tokensUsed += response.tokens ?? 0;
             return response;
           };
 
-          emit({
-            type: 'line:start',
-            id: track.id,
-            label,
-            from: batch.startIndex + 1,
-            to: batch.endIndexExclusive,
-            totalLines,
-            count: sourceTexts.length,
-            source: sourceTexts[0] ?? '',
-          });
           let response = await callClient(request);
           if (glossary.length > 0 && !contextDisabled) {
-            const validationOffsets = { lineOffset: batch.startIndex };
+            const validationOffsets = { lineOffset: batch.startIndex, units: batch.units };
             let violations = validateGlossary(profile, sourceTexts, response.texts, validationOffsets);
             if (violations.length > 0) {
               const note = correctionNote(violations);
               const retryContext = batchContext ? `${batchContext}\n\n${note}` : note;
-              response = await callClient({ ...request, context: retryContext });
+              response = await callClient({ ...request, context: retryContext }, 'glossary');
               violations = validateGlossary(profile, sourceTexts, response.texts, validationOffsets);
             }
             if (violations.length > 0) {
@@ -437,12 +452,54 @@ async function runTranslation(options) {
             }
           }
 
+          if (!contextDisabled && /^ru(?:-ru)?$/i.test(targetLang)) {
+            for (const [index, hint] of request.hints.entries()) {
+              const issue = agreementIssue(response.texts[index], hint.speakerGender);
+              if (!issue) continue;
+              const line = batch.startIndex + index + 1;
+              const report = (stage, message, error = null) => emit({
+                type: 'agreement:' + stage, id: track.id, line, totalLines, message, error,
+              });
+              report('started', 'Checking Russian gender agreement on line ' + line);
+              const { expected, ...genderCorrection } = issue;
+              let retry;
+              try {
+                retry = await callClient({
+                  ...request, texts: [sourceTexts[index]], history: null,
+                  hints: [{ ...hint, genderCorrection }],
+                }, 'agreement', index);
+              } catch (error) {
+                if (request.signal?.aborted || error.cancelled) throw error;
+                if (isBackendUnavailableError(error)) {
+                  report('error', 'Gender correction interrupted on line ' + line, error.message);
+                  throw error;
+                }
+                const message = 'Gender correction failed on line ' + line + '. Kept the original translation.';
+                warnings.push({ id: track.id, label, phase: 'agreement', message });
+                report('fallback', message, error.message || message);
+                continue;
+              }
+              const candidate = String(retry.texts[0] ?? '').trim();
+              const wording = (value) => value.replace(/[.…!?]+$/u, '').trim();
+              // Accept only the requested inflection. Rephrasing can change meaning
+              // or undo a glossary correction made in the previous pass.
+              if (wording(candidate) === wording(expected) && !validateGlossary(profile, [sourceTexts[index]], [expected]).length) {
+                response.texts[index] = expected;
+                report('done', 'Corrected Russian gender agreement on line ' + line);
+              } else {
+                const message = 'Check gender agreement on line ' + line + ' (' + hint.speakerName + '): expected “' + issue.with + '” instead of “' + issue.replace + '”';
+                warnings.push({ id: track.id, label, phase: 'agreement', message });
+                report('fallback', message, message);
+              }
+            }
+          }
+
           // Progress is measured against the same character count as totalChars,
           // not the engine's billed amount (which can differ from source length).
           translatedChars += batch.units.reduce((sum, unit) => sum + subtitle.countChars(unit.text), 0);
           if (keepHistory) {
             for (let index = 0; index < sourceTexts.length; index += 1) {
-              history.push({ source: sourceTexts[index], target: response.texts[index] });
+              history.push({ ...(Object.keys(hints[batch.startIndex + index]).length ? { hint: hints[batch.startIndex + index] } : {}), source: sourceTexts[index], target: response.texts[index] });
             }
             if (historyWindow > 0) {
               if (history.length > historyWindow) history.splice(0, history.length - historyWindow);

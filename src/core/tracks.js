@@ -666,6 +666,8 @@ class TrackLoader {
       guess: detectLanguage(subtitle.preview(parsed, 12)),
       empty: parsed.events.length === 0,
     };
+    // Offline queue preparation can visit an entire library.
+    if (this.cache.size >= 16) this.cache.delete(this.cache.keys().next().value);
     this.cache.set(cacheKey, loaded);
     return loaded;
   }
@@ -741,7 +743,10 @@ class TrackLoader {
     const seen = new Set();
     let chars = 0;
 
-    for (const track of list) {
+    // Sample at most twelve tracks spread across the season, including both ends.
+    const count = Math.min(list.length, 12, maxLines);
+    for (let i = 0; i < count; i += 1) {
+      const track = list[Math.round(i * (list.length - 1) / Math.max(1, count - 1))];
       if (signal?.aborted) throw new Error('cancelled');
       if (lines.length >= maxLines) break;
       let loaded;
@@ -756,16 +761,28 @@ class TrackLoader {
       const events = loaded.subtitle?.events ?? [];
       const dialogueEvents = events.filter((event) => !event.style || SAMPLE_STYLE.test(String(event.style)));
       const chosen = dialogueEvents.length > 0 ? dialogueEvents : events;
-      for (const event of chosen) {
-        for (const raw of event.lines) {
-          const line = String(raw ?? '').trim();
-          if (!line || line.length > MAX_SAMPLE_LINE_CHARS) continue;
+      const remaining = count - i;
+      const quota = Math.ceil((maxLines - lines.length) / remaining);
+      const budget = Math.min(maxChars - chars, Math.max(32, Math.ceil((maxChars - chars) / remaining)));
+      const candidates = subtitle.toUnits({ events: chosen })
+        .map(({ text, speaker }) => speaker ? '[' + speaker + '] ' + text : text)
+        .map((line) => line.trim()).filter((line) => line && line.length <= MAX_SAMPLE_LINE_CHARS);
+      // Keep short exchanges together while covering the beginning, middle and end.
+      const sections = Math.min(3, Math.max(1, Math.floor(Math.min(quota / 6, budget / 120))), candidates.length);
+      let taken = 0;
+      let used = 0;
+      for (let part = 0; part < sections; part += 1) {
+        const start = Math.floor(part * candidates.length / sections);
+        const end = Math.floor((part + 1) * candidates.length / sections);
+        for (const line of candidates.slice(start, end)) {
+          if (taken >= Math.ceil(quota * (part + 1) / sections)) break;
           const key = line.toLowerCase();
           if (seen.has(key)) continue;
-          if (lines.length >= maxLines) return lines;
-          if (chars + line.length > maxChars) return lines;
+          if (used + line.length > Math.ceil(budget * (part + 1) / sections)) continue;
           seen.add(key);
           lines.push(line);
+          taken += 1;
+          used += line.length;
           chars += line.length;
         }
       }

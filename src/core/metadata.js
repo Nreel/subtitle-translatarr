@@ -585,7 +585,7 @@ const ANILIST_DETAIL_QUERY = `query ($id: Int) {
     genres
     tags { name rank isMediaSpoiler }
     studios(isMain: true) { nodes { name } }
-    characters(page: 1, perPage: 16, sort: ROLE) {
+    characters(page: 1, perPage: 20, sort: ROLE) {
       edges {
         role
         node {
@@ -924,8 +924,8 @@ function tmdbCharactersFromCredits(credits) {
   const cast = Array.isArray(credits?.cast) ? credits.cast : [];
   return cast
     .map((member) => ({
-      name: cleanText(member?.name),
-      role: cleanText(member?.character),
+      name: cleanText(member?.character),
+      role: '',
       description: '',
     }))
     .filter((character) => character.name)
@@ -1062,8 +1062,8 @@ async function tvmazeFetch({ id, season, episode, fetchImpl, signal }) {
   const cast = Array.isArray(show._embedded?.cast) ? show._embedded.cast : [];
   const characters = cast
     .map((member) => ({
-      name: cleanText(member?.person?.name),
-      role: cleanText(member?.character?.name),
+      name: cleanText(member?.character?.name),
+      role: '',
       description: '',
     }))
     .filter((character) => character.name)
@@ -1625,9 +1625,18 @@ function mergeCharacterLists(characters) {
     const incoming = normalizeCharacter(raw);
     if (!incoming) continue;
     const incomingKeys = characterIdentityKeys(incoming);
-    const existing = merged.find((entry) => keysOverlap(entry.keys, incomingKeys));
+    // A shared surname or nickname alone does not identify a character.
+    const primary = characterIdentityKeys({ ...incoming, aliases: [] });
+    const exact = merged.find((entry) => keysOverlap(entry.primary, primary));
+    const candidates = merged.filter((entry) => {
+      if (entry.gender && incoming.gender && entry.gender.toLowerCase() !== incoming.gender.toLowerCase()) return false;
+      if (entry.nativeName && incoming.nativeName && entry.nativeName !== incoming.nativeName) return false;
+      return [...incomingKeys].some((key) => /\s/u.test(key) && entry.keys.has(key)
+        && (primary.has(key) || entry.primary.has(key)));
+    });
+    const existing = exact ?? (candidates.length === 1 ? candidates[0] : null);
     if (!existing) {
-      merged.push({ ...incoming, keys: incomingKeys });
+      merged.push({ ...incoming, primary, keys: incomingKeys });
       continue;
     }
     if (!existing.nativeName && incoming.nativeName) existing.nativeName = incoming.nativeName;
@@ -1647,10 +1656,11 @@ function mergeCharacterLists(characters) {
       .filter((alias) => !excluded.has(alias.toLowerCase()))
       .slice(0, MAX_CHARACTER_ALIASES);
     for (const key of incomingKeys) existing.keys.add(key);
+    for (const key of primary) existing.primary.add(key);
     for (const key of characterIdentityKeys(existing)) existing.keys.add(key);
   }
   return merged
-    .map(({ keys, ...character }) => character)
+    .map(({ keys, primary, ...character }) => character)
     .sort((left, right) => characterRoleImportance(left.role) - characterRoleImportance(right.role))
     .slice(0, MAX_MERGED_CHARACTERS);
 }
@@ -1671,6 +1681,27 @@ function mergeEpisodeInfo(episodes) {
     if (!merged.overview && episode.overview) merged.overview = episode.overview;
   }
   return merged;
+}
+
+function contextSources(results, title) {
+  const name = (value) => String(value ?? '').trim().toLowerCase();
+  const exact = (item) => [item.title, item.originalTitle].some((value) => name(value) === name(title.title));
+  const near = (item) => Number.isFinite(title.year) && Number.isFinite(item.year)
+    && Math.abs(item.year - title.year) <= 1;
+  const best = results.find((item) => exact(item) && near(item) && item.year === title.year)
+    ?? results.find((item) => exact(item) && (near(item) || !Number.isFinite(title.year)))
+    ?? results.find(near) ?? results[0];
+  if (!best) return [];
+  const sources = [best];
+  if (!exact(best) || !Number.isFinite(best.year)) return sources;
+  for (const item of results) {
+    if (item.year !== best.year || !exact(item)) continue;
+    if (sources.some((entry) => entry.providerId === item.providerId)) continue;
+    if (title.kind === 'movie' && item.providerId === 'tvmaze') continue;
+    sources.push(item);
+    if (sources.length >= 3) break;
+  }
+  return sources;
 }
 
 function mergeMetadata(list) {
@@ -1781,5 +1812,6 @@ module.exports = {
   searchAllMetadata,
   fetchMetadata,
   mergeMetadata,
+  contextSources,
   probeMetadataProvider,
 };

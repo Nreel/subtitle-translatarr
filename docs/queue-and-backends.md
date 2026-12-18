@@ -232,9 +232,11 @@ Job progress (`job.progress`) fields:
 {
   "active": {
     "from": 142,
-    "to": 153,
+    "to": 142,
     "total": 1800,
-    "count": 12,
+    "count": 1,
+    "stage": "translate",
+    "lines": [{ "line": 142, "source": "You promised you would take back the government office!", "speaker": "", "gender": "" }],
     "source": "You promised you would take back the government office!"
   },
   "results": [
@@ -243,11 +245,8 @@ Job progress (`job.progress`) fields:
 }
 ```
 
-- `active` is the in-flight batch range and its first source line; `results` keeps the last
-  4 line results in state (the overview view returns the latest 3; UI renders the latest 2
-  plus current batch). Strings are truncated to 400 chars.
-- Queue page and title progress cards render current batch range/source and recent
-  source → translated results via `buildProgress` (`src/web/js/dom.js`).
+- `active.lines` contains every source line in the current model request with its original number and available speaker and gender hints. `source` retains the first line for older clients. `stage` distinguishes translation, retry, glossary and agreement requests.
+- Queue and title cards show the full request in order and all source/target pairs in the last completed batch. A new completed batch replaces the previous results. The default maximum is eight lines.
 - Translation queue items show **Used context: `<title>` — `<season>`** (or
   `Used context: none` when that season has no profile yet) as a link to
   `#/titles/<titleId>?season=<seasonKey>`, which opens the title card with that season's
@@ -428,3 +427,19 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 | Restart during running job | Persisted; next load requeues as `queued`, rechecks committed output/context and temp/sidecar integrity, then finishes or redoes the job; status bar shows the recovery state. |
 | Cancelled during extraction/write | Temp files are cleaned; a committed output/context is verified and finished properly, otherwise the job settles `cancelled` with no partial target. |
 | Bazarr scan-disk request fails | Recorded as a failed `bazarr` `scan-disk` integration event and logged; translation still succeeds. |
+
+## Speaker identification
+
+When enabled, one translation entry progresses through separate serialized steps.
+Local subtitle preparation can run before the backend or season context is ready.
+The model pass waits for context and a healthy backend. The same job then returns to the
+queue for translation. Completed mappings are stored on the active job, keyed by track,
+dialogue and character profiles. A changed input invalidates the map. An interrupted
+mapping restarts, and an unusable reply falls back to explicit labels. Queue events
+prefixed `speakers-` report progress and errors with the job ID. Cancellation and
+pruning apply to the entire entry.
+
+Russian agreement corrections run serially inside translation. The live job shows
+the line being checked. Queue History records `agreement-started`, `agreement-done`,
+`agreement-fallback` and `agreement-error`. Only failures and unresolved lines
+produce extra notices.

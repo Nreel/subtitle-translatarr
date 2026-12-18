@@ -20,6 +20,7 @@ function parse(text, format) {
   for (const event of parsed.events) {
     if (event.comment) continue;
     let lines;
+    const speakers = [];
     if (format === 'ass') {
       // ass.js already strips markup, splits \N lines and filters untranslatable
       // segments while keeping the raw segment list for the round-trip serializer.
@@ -27,7 +28,16 @@ function parse(text, format) {
     } else {
       lines = event.lines
         .flatMap((line) => splitLines(line, format))
-        .map((line) => stripMarkup(line))
+        .map((line) => {
+          const plain = stripMarkup(line);
+          if (plain && format === 'vtt') {
+            const voices = [...line.matchAll(/<v(?:\.[^\s>]*)?\s+([^>]+)>/gi)];
+            const single = voices.length === 1 && !line.slice(0, voices[0].index).trim()
+              && !/<\/v>\s*\S/i.test(line);
+            speakers.push(single ? voices[0][1].trim().slice(0, 100) : '');
+          }
+          return plain;
+        })
         .filter((line) => line.length > 0);
     }
     if (lines.length === 0) continue;
@@ -37,6 +47,8 @@ function parse(text, format) {
       style: event.style,
       lines,
     };
+    if (event.speaker) neutral.speaker = event.speaker;
+    if (speakers.some(Boolean)) neutral.speakers = speakers;
     if (format === 'ass') {
       neutral.rawText = event.raw ?? '';
       neutral.assSegments = Array.isArray(event.assSegments) ? event.assSegments : [];
@@ -66,7 +78,8 @@ function toUnits(subtitle) {
   const units = [];
   subtitle.events.forEach((event, eventIndex) => {
     event.lines.forEach((line, lineIndex) => {
-      units.push({ eventIndex, lineIndex, text: line });
+      const speaker = event.speakers?.[lineIndex] || event.speaker;
+      units.push({ eventIndex, lineIndex, text: line, ...(speaker ? { speaker } : {}) });
     });
   });
   return units;

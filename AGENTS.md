@@ -95,7 +95,8 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   for `contextMode === 'window'` with `resetContinuityAtScene`; otherwise pack across scene
   gaps up to `maxLines`/byte caps (removing per-scene tiny requests is a key speed fix).
   `pipeline` emits `line:start`/`lines:done`; `Worker` maps them to
-  `job.progress.live = { active, results }`; `Queue.toView` and `dom.js buildProgress`
+  `job.progress.live = { active, results }`. Keep every `active.lines` row after request
+  splitting and the complete last batch in `results`. `Queue.toView` and `dom.js buildProgress`
   consume that shape. Keep event names/shapes compatible or update both ends and tests.
 - **Subtitle/path safety**: outputs are sidecars next to the video, unique names, atomic
   write (temp+rename); never overwrite an existing target subtitle; embedded tracks are
@@ -168,7 +169,7 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
 - CI: `.github/workflows/build.yml` runs tests + Docker build on `main`/PR.
 - Release: pushing a `v*` tag runs `.github/workflows/release.yml`: tests, multi-arch
   Buildx push to `ghcr.io/nreel/subtitle-translatarr` (`version`, `major.minor`, `major`,
-  `latest`), then creates a GitHub release. Version/changelog live in `package.json` and
+  `latest`), then creates a GitHub release. Keep `package.json` and `package-lock.json` in sync with
   `CHANGELOG.md`.
 - Live server deploy in this workspace uses `bash deploy.sh` (SSH + source build; config in
   gitignored `.env`). GHCR users deploy via Docker Compose (`docker compose pull && docker

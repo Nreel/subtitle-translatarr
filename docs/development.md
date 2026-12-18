@@ -72,8 +72,12 @@ deploy.sh       SSH Docker deploy script
   `TASK_SAMPLING_PRESETS` and UI.
 - **Translation pipeline**: `buildBatches` only splits at scene gaps for `window` mode
   with `resetContinuityAtScene`; otherwise lines pack across scenes up to caps. Live events
-  (`line:start`, `lines:done`) feed `progress.live` (`active` + last results). Glossary
-  validation retries once and warns if unresolved.
+  (`line:start`, `lines:done`) feed `progress.live`. Map the client's request indices
+  to track line numbers after splitting. Check that every active row and every result
+  from the last completed batch survives the overview and browser rendering. Test
+  short final batches, glossary retries and single-line Russian corrections with
+  `test/pipeline.test.js`, `test/openai-compatible.test.js`, `test/speakers.test.js`
+  and `test/app.test.js`.
 - **Arr dynamic queue**: normalization is pure in `arr.js`; side effects live in
   `WebhookService.applyAction` / `Library.evaluateTitle` / `Queue.remove*`. New events
   should produce actions and tests, including queue cleanup semantics (title/file delete,
@@ -130,7 +134,7 @@ deploy.sh       SSH Docker deploy script
 
 ## Release/deploy process
 
-- Versions follow semver in `package.json` + `CHANGELOG.md`.
+- Keep `package.json`, `package-lock.json` and `CHANGELOG.md` on the same semver release.
 - Pushing a `v*` tag triggers `.github/workflows/release.yml`: tests, multi-arch Docker
   build/push to `ghcr.io/nreel/subtitle-translatarr` (`version`, `major.minor`, `major`,
   `latest`), and GitHub release creation.

@@ -1,6 +1,6 @@
 // Context/glossary presentation and form building for the title detail view.
 
-import { h, makeSelect, badge, formatDate, parseBool } from '../dom.js';
+import { h, makeSelect, badge, formatDate } from '../dom.js';
 
 export function seasonKeyOf(value) {
   if (value === null || value === undefined || value === '') return 'default';
@@ -338,48 +338,86 @@ export function buildContextPanel(detail, onEdit, options = {}) {
   return card;
 }
 
-export function charactersToText(characters) {
-  if (!Array.isArray(characters)) return '';
-  return characters.map((c) => [c.source || '', c.target || '', c.gender || '', c.role || '',
-    c.relations || '', c.speech || '', c.notes || ''].join(' | ')).join('\n');
-}
-
-export function parseCharacters(text) {
-  const out = [];
-  for (const rawLine of String(text || '').split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-    const parts = rawLine.split('|').map((part) => part.trim());
-    const source = parts[0] || '';
-    if (!source) continue;
-    out.push({
-      source, target: parts[1] || '', gender: parts[2] || '', role: parts[3] || '',
-      relations: parts[4] || '', speech: parts[5] || '', notes: parts[6] || '',
-    });
+function entryEditor(entries, character) {
+  const rows = new Map();
+  const limit = character ? 100 : 500;
+  const name = character ? 'character' : 'term';
+  const list = h('div', { class: 'ctx-list' });
+  const count = h('span', { class: 'small muted' });
+  const button = h('button', { class: 'btn', type: 'button', onclick: () => add({}, true) }, '+ Add ' + name);
+  const update = () => {
+    count.textContent = rows.size + ' / ' + limit;
+    button.disabled = rows.size >= limit;
+  };
+  let serial = 0;
+  function add(entry, fresh = false) {
+    const prefix = 'ctx-' + name + '-' + (++serial) + '-';
+    const controls = {};
+    const text = (key, label, max, wide = false, placeholder = '') => {
+      const control = h(wide ? 'textarea' : 'input', {
+        id: prefix + key, class: 'input', maxlength: max, rows: wide ? 2 : null,
+        value: entry[key] || '', placeholder, required: key === 'source' || (!character && key === 'target'),
+        oninput: () => {
+          control.setCustomValidity(control.required && !control.value.trim() ? 'Enter a value or remove this entry.' : '');
+          refresh();
+        },
+      });
+      controls[key] = control;
+      return field(label, control, { className: wide ? 'ctx-wide' : '' });
+    };
+    const toggle = (key, label) => {
+      controls[key] = h('input', { type: 'checkbox', checked: entry[key], onchange: refresh });
+      return h('label', { class: 'checkbox' }, controls[key], label);
+    };
+    const heading = h('span');
+    const summary = h('summary', null, heading);
+    const grid = h('div', { class: 'ctx-grid' },
+      text('source', character ? 'Original name' : 'Original term', character ? 200 : null),
+      text('target', character ? 'Translated name' : 'Translation', character ? 200 : null),
+      character ? [
+        text('gender', 'Gender', 60, false, 'Leave blank if unknown'),
+        text('role', 'Role', 150),
+        text('relations', 'Relationships', 400, true, 'Who are they close to? Who do they report to?'),
+        text('speech', 'How they speak', 400, true, 'How do they address each person?'),
+        text('notes', 'Notes', 400, true),
+      ] : [toggle('preserve', 'Keep original wording'), toggle('caseSensitive', 'Match capitalization')]);
+    const remove = h('button', { type: 'button', class: 'btn', onclick: () => {
+      rows.delete(row);
+      row.remove();
+      update();
+    } }, 'Remove ' + name);
+    const row = character
+      ? h('details', { class: 'ctx-entry', open: fresh }, summary, grid, remove)
+      : h('div', { class: 'ctx-entry ctx-term' }, grid, remove);
+    function refresh() {
+      if (character) {
+        heading.textContent = [controls.source.value || 'New character', controls.target.value,
+          controls.gender.value, controls.role.value].filter(Boolean).join(' · ');
+      } else {
+        controls.target.disabled = controls.preserve.checked;
+        controls.target.required = !controls.preserve.checked;
+      }
+    }
+    rows.set(row, controls);
+    list.appendChild(row);
+    refresh();
+    update();
+    if (fresh) controls.source.focus();
   }
-  return out;
-}
-
-export function glossaryToText(glossary) {
-  if (!Array.isArray(glossary)) return '';
-  return glossary.map((g) => [g.source || '', g.target || '',
-    g.preserve ? 'true' : 'false', g.caseSensitive ? 'true' : 'false'].join(' | ')).join('\n');
-}
-
-export function parseGlossary(text) {
-  const out = [];
-  for (const rawLine of String(text || '').split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-    const parts = rawLine.split('|').map((part) => part.trim());
-    const source = parts[0] || '';
-    let target = parts[1] || '';
-    const preserve = parseBool(parts[2]);
-    const caseSensitive = parseBool(parts[3]);
-    if (!source) continue;
-    if (preserve && !target) target = source;
-    if (!target) continue;
-    out.push({ source, target, preserve, caseSensitive });
-  }
-  return out;
+  for (const entry of entries || []) add(entry);
+  update();
+  return {
+    element: h('fieldset', { class: 'ctx-editor' },
+      h('legend', null, character ? 'Characters' : 'Glossary'),
+      character ? h('p', { class: 'small muted' }, 'Open a character to edit names, gender, relationships and speech.') : null,
+      list, h('div', { class: 'form-actions' }, button, count)),
+    read: () => [...rows.values()].map((controls) => {
+      const item = Object.fromEntries(Object.entries(controls).map(([key, control]) =>
+        [key, control.type === 'checkbox' ? control.checked : control.value.trim()]));
+      if (item.preserve) item.target = item.source;
+      return item;
+    }),
+  };
 }
 
 export function parseLines(text) {
@@ -440,14 +478,8 @@ export function buildContextForm(profile, handlers, options = {}) {
     resetContinuityAtScene: h('input', {
       type: 'checkbox', id: 'ctx-reset-scene', checked: profile.window.resetContinuityAtScene !== false,
     }),
-    characters: h('textarea', {
-      id: 'ctx-characters', class: 'input', rows: 5, placeholder: 'source | target | gender | role | relations | speech | notes',
-      value: charactersToText(profile.characters),
-    }),
-    glossary: h('textarea', {
-      id: 'ctx-glossary', class: 'input', rows: 5, placeholder: 'source | target | preserve | caseSensitive',
-      value: glossaryToText(profile.glossary),
-    }),
+    characters: entryEditor(profile.characters, true),
+    glossary: entryEditor(profile.glossary, false),
     noTranslate: h('textarea', {
       id: 'ctx-no-translate', class: 'input', rows: 4, placeholder: 'One term per line', value: profile.noTranslate.join('\n'),
     }),
@@ -460,7 +492,7 @@ export function buildContextForm(profile, handlers, options = {}) {
   },
   h('div', { class: 'context-head' },
     h('h2', null, options.seasonLabel ? `Edit context & glossary — ${options.seasonLabel}` : 'Edit context & glossary'),
-    h('span', { class: 'small muted' }, 'Saved values are normalized by the server.')),
+    h('span', { class: 'small muted' }, 'Changes apply when you save.')),
   h('div', { class: 'form-grid' },
     field('Synopsis', fields.synopsis, { className: 'span-2' }),
     field('Genre', fields.genre),
@@ -485,18 +517,11 @@ export function buildContextForm(profile, handlers, options = {}) {
       field('Scene gap (seconds)', fields.sceneGapSeconds),
       field('Scene reset', h('label', { class: 'checkbox', for: 'ctx-reset-scene' },
         fields.resetContinuityAtScene, h('span', null, 'Reset continuity at scene')), { className: 'span-2' }))),
-  h('fieldset', null,
-    h('legend', null, 'Characters & glossary'),
-    h('div', { class: 'form-grid' },
-      field('Characters (one per line)', fields.characters, {
-        className: 'span-2', hint: 'source | target | gender | role | relations | speech | notes',
-      }),
-      field('Glossary (one per line)', fields.glossary, {
-        className: 'span-2', hint: 'source | target | preserve (true/false) | caseSensitive (true/false)',
-      }),
-      field('No-translate terms (one per line)', fields.noTranslate, {
-        className: 'span-2', hint: 'Names, brands, or phrases that must stay unchanged.',
-      }))),
+  fields.characters.element,
+  fields.glossary.element,
+  field('Keep unchanged (one term per line)', fields.noTranslate, {
+    hint: 'Names, brands or phrases that should stay in the original language.',
+  }),
   fields.formError,
   h('div', { class: 'form-actions' },
     h('button', { type: 'submit', class: 'btn btn-primary', id: 'save-context-btn' }, 'Save context'),

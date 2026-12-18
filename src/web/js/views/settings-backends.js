@@ -44,7 +44,7 @@ const CONTEXT_MODE_HELP = [
   ['none', 'No context', 'No title brief, glossary, style rules or history are sent — the model sees only the subtitle lines being translated. Glossary checking is turned off.'],
 ];
 const HISTORY_LINES_INFO = 'How many recent source/translated line pairs are kept as chat history for continuity when Context mode is Conversation. Ignored in Every prompt and No context modes.';
-const MAX_LINES_INFO = 'The most subtitle lines sent in one translation request. Smaller batches are less likely to drop or renumber lines and use less memory; requests are also split to fit the context budget.';
+const MAX_LINES_INFO = 'Send up to 8 subtitle lines at a time by default (1–50). Smaller groups can help the model keep track of speakers. The app may send fewer lines to fit the model’s memory.';
 const EXTRA_JSON_INFO = 'For advanced, provider-specific options such as min_p or repetition_penalty. Must be a JSON object. These reserved fields cannot be used: model, messages, stream, response_format, max_tokens, max_completion_tokens.';
 const SYSTEM_PROMPT_INFO = 'Edit the instructions sent to the AI with translation requests. Supported placeholders: {{source}} = source language name, {{target}} = target language name, {{context}} = generated title brief, characters, glossary, style rules and notes for the file\'s season. When {{context}} is included, the app adds strict rules telling the AI to use character details (gender, relations, role and speaking style) to choose pronouns, gender agreement, forms of address and names, and to use glossary and do-not-translate terms exactly as written. Keep the JSON reply format (a "history"/"lines" user message and a {"1":"..."} reply shape) because the app checks the numbered JSON answers. Leave out the {{context}} placeholder to send no context. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in prompt. For servers that reject JSON response formats, the plain-text fallback keeps its built-in numbered-line format.';
 const SYSTEM_PROMPT_HELP = 'Instructions sent to the AI with translation requests. Placeholders: {{source}} (source language), {{target}} (target language), {{context}} (season brief, characters, glossary, style rules and notes). Keeping {{context}} makes the app add strict rules: the AI must use character details (gender, relations, role and speaking style) for pronouns, gender agreement, forms of address and names, and keep glossary and do-not-translate terms exactly as written. Leave out {{context}} to send no context. Keep the JSON-reply instruction; use Reset to restore the built-in prompt.';
@@ -131,7 +131,7 @@ function newBackendUi() {
       contextSystemPrompt: '',
       reasoning: 'off',
       contextTokens: null,
-      maxLines: 12,
+      maxLines: 8,
       contextSettings: Object.assign({}, DEFAULT_CONTEXT_SAMPLING, defaultContextSettings()),
     },
     apiKeyInput: '',
@@ -175,7 +175,7 @@ function backendDraftPayload(ui) {
     contextSystemPrompt: b.contextSystemPrompt ?? '',
     reasoning: b.reasoning || 'off',
     contextTokens: b.contextTokens == null ? null : b.contextTokens,
-    maxLines: b.maxLines == null ? 12 : b.maxLines,
+    maxLines: b.maxLines == null ? 8 : b.maxLines,
     contextSettings: samplingPayload(b.contextSettings),
   };
   if (b.id) payload.id = b.id;
@@ -411,7 +411,7 @@ function buildSamplingPanel(ui, tab, panelId, tabId, getModelValue) {
         h('summary', null, 'What corresponds to what in this prompt'),
         h('ul', { class: 'hint' },
           h('li', null, 'The user message sent with this prompt is JSON containing source_language, target_language, lines (a sample of subtitle lines) and optional metadata (title, overview, genres, tags, characters, season/episode info). The {{metadata}} placeholder is replaced with instructions on whether that metadata was supplied and how to use it.'),
-          h('li', null, 'The app expects a JSON reply with these keys: synopsis (story summary), genre, tone, setting, characters (array of {source, target, gender, role, relations, speech, notes}; the most important recurring characters, up to 12), glossary (array of {source, target} recurring names/terms, up to 40) and noTranslate (array of terms to keep unchanged).'),
+          h('li', null, 'The app expects a JSON reply with these keys: synopsis (story summary), genre, tone, setting, characters (array of {source, target, gender, role, relations, speech, notes}; the most important recurring characters, up to 20), glossary (array of {source, target} recurring names/terms, up to 40) and noTranslate (array of terms to keep unchanged).'),
           h('li', null, 'relations and speech must each be ONE plain string, never an object or list; keep each under about 200 characters and keep every field short. The app reads the reply as JSON, so return only the JSON object — no markdown or extra text. Keep the JSON reply format and field names.'),
           h('li', null, 'Reset restores the built-in prompt; an empty or unchanged value also uses the built-in prompt. Placeholders are case-insensitive: {{source}} (source language name), {{target}} (target language name), {{metadata}} (metadata instructions).')))));
   }
@@ -590,7 +590,7 @@ function renderBackendCards() {
     );
     const maxLinesInput = h('input', {
       type: 'number', id: inputId('maxLines'), class: 'input', 'data-field': 'maxLines',
-      min: 1, max: 50, step: 1, value: b.maxLines ?? 12,
+      min: 1, max: 50, step: 1, value: b.maxLines ?? 8,
     });
 
     const modelTabs = buildModelSettingsTabs(ui, () => modelInput.value.trim());
@@ -751,7 +751,7 @@ function collectBackendCard(card, ui) {
   b.historyLines = history === null ? 12 : history;
   b.contextTokens = parseOptionalInt(get('contextTokens').value);
   const maxLines = parseOptionalInt(get('maxLines').value);
-  b.maxLines = maxLines === null ? 12 : maxLines;
+  b.maxLines = maxLines === null ? 8 : maxLines;
   const systemPromptNode = get('systemPrompt');
   if (systemPromptNode) {
     const rawPrompt = systemPromptNode.value;

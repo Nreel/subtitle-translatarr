@@ -3,14 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const LIVE_RESULTS_MAX = 4;
-const LIVE_TEXT_MAX = 400;
-
-function liveText(value) {
-  const text = String(value ?? '').trim();
-  return text.length > LIVE_TEXT_MAX ? `${text.slice(0, LIVE_TEXT_MAX - 1)}…` : text;
-}
-
 function liveCurrent(job) {
   const live = job && job.progress && job.progress.live;
   return live && typeof live === 'object' && !Array.isArray(live) ? live : {};
@@ -76,6 +68,7 @@ const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode } = require('./t
 const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
+const { speakerKey, mapSpeakers } = require('./speakers');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
 const {
@@ -87,7 +80,7 @@ const {
   combineVerificationStatuses,
   verificationSummary,
 } = require('./language-check');
-const { searchAllMetadata, fetchMetadata, mergeMetadata } = require('./metadata');
+const { searchAllMetadata, fetchMetadata, mergeMetadata, contextSources } = require('./metadata');
 const {
   compactMetadataForPrompt,
   isBackendUnavailableError,
@@ -265,7 +258,12 @@ class Worker {
       // LLM backends are serialized: one job and one request at a time.
       const limit = 1;
       while (!this.closed && this.runningJobs.size < limit) {
-        const job = this.queue.pickNext({
+        // Local preparation may run while a context job waits for the PC.
+        const identify = this.settings.getLanguageProfile().identifySpeakers;
+        const prepare = this.state.queue.find((item) => (identify || item.identifySpeakers) &&
+          item.type === 'translate' && item.state === 'queued' && !item.recovery && !item.cancelRequested
+          && item.trackId && item.preparedTrack !== item.trackId);
+        const job = prepare || this.queue.pickNext({
           isTitleBlocked: (titleId) => this.queue.hasActiveContext(titleId),
         });
         if (!job) break;
@@ -307,7 +305,7 @@ class Worker {
         }
 
         const profileForJob = this.settings.getLanguageProfile();
-        const verifyNeedsBackend = job.type !== 'verify' || profileForJob.sourceLangLlmConfirm === true;
+        const verifyNeedsBackend = !prepare && (job.type !== 'verify' || profileForJob.sourceLangLlmConfirm === true);
         let resolved;
         if (verifyNeedsBackend) {
           try {
@@ -316,7 +314,7 @@ class Worker {
             resolved = { ok: false, errors: [{ backendId: null, name: 'Backend', error: errorText(error) }] };
           }
         } else {
-          resolved = { ok: true, backend: { id: null, name: 'App detection' }, client: null };
+          resolved = { ok: true, prepare: Boolean(prepare), backend: { id: null, name: 'App detection' }, client: null };
         }
         if (this.closed) break;
         if (verifyNeedsBackend && (!resolved || !resolved.ok)) {
@@ -421,7 +419,9 @@ class Worker {
     const backend = resolved.backend;
     try {
       let outcome;
-      if (job.type === 'context') {
+      if (resolved.prepare) {
+        outcome = await this.prepareSpeakers(job, controller.signal);
+      } else if (job.type === 'context') {
         outcome = await this.runContextJob(job, resolved, controller);
       } else if (job.type === 'verify') {
         outcome = await this.runVerifyJob(job, resolved, controller);
@@ -453,6 +453,10 @@ class Worker {
       }
       if (controller.signal.aborted || job.cancelRequested) {
         this.settleCancelled(job);
+        return;
+      }
+      if (outcome?.nextStep) {
+        this.queue.requeue(job, { message: outcome.nextStep, nextStage: true });
         return;
       }
       if (job.type === 'verify' && outcome && outcome.verification) {
@@ -765,21 +769,21 @@ class Worker {
         });
         const results = Array.isArray(outcome?.results) ? outcome.results : [];
         if (results.length > 0) {
-          const best = results.find((result) => (
-            Number.isFinite(title.year) && Number.isFinite(result.year)
-            && Math.abs(result.year - title.year) <= 1
-          )) ?? results[0];
-          const fetched = await fetchMetadata({
-            providerId: best.providerId,
-            id: best.id,
-            kind,
-            season: kind === 'series' ? seasonNumber : null,
-            episode: null,
-            credentials: credentialsByProvider[best.providerId] || {},
-            fetchImpl: typeof this.fetchImpl === 'function' ? this.fetchImpl : undefined,
-            signal,
-          });
-          metadata = mergeMetadata([fetched]);
+          const details = [];
+          for (const item of contextSources(results, title)) {
+            try {
+              details.push(await fetchMetadata({
+                providerId: item.providerId, id: item.id, kind,
+                season: kind === 'series' ? seasonNumber : null, episode: null,
+                credentials: credentialsByProvider[item.providerId] || {},
+                fetchImpl: typeof this.fetchImpl === 'function' ? this.fetchImpl : undefined, signal,
+              }));
+            } catch (error) {
+              if (signal.aborted || errorText(error) === 'cancelled') throw this.cancellationError();
+              // A secondary provider can still supply useful details.
+            }
+          }
+          metadata = mergeMetadata(details);
           metadataSummary = {
             providerId: metadata.providerId ?? 'combined',
             providerName: metadata.providerName ?? 'combined',
@@ -862,6 +866,17 @@ class Worker {
 
     const now = new Date().toISOString();
     const normalized = stripConflictingNoTranslate({ ...draft, targetLang, updatedAt: now });
+    // Only reconcile auto-generated profiles, using unambiguous metadata matches.
+    for (const person of normalized.characters) {
+      const source = person.source.toLowerCase();
+      const matches = (metadata?.characters ?? []).filter((entry) =>
+        [entry.name, entry.nativeName, ...(entry.aliases ?? [])].some((name) => name?.toLowerCase() === source));
+      if (matches.length !== 1 || !matches[0].gender) continue;
+      const gender = matches[0].gender.trim();
+      const russian = { male: 'Мужской', female: 'Женский' };
+      person.gender = (languageProfileKey(targetLang) === languageProfileKey('RU')
+        && Object.hasOwn(russian, gender.toLowerCase()) ? russian[gender.toLowerCase()] : gender).slice(0, 60);
+    }
     if (isContextEmpty(normalized)) throw new Error('The model returned an empty context draft');
     if (!title.contexts || typeof title.contexts !== 'object' || Array.isArray(title.contexts)) {
       title.contexts = {};
@@ -1176,6 +1191,35 @@ class Worker {
     return { verification };
   }
 
+  speakerProgress(job, stage, message, backendName = null, error = null, done = 0, total = null) {
+    this.queue.setProgress(job, {
+      phase: 'speakers', message, backendName, done, total,
+      percent: total ? Math.round(done * 100 / total) : null,
+    });
+    this.queue.emitQueueEvent(job, 'speakers-' + stage, {
+      summary: message + ' — ' + this.queue.jobDescription(job), ok: !error, error,
+    });
+  }
+
+  async prepareSpeakers(job, signal) {
+    const title = this.state.titles[job.titleId];
+    const file = Object.values(title?.files ?? {}).find((entry) => entry.path === job.filePath);
+    const track = file?.tracks?.find((entry) => entry.id === job.trackId);
+    this.speakerProgress(job, 'preparing', 'Reading subtitle speaker labels');
+    try {
+      if (!track) throw new Error('Source track unavailable');
+      const loaded = await this.loader.loadTrack(track, { signal });
+      const units = subtitle.toUnits(loaded.subtitle);
+      const labels = units.filter((unit) => unit.speaker).length;
+      this.speakerProgress(job, 'prepared', 'Found speaker labels on ' + labels + ' of ' + units.length + ' lines');
+    } catch (error) {
+      if (signal.aborted) throw error;
+      this.speakerProgress(job, 'fallback', 'Will retry subtitle extraction before translation', null, errorText(error));
+    }
+    job.preparedTrack = job.trackId;
+    return { nextStep: 'Waiting for context and speaker identification' };
+  }
+
   async runTranslateJob(job, resolved, controller) {
     const title = this.state.titles[job.titleId];
     if (!title) return { skip: true, reason: 'Title no longer exists' };
@@ -1266,6 +1310,35 @@ class Worker {
 
     const backendName = backend.name || backend.id || 'OpenAI-compatible';
 
+    const identifySpeakers = profile.identifySpeakers || job.identifySpeakers;
+    if (identifySpeakers && client.contextMode !== 'none' && contextProfile.characters.length) {
+      const loaded = await this.loader.loadTrack(track, { signal });
+      const units = subtitle.toUnits(loaded.subtitle);
+      const characters = contextProfile.characters;
+      const key = speakerKey(track.id, units, characters);
+      if (units.length && job.speakerMap?.key !== key) {
+        this.speakerProgress(job, 'started', 'Identifying speakers and listeners', backendName);
+        try {
+          const rows = await mapSpeakers({
+            client, units, characters, signal,
+            progress: (done, total) => this.speakerProgress(job, 'progress',
+              'Checking dialogue ' + done + ' / ' + total, backendName, null, done, total),
+          });
+          if (signal.aborted) throw this.cancellationError();
+          job.speakerMap = { key, rows };
+          this.speakerProgress(job, 'done', 'Matched ' + Object.keys(rows).length + ' lines to characters', backendName);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          const retry = error.retryableBackend || isBackendUnavailableError(error);
+          this.speakerProgress(job, retry ? 'failed' : 'fallback',
+            retry ? 'Speaker identification interrupted' : 'Using explicit subtitle labels only', backendName, errorText(error));
+          if (retry) throw error;
+          job.speakerMap = { key, rows: {} };
+        }
+        return { nextStep: 'Speaker check complete. Ready to translate' };
+      }
+    }
+
     let translateError = null;
     const originalTranslate = client.translate.bind(client);
     client.translate = async (options) => {
@@ -1287,7 +1360,15 @@ class Worker {
     };
     const emit = (event) => {
       if (!event || typeof event !== 'object') return;
-      if (event.type === 'language:start') {
+      if (event.type?.startsWith('agreement:')) {
+        this.queue.setProgress(job, {
+          phase: 'agreement', message: event.message, backendName,
+        });
+        this.queue.emitQueueEvent(job, event.type.replace(':', '-'), {
+          summary: event.message + ' — ' + this.queue.jobDescription(job),
+          ok: !event.error, error: event.error,
+        });
+      } else if (event.type === 'language:start') {
         const tag = event.tag ? String(event.tag) : null;
         const tagNote = tag ? ` (track tag: ${tag})` : '';
         this.queue.setProgress(job, {
@@ -1352,25 +1433,16 @@ class Worker {
               to,
               total: Number.isFinite(event.totalLines) ? event.totalLines : null,
               count: Number.isFinite(event.count) ? event.count : null,
-              source: liveText(event.source ?? ''),
+              source: event.source ?? '',
+              stage: event.stage ?? 'translate',
+              lines: event.lines ?? [],
             },
             results,
           },
         });
       } else if (event.type === 'lines:done') {
-        const live = liveCurrent(job);
-        const results = Array.isArray(live.results) ? live.results.slice() : [];
-        const incoming = Array.isArray(event.results) ? event.results : [];
-        for (const item of incoming) {
-          if (!item || typeof item !== 'object') continue;
-          results.push({
-            line: Number.isFinite(item.line) ? item.line : null,
-            source: liveText(item.source ?? ''),
-            target: liveText(item.target ?? ''),
-          });
-        }
         this.queue.setProgress(job, {
-          live: { active: null, results: results.slice(-LIVE_RESULTS_MAX) },
+          live: { active: null, results: event.results ?? [] },
         });
       } else if (event.type === 'translate' && Number.isFinite(event.done) && Number.isFinite(event.total)) {
         const percent = event.total > 0
@@ -1425,6 +1497,7 @@ class Worker {
       try {
         result = await runTranslation({
           jobs: [{ track: translationTrack, sourceLang: sourceCode }],
+          speakerMap: identifySpeakers ? job.speakerMap : null,
           targetLang,
           contextProfile,
           fileContextProfiles: null,
