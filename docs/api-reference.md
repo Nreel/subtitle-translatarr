@@ -150,7 +150,7 @@ connectivity/model list before saving.
 | PUT | `/api/titles/:id/context` | `{ profile, season? }` | `{ ok: true, title }`; saves normalized profile for that season (omitted `season` = title's default/first season, `null` = movie/title-wide) and cancels queued context jobs for that season only. |
 | POST | `/api/titles/:id/context/generate` | `{ season? }` | `{ ok: true, jobId, queued, seasonNumber, seasonLabel, reason? }` (queues manual context job for that season; same-season jobs dedupe). |
 | POST | `/api/titles/:id/queue` | `{ files: [{ fileId, trackId? }] }` | Queue selected files for one title using explicit/selected/profile tracks; returns the same summary counters as `/api/queue/missing`. |
-| POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId }` | `{ ok: true, jobId }`; validates file/scanned/track/target-not-present, marks manual track, queues job. |
+| POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId, replaceTarget? }` | `{ ok: true, jobId }`; validates file/scanned/track, marks manual track, queues job. Files that already have a target subtitle are normally rejected (`400`); `replaceTarget: true` queues a user-requested replacement (job persisted with `replaceTarget: true`). When the job runs, old target sidecars are moved to `.replaced-<timestamp>[-n].bak` backups (never overwritten) and the new translation becomes the canonical sidecar; embedded target tracks are untouched (a sidecar is written alongside). |
 | GET | `/api/titles/:id/files/:fileId/tracks/:trackId/preview` | — | `{ ok: true, ...preview }`; preview lines/cache for a translatable track. |
 | POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`. Manual queueing ignores the library monitor mode (including in `none` mode) and marks jobs `userQueued` so they survive monitor-mode pruning until cancelled, a target subtitle appears, or the file/title is deleted; `unmonitored` is `0` unless a monitored-only pass is requested. |
 | POST | `/api/queue/mismatches` | optional `{ titleId, fileId }` | Queue translations for files whose current-target `targetVerification.status` is `mismatch` (verified target subtitle actually in another language). Returns `{ ok, titles, files, queued, updated, alreadyQueued, mismatches, unscanned, noSourceTrack, missing, unmonitored }`. Sets `replaceMismatch: true` and `userQueued: true`; uses verified detected language as source override for mislabeled target tracks; mismatched target sidecars are moved aside to `.mismatch-*.bak` after successful replacement. |
@@ -306,6 +306,7 @@ Job view (`progress` plus metadata):
   },
   "verification": null,
   "replaceMismatch": false,
+  "replaceTarget": false,
   "createdAt": "...", "startedAt": "...", "finishedAt": null, "outputPath": null
 }
 ```
@@ -329,7 +330,7 @@ to latest 3 in `toView`.
   stamps the saved profile with the current `languageProfile.targetLang` when one is
   configured. Files include
   `path`, `relativePath`, `seasonNumber`, `episodeNumber`, `episodeLabel`, `exists`,
-  `scanned`, `hasTargetSub`, `targetTracks`, selection fields, `targetVerification`
+  `scanned`, `hasTargetSub`, `replacementTrackId` (source track suggested for explicit re-translation when `hasTargetSub` is true, otherwise `null`), `targetTracks`, selection fields, `targetVerification`
   (latest verification result when `verifyTargetSubtitles` is enabled, otherwise `null`),
   `tracks[]` (language/codec/title/dialogue/translatable/reason), `activeJobId` (active
   translation or verification job); `contextJobs` lists

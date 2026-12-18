@@ -547,16 +547,17 @@ async function queueTranslation(file, button) {
   if (button) { button.disabled = true; button.textContent = 'Queueing…'; }
   try {
     await api(`/api/titles/${encodeURIComponent(titleId)}/files/${encodeURIComponent(file.id)}/translate`, {
-      method: 'POST', body: { trackId: track.id },
+      method: 'POST',
+      body: { trackId: track.id, ...(file.hasTargetSub ? { replaceTarget: true } : {}) },
     });
     detailSelections[file.id] = track.id;
-    toast('Translation queued', 'success');
+    toast(file.hasTargetSub ? 'Re-translation queued' : 'Translation queued', 'success');
     await Promise.allSettled([refreshDetail(true), ctxRef.refreshOverview()]);
   } catch (err) {
     toast(err.message, 'error');
     if (button && button.isConnected) {
       button.disabled = false;
-      button.textContent = 'Queue translation';
+      button.textContent = file.hasTargetSub ? 'Re-translate' : 'Queue translation';
     }
   }
 }

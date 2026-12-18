@@ -1081,16 +1081,22 @@ class Library {
           && file.targetVerification.status === 'mismatch'
           && verificationMatchesProfile,
         );
-        if (!preserveMismatchRepair) {
+        const preserveReplacement = Boolean(
+          activeTranslate
+          && activeTranslate.replaceTarget
+          && (activeTranslate.manual || activeTranslate.userQueued),
+        );
+        const preserveActiveTranslate = preserveMismatchRepair || preserveReplacement;
+        if (!preserveActiveTranslate) {
           this.queue.removeForFile(file.path, {
             reason: 'Target-language subtitle is already present',
             includeVerify: false,
           });
         }
         if (verifyEnabledForTitle) {
-          if (preserveMismatchRepair) {
+          if (preserveActiveTranslate) {
             markVerifyRemoved(this.queue.removeVerifyForFile(file.path, {
-              reason: 'Mismatch translation is queued',
+              reason: preserveMismatchRepair ? 'Mismatch translation is queued' : 'Replacement translation is queued',
               persist: false,
               notify: false,
             }));
@@ -1286,7 +1292,7 @@ class Library {
   // User queue actions
   // ---------------------------------------------------------------------------
 
-  queueTranslation(titleId, fileId, trackId) {
+  queueTranslation(titleId, fileId, trackId, { replaceTarget = false } = {}) {
     const title = this.state.titles[titleId];
     if (!title) throw httpError(404, 'Title not found');
     const file = title.files?.[fileId] ?? Object.values(title.files || {}).find((entry) => entry.id === fileId);
@@ -1299,17 +1305,29 @@ class Library {
     if (!track.translatable) throw httpError(400, track.reason || 'Track cannot be translated');
     const profile = this.settings.getLanguageProfile();
     const targetLang = profile.targetLang;
-    if (file.hasTargetSub || hasTargetSubtitle(file.tracks, targetLang, {
+    const targetPresent = Boolean(file.hasTargetSub || hasTargetSubtitle(file.tracks, targetLang, {
       sourceLangMode: profile.sourceLangMode,
       untaggedSubtitleMode: profile.untaggedSubtitleMode,
-    })) {
+    }));
+    if (targetPresent && !replaceTarget) {
       throw httpError(400, 'Target-language subtitle already exists for this file');
+    }
+    if (replaceTarget) {
+      const targetKey = languageProfileKey(String(targetLang ?? '').trim());
+      const trackCode = trackLanguageCode(track, profile.sourceLangMode, {
+        untaggedSubtitleMode: profile.untaggedSubtitleMode,
+      });
+      if (targetKey && trackCode && languageProfileKey(trackCode) === targetKey) {
+        throw httpError(400, 'Choose a source-language track to re-translate from');
+      }
     }
 
     file.manualTrackId = track.id;
-    file.selectedTrackId = track.id;
-    file.selectedSource = 'manual';
-    file.selectionReason = null;
+    if (!targetPresent) {
+      file.selectedTrackId = track.id;
+      file.selectedSource = 'manual';
+      file.selectionReason = null;
+    }
     title.updatedAt = new Date().toISOString();
 
     const result = this.queue.enqueueTranslate({
@@ -1321,13 +1339,17 @@ class Library {
       seasonNumber: this.seasonNumberForFile(title, file),
       trackId: track.id,
       trackLabel: trackLabel(track),
+      replaceTarget: Boolean(replaceTarget),
       manual: true,
       userQueued: true,
     });
     result.job.manual = true;
     result.job.userQueued = true;
+    if (replaceTarget) result.job.replaceTarget = true;
     if (result.job.trackId !== track.id) {
       result.job.trackId = track.id;
+      result.job.trackLabel = trackLabel(track);
+    } else if (replaceTarget) {
       result.job.trackLabel = trackLabel(track);
     }
     this.persistNow();

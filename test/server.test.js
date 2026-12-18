@@ -388,6 +388,62 @@ test('queue mismatches route queues verified target-language mismatches', async 
   }
 });
 
+test('translate route replaceTarget re-targets a file with an existing target subtitle', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        languageProfile: { targetLang: 'ru', sourceLanguages: ['en'], preferDialogue: true },
+        library: { monitorMode: 'none' },
+        queue: { autoContext: false },
+      }),
+    });
+    assert.equal(put.status, 200);
+    const now = new Date().toISOString();
+    ctx.app.state.titles['sonarr:911'] = {
+      id: 'sonarr:911', source: 'sonarr', kind: 'series', title: 'Replace Show', monitored: true,
+      path: '/media/replace', contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: '/media/replace/e1.mkv', exists: true, scanned: true, hasTargetSub: true,
+          monitored: true, manualTrackId: null, selectedTrackId: null, selectedSource: null, selectionReason: null,
+          tracks: [
+            { id: 'en', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'srt' },
+            { id: 'ru', translatable: true, language: { code: 'RU' }, source: 'sidecar', format: 'srt', path: '/media/replace/e1.ru.srt' },
+          ],
+        },
+      },
+    };
+    const route = '/api/titles/sonarr:911/files/f1/translate';
+
+    const rejected = await call(route, { method: 'POST', body: JSON.stringify({ trackId: 'en' }) });
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /Target-language subtitle already exists/);
+    assert.equal(ctx.app.state.queue.length, 0);
+
+    const response = await call(route, {
+      method: 'POST',
+      body: JSON.stringify({ trackId: 'en', replaceTarget: true }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.ok(body.jobId);
+    const job = ctx.app.state.queue.find((entry) => entry.id === body.jobId)
+      ?? ctx.app.state.history.find((entry) => entry.id === body.jobId);
+    assert.ok(job);
+    assert.equal(job.replaceTarget, true);
+    assert.equal(job.manual, true);
+    assert.equal(job.userQueued, true);
+    assert.equal(job.trackId, 'en');
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('clear history route requires session and clears history/events while keeping active queue', async () => {
   const ctx = await startTestServer();
   try {

@@ -272,13 +272,16 @@ const ECHO_RETRY_BUMP = 0.3;
  */
 const DEFAULT_SYSTEM_PROMPT = `Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, tone and style;`
   + ' do not censor; keep line breaks inside a line as they are.'
+  + ' Follow the translation brief on every line: use character details (gender, relations, role, speech)'
+  + ' to choose pronouns, gender agreement, forms of address and names, and use glossary and do-not-translate'
+  + ' terms exactly as written.'
   + ' The user message is JSON: "history" is already-translated context to match (do not re-translate it),'
   + ' "lines" are the lines to translate now, each with number "n" and "text".'
   + ' Translate each line on its own; never move words between lines.'
   + ' Answer with ONLY a JSON object mapping every number to its translation, e.g. {"1":"...","2":"..."} - nothing else.'
   + '\n{{context}}';
 
-const CONTEXT_BRIEF_LABEL = 'Translation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):';
+const CONTEXT_BRIEF_LABEL = 'Translation brief and terminology rules (follow strictly; use character gender, relations, role and speech to choose pronouns, gender agreement and forms of address, and keep names, terms, register and style exactly as specified):';
 
 /** Expand a system-prompt template (or the built-in default) for one request. */
 function renderSystemPrompt(template, { sourceName, targetName, context } = {}) {
@@ -1308,7 +1311,7 @@ class OpenAICompatibleClient {
         textContract(languageName, lines.length),
         sourceName ? `The source lines are in ${sourceName}; translate from it, do not answer in it.` : null,
         this.contextMode !== 'none' && context
-          ? `Translation brief and terminology rules (follow strictly):\n${context}`
+          ? `${CONTEXT_BRIEF_LABEL}\n${context}`
           : null,
       ].filter(Boolean).join('\n\n');
       const messages = [{ role: 'system', content: system }];

@@ -376,16 +376,44 @@ function cleanLines(lines) {
   return out;
 }
 
+/** Priority 0 = terminology/character essentials, 3 = neighbor lines dropped first. */
+const CONTEXT_SECTION_PRIORITY = { brief: 2, characters: 0, glossary: 0, noTranslate: 0, style: 1, notes: 2, before: 3, after: 3 };
+
+/**
+ * Drop whole sections lowest-priority first (last matching section first,
+ * never the last remaining one) until the joined text fits the limit.
+ */
+function dropSectionsOverLimit(sections, limit) {
+  if (!(typeof limit === 'number' && Number.isFinite(limit) && limit > 0)) return sections;
+  const kept = sections.slice();
+  const joinedLength = () => kept.reduce((sum, section, index) => sum + section.text.length + (index > 0 ? 2 : 0), 0);
+  for (const priority of [3, 2, 1]) {
+    while (joinedLength() > limit && kept.length > 1) {
+      let removeIndex = -1;
+      for (let index = kept.length - 1; index >= 0; index -= 1) {
+        if (kept[index].priority === priority) {
+          removeIndex = index;
+          break;
+        }
+      }
+      if (removeIndex < 0) break;
+      kept.splice(removeIndex, 1);
+    }
+  }
+  return kept;
+}
+
 function formatLLMContext(profile, { previousLines = [], followingLines = [], maxChars } = {}) {
   const p = normalizeContextProfile(profile);
   const sections = [];
+  const add = (kind, text) => sections.push({ priority: CONTEXT_SECTION_PRIORITY[kind], text });
 
   const brief = [];
   if (p.synopsis) brief.push(`Synopsis: ${p.synopsis}`);
   if (p.genre) brief.push(`Genre: ${p.genre}`);
   if (p.tone) brief.push(`Tone: ${p.tone}`);
   if (p.setting) brief.push(`Setting: ${p.setting}`);
-  if (brief.length > 0) sections.push(['Translation brief:', ...brief].join('\n'));
+  if (brief.length > 0) add('brief', ['Translation brief:', ...brief].join('\n'));
 
   if (p.characters.length > 0) {
     const lines = ['Characters:'];
@@ -400,7 +428,7 @@ function formatLLMContext(profile, { previousLines = [], followingLines = [], ma
       const suffix = extras.length > 0 ? ` (${extras.join('; ')})` : '';
       lines.push(`- ${character.source}${target}${suffix}`);
     }
-    sections.push(lines.join('\n'));
+    add('characters', lines.join('\n'));
   }
 
   if (p.glossary.length > 0) {
@@ -412,7 +440,7 @@ function formatLLMContext(profile, { previousLines = [], followingLines = [], ma
       const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : '';
       lines.push(`- ${entry.source} => ${entry.target}${suffix}`);
     }
-    sections.push(lines.join('\n'));
+    add('glossary', lines.join('\n'));
   }
 
   const coveredSources = p.glossary.map((entry) => entry.source);
@@ -426,7 +454,7 @@ function formatLLMContext(profile, { previousLines = [], followingLines = [], ma
   if (noTranslate.length > 0) {
     const lines = ['Do not translate:'];
     for (const term of noTranslate) lines.push(`- ${term}`);
-    sections.push(lines.join('\n'));
+    add('noTranslate', lines.join('\n'));
   }
 
   const style = [];
@@ -435,28 +463,29 @@ function formatLLMContext(profile, { previousLines = [], followingLines = [], ma
   if (p.style.profanity !== 'default') style.push(`- Profanity: ${p.style.profanity}`);
   if (p.style.keepLineBreaks === false) style.push('- Keep line breaks: no');
   if (p.style.maxLineChars !== null) style.push(`- Max line length: ${p.style.maxLineChars} characters`);
-  if (style.length > 0) sections.push(['Style:', ...style].join('\n'));
+  if (style.length > 0) add('style', ['Style:', ...style].join('\n'));
 
-  if (p.notes) sections.push(`Notes:\n${p.notes}`);
+  if (p.notes) add('notes', `Notes:\n${p.notes}`);
 
   const prev = cleanLines(previousLines);
   if (prev.length > 0) {
     const lines = ['Source lines before this batch (context only, already translated):'];
     prev.forEach((line, index) => lines.push(`${index + 1}. ${line}`));
-    sections.push(lines.join('\n'));
+    add('before', lines.join('\n'));
   }
 
   const next = cleanLines(followingLines);
   if (next.length > 0) {
     const lines = ['Source lines after this batch (context only, do not translate yet):'];
     next.forEach((line, index) => lines.push(`${index + 1}. ${line}`));
-    sections.push(lines.join('\n'));
+    add('after', lines.join('\n'));
   }
 
-  let text = sections.join('\n\n');
   const limit = maxChars == null
     ? p.window.maxChars
     : (typeof maxChars === 'number' && Number.isFinite(maxChars) ? maxChars : p.window.maxChars);
+  const kept = dropSectionsOverLimit(sections, limit);
+  let text = kept.map((section) => section.text).join('\n\n');
   text = truncateLineAware(text, limit);
   return text;
 }

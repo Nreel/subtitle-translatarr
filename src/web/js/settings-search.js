@@ -128,7 +128,7 @@ const BACKEND_MODEL_FIELDS = [
   {
     field: 'systemPrompt',
     label: 'System prompt',
-    description: 'The instruction text sent to the AI to translate subtitles. You can edit it; {{source}}, {{target}} and {{context}} are filled in automatically.',
+    description: 'The instruction text sent to the AI to translate subtitles. You can edit it; {{source}}, {{target}} and {{context}} are filled in automatically. Keep {{context}} to include the season brief, characters and glossary with strict rules for character gender, relations, role and speech, and glossary/no-translate terms.',
     keywords: ['prompt', 'system', 'instruction', 'template', 'context', 'placeholder', 'translate', 'customize', 'message'],
     tab: 'translation',
   },

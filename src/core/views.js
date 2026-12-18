@@ -1,6 +1,6 @@
 'use strict';
 
-const { episodeLabel, trackLanguageCode } = require('./tracks');
+const { episodeLabel, trackLanguageCode, selectSourceTrack } = require('./tracks');
 const { languageProfileKey } = require('./language-profile');
 const { normalizePath } = require('./util');
 const {
@@ -198,6 +198,11 @@ function buildTitleView({ state, settings, queue, titleId }) {
     const activeJob = typeof queue.findActiveJobForFile === 'function'
       ? queue.findActiveJobForFile(file.path)
       : queue.findActiveForFile(file.path);
+    const replacementTrack = file.hasTargetSub
+      ? (file.manualTrackId
+        ? tracks.find((track) => track.id === file.manualTrackId && track.translatable)
+        : null) ?? selectSourceTrack(tracks, profile, { ignoreTargetSubtitle: true }).track
+      : null;
     const targetTracks = tracks
       .map((track) => ({
         track,
@@ -224,6 +229,7 @@ function buildTitleView({ state, settings, queue, titleId }) {
       exists: Boolean(file.exists),
       scanned: file.scanned !== false,
       hasTargetSub: Boolean(file.hasTargetSub),
+      replacementTrackId: replacementTrack?.id ?? null,
       targetTracks,
       selectedTrackId: file.selectedTrackId ?? null,
       selectedSource: file.selectedSource ?? null,

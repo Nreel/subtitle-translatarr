@@ -89,6 +89,7 @@ class Queue {
       trackLabel: fields.trackLabel ?? null,
       sourceLangOverride: fields.sourceLangOverride ?? null,
       replaceMismatch: Boolean(fields.replaceMismatch),
+      replaceTarget: Boolean(fields.replaceTarget),
       manual: Boolean(fields.manual),
       userQueued: Boolean(fields.userQueued),
       state: 'queued',
@@ -162,6 +163,7 @@ class Queue {
     trackLabel = null,
     sourceLangOverride = null,
     replaceMismatch = false,
+    replaceTarget = false,
     manual = false,
     userQueued = false,
   }) {
@@ -181,6 +183,10 @@ class Queue {
         }
         if (replaceMismatch && !existing.replaceMismatch) {
           existing.replaceMismatch = true;
+          changed = true;
+        }
+        if (replaceTarget && !existing.replaceTarget) {
+          existing.replaceTarget = true;
           changed = true;
         }
         if (sourceLangOverride && !existing.sourceLangOverride) {
@@ -227,6 +233,7 @@ class Queue {
         existing.trackLabel = trackLabel;
         existing.sourceLangOverride = sourceLangOverride ?? existing.sourceLangOverride ?? null;
         existing.replaceMismatch = Boolean(existing.replaceMismatch || replaceMismatch);
+        existing.replaceTarget = Boolean(existing.replaceTarget || replaceTarget);
         existing.manual = Boolean(existing.manual || manual);
         existing.userQueued = Boolean(existing.userQueued || userQueued);
         existing.episodeLabel = episodeLabel ?? existing.episodeLabel;
@@ -253,6 +260,7 @@ class Queue {
       trackLabel,
       sourceLangOverride,
       replaceMismatch,
+      replaceTarget,
       manual,
       userQueued: Boolean(userQueued || existing?.userQueued),
     });
@@ -693,6 +701,7 @@ class Queue {
       filePath: job.filePath ?? null,
       trackLabel: job.trackLabel ?? null,
       replaceMismatch: Boolean(job.replaceMismatch),
+      replaceTarget: Boolean(job.replaceTarget),
       manual: Boolean(job.manual),
       userQueued: Boolean(job.userQueued),
       progress: {

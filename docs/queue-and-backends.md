@@ -38,8 +38,9 @@ Fields include `id`, `type`, `titleId`, `titleName`, `kind`, `filePath` (transla
 `episodeLabel`, `seasonNumber`/`seasonLabel` (both context and translation jobs; translation
 jobs use the resolved file season so the queue can link to that season's context),
 `trackId`/`trackLabel`, `manual`, `userQueued` (manual bulk queueing from **Queue missing
-translations** / **Queue missing** / **Queue selected**), `state`, `progress`, `error`,
-`reason`, `outputPath`, cancel flags, and timestamps.
+translations** / **Queue missing** / **Queue selected**), `replaceTarget` (explicit
+per-file **Re-translate** of a file that already has a target subtitle), `state`,
+`progress`, `error`, `reason`, `outputPath`, cancel flags, and timestamps.
 
 States:
 
@@ -287,6 +288,20 @@ Overview (`GET /api/overview`) polling every 1.5s drives:
 - Bulk queueing only creates translation jobs; automatic context generation still follows
   the **Auto context** setting (use **Generate context** or enable Auto context on
   events/titles), limited to files eligible under the monitor mode.
+
+### Re-translating a file with a target subtitle
+
+- An episode card whose file already has a target subtitle shows **Re-translate** instead
+  of **Queue translation**. A usable source track is preselected (the file's
+  `replacementTrackId` when no explicit selection exists).
+- Clicking it posts `{ trackId, replaceTarget: true }` to
+  `POST /api/titles/:id/files/:fileId/translate`; the job is persisted with
+  `replaceTarget: true` and is kept alive while queued/running (target-present
+  reconciliation does not prune it). When it runs, old target sidecars are moved to
+  `.replaced-<timestamp>[-n].bak` backups (never overwritten), the new sidecar is canonical,
+  and embedded target tracks are untouched.
+- Bulk queueing (**Select all missing** / **Queue selected**) still skips target-present
+  files; only the explicit per-file action replaces an existing target subtitle.
 
 ### Queueing target-language mismatches
 

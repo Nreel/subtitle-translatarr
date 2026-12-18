@@ -1360,8 +1360,8 @@ class App {
     }
   }
 
-  queueTranslation(titleId, fileId, trackId) {
-    return this.library.queueTranslation(titleId, fileId, trackId);
+  queueTranslation(titleId, fileId, trackId, options = {}) {
+    return this.library.queueTranslation(titleId, fileId, trackId, options);
   }
 
   queueContext(titleId, seasonNumber) {

@@ -621,6 +621,50 @@ test('formatLLMContext truncates line-aware with maxChars and respects unlimited
   const defaultProfile = { synopsis: 'short' };
   assert.equal(formatLLMContext(defaultProfile), 'Translation brief:\nSynopsis: short');
 });
+
+test('formatLLMContext drops neighbor, notes and brief sections before characters and glossary under a tight limit', () => {
+  const profile = {
+    synopsis: `Synopsis ${'s'.repeat(120)}`,
+    characters: [{ source: 'Alice', target: 'Алиса', gender: 'female', relations: 'sister of Bob', role: 'captain', speech: 'formal' }],
+    glossary: [{ source: 'FTL', target: '超光速' }],
+    noTranslate: ['API'],
+    style: { formality: 'formal' },
+    notes: `Notes ${'n'.repeat(120)}`,
+    window: { maxChars: 4000 },
+  };
+  const options = {
+    previousLines: [`Before ${'p'.repeat(80)}`],
+    followingLines: [`After ${'f'.repeat(80)}`],
+  };
+  const full = formatLLMContext(profile, options);
+  assert.ok(full.includes('Translation brief:'));
+  assert.ok(full.includes('Notes:'));
+  assert.ok(full.includes('Source lines before this batch'));
+  assert.ok(full.includes('Source lines after this batch'));
+
+  const tightLimit = 300;
+  const tight = formatLLMContext(profile, { ...options, maxChars: tightLimit });
+  assert.ok(tight.length <= tightLimit);
+  assert.ok(tight.includes('Characters:\n- Alice => Алиса (gender: female; role: captain; relations: sister of Bob; speech: formal)'));
+  assert.ok(tight.includes('Glossary:\n- FTL => 超光速'));
+  assert.ok(tight.includes('Do not translate:\n- API'));
+  assert.ok(tight.includes('Style:\n- Formality: formal'));
+  assert.ok(!tight.includes('Source lines before this batch'), 'neighbors are dropped first');
+  assert.ok(!tight.includes('Source lines after this batch'), 'neighbors are dropped first');
+  assert.ok(!tight.includes('Notes:'), 'notes are dropped before terminology');
+  assert.ok(!tight.includes('Translation brief:'), 'synopsis brief is dropped before terminology');
+
+  const fromWindow = formatLLMContext({ ...profile, window: { maxChars: tightLimit } }, options);
+  assert.ok(fromWindow.length <= tightLimit);
+  assert.ok(fromWindow.includes('Characters:'));
+  assert.ok(fromWindow.includes('Glossary:'));
+  assert.ok(!fromWindow.includes('Source lines'));
+  assert.ok(!fromWindow.includes('Notes:'));
+
+  const keepsAtLeastOne = formatLLMContext({ synopsis: 'x'.repeat(200) }, { maxChars: 20 });
+  assert.ok(keepsAtLeastOne.length <= 20);
+  assert.ok(keepsAtLeastOne.endsWith('…'));
+});
 test('contextWindowLines returns bounded neighbor texts', () => {
   const units = ['u0', 'u1', 'u2', 'u3', 'u4'].map((text) => ({ text }));
   assert.deepEqual(contextWindowLines(units, 2, 3, { previousLines: 2, followingLines: 2 }), {

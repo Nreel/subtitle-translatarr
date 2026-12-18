@@ -44,7 +44,9 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     const chosenValid = chosen && tracks.some((track) => track.id === chosen && track.translatable);
     if (!chosenValid) {
       const selected = file.selectedTrackId && tracks.find((track) => track.id === file.selectedTrackId && track.translatable);
-      chosen = selected ? selected.id : null;
+      const replacement = !selected && file.replacementTrackId
+        && tracks.find((track) => track.id === file.replacementTrackId && track.translatable);
+      chosen = selected ? selected.id : (replacement ? replacement.id : null);
     }
     selections[file.id] = chosen;
     chosenByFile.set(file.id, chosen);
@@ -110,9 +112,10 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     if (scanned && file.hasTargetSub) fileBadges.appendChild(badge('Target subtitle present', 'badge-success'));
     if (scanned && file.exists && !file.hasTargetSub) fileBadges.appendChild(badge('Needs translation', 'badge-warning'));
 
+    const queueLabel = file.hasTargetSub ? 'Re-translate' : 'Queue translation';
     const queueBtn = h('button', {
-      type: 'button', class: 'btn btn-primary', id: `queue-${file.id}`,
-    }, 'Queue translation');
+      type: 'button', class: 'btn btn-primary', id: `queue-${file.id}`, title: '',
+    }, queueLabel);
     const verification = file.targetVerification || null;
     const mismatchBtn = verification && verification.status === 'mismatch'
       ? h('button', {
@@ -128,12 +131,17 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     }
     const setQueueButtonState = () => {
       const selectedTrack = chosenTrackFor(file, selections);
-      queueBtn.disabled = !file.exists || !scanned || file.hasTargetSub || !selectedTrack;
+      queueBtn.disabled = !file.exists || !scanned || !selectedTrack;
+      queueBtn.textContent = queueLabel;
       if (!file.exists) queueBtn.title = 'File is missing';
       else if (!scanned) queueBtn.title = 'Use Rescan title to inspect subtitle tracks first';
-      else if (file.hasTargetSub) queueBtn.title = 'Target-language subtitle already exists';
-      else if (!selectedTrack) queueBtn.title = 'Select a translatable track first';
-      else queueBtn.title = '';
+      else if (!selectedTrack) {
+        queueBtn.title = file.hasTargetSub
+          ? 'Select a source track first to re-translate'
+          : 'Select a translatable track first';
+      } else if (file.hasTargetSub) {
+        queueBtn.title = 'Replaces the existing target subtitle. The old subtitle is kept as a .bak backup.';
+      } else queueBtn.title = '';
     };
     setQueueButtonState();
     queueBtn.addEventListener('click', () => handlers.onQueue(file, queueBtn));
@@ -368,7 +376,7 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
       !scanned
         ? h('span', { class: 'small muted' }, 'Not scanned yet — press "Rescan title" to probe subtitle tracks.')
         : (file.hasTargetSub
-          ? h('span', { class: 'small muted' }, 'Target-language subtitle already exists.')
+          ? h('span', { class: 'small muted' }, 'Re-translating replaces the target subtitle. The old subtitle is kept as a .bak backup.')
           : null),
       file.lastScannedAt ? h('span', { class: 'small muted' }, `Scanned ${formatDate(file.lastScannedAt)}`) : null));
 

@@ -77,7 +77,15 @@ signs-only track whose title did not mark it), the worker retries the next auto-
 source track in language-priority order. Manually selected tracks never fall back.
 
 A target-language subtitle already present (embedded or sidecar, any supported format)
-sets `hasTargetSub=true`, clears selection, and prevents/prunes translation jobs.
+sets `hasTargetSub=true`, clears selection, and prevents/prunes automatic translation
+jobs. The exception is an explicit per-file **Re-translate** request (`replaceTarget: true`
+on `POST /api/titles/:id/files/:fileId/translate`): it queues a user-requested replacement
+even though a target subtitle is present. When it runs, old target-language sidecars are
+moved aside to `.replaced-<timestamp>[-n].bak` backups next to the video (never
+overwritten), the new translation becomes the canonical target sidecar, embedded target
+tracks are never modified (a sidecar is written alongside), and a fresh verification is
+scheduled when target verification is enabled. Automatic/bulk missing-translation
+queueing still skips files that already have a target subtitle.
 
 When an existing file’s media is updated in place (upgrade/redownload detected via
 changed Arr file id, mtime, or size at the same mapped path), the old target-language
@@ -174,8 +182,10 @@ on import and state load. Movies always use `default`. Context jobs store
 supported), and save under that season key. Translation jobs resolve the file's season the
 same way and pass that season's profile, characters, glossary and no-translate terms to
 the pipeline. A saved profile counts as present for the current target language only when
-`profile.targetLang` matches `languageProfile.targetLang` (base-language comparison); a
-stale/missing target language is what auto context regenerates.
+`profile.targetLang` matches `languageProfile.targetLang` (base-language comparison). A
+profile whose `targetLang` differs from the current target is not applied to translation
+(and is not sent to the translation LLM); auto context regenerates it, and the UI marks it
+as stale for the current target.
 
 Each season's optional context profile can be:
 
@@ -221,7 +231,11 @@ warning banner.
 `formatLLMContext()` builds the system-prompt brief with sections for translation brief,
 characters, glossary, do-not-translate, style, notes, and (when requested) source lines
 before/after the batch as context-only guidance; output is truncated line-aware to the
-profile window `maxChars` (default 4000).
+profile window `maxChars` (default 4000). When `maxChars` is tight, lower-priority
+sections are dropped first: neighbor source lines (after the batch) and then neighbor
+source lines (before the batch), followed by notes and then the story brief, then style.
+Characters, glossary and do-not-translate terms are trimmed only after those sections are
+gone.
 
 ## 4. System prompt
 
@@ -230,7 +244,7 @@ shown in **Settings → Backends → Translation → System prompt**). The built
 sent when the field is blank:
 
 ```text
-Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, tone and style; do not censor; keep line breaks inside a line as they are. The user message is JSON: "history" is already-translated context to match (do not re-translate it), "lines" are the lines to translate now, each with number "n" and "text". Translate each line on its own; never move words between lines. Answer with ONLY a JSON object mapping every number to its translation, e.g. {"1":"...","2":"..."} - nothing else.
+Translate each subtitle line from {{source}} to {{target}}. Preserve meaning, tone and style; do not censor; keep line breaks inside a line as they are. Follow the translation brief on every line: use character details (gender, relations, role, speech) to choose pronouns, gender agreement, forms of address and names, and use glossary and do-not-translate terms exactly as written. The user message is JSON: "history" is already-translated context to match (do not re-translate it), "lines" are the lines to translate now, each with number "n" and "text". Translate each line on its own; never move words between lines. Answer with ONLY a JSON object mapping every number to its translation, e.g. {"1":"...","2":"..."} - nothing else.
 {{context}}
 ```
 
@@ -272,7 +286,7 @@ Placeholders are expanded per request:
 - `{{target}}` — target language name, or `the target language` when unknown.
 - `{{context}}` — formatted translation brief/characters/glossary/no-translate/style/notes
   block from the file's season profile, preceded by
-  `Translation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):`.
+  `Translation brief and terminology rules (follow strictly; use character gender, relations, role and speech to choose pronouns, gender agreement and forms of address, and keep names, terms, register and style exactly as specified):`.
   In `none` context mode (or without a profile) it becomes empty and is trimmed.
 
 The UI displays the full template, has **Reset to default**, and includes a **How to edit
@@ -427,6 +441,11 @@ is accepted and a `track:warning` (`phase: terms`) is emitted/recorded using the
 violations only (terms fixed by the retry are not reported), and no warning is emitted when
 the retry resolves everything. Warnings are logged at job completion.
 
+This automatic check covers literal glossary/character/no-translate term usage only.
+Adherence to character gender, relations and speech style (pronouns, gender agreement,
+forms of address and similar) is driven by the translation system prompt and the strict
+brief rules; it is not automatically validated or retried.
+
 ## 10. Live progress events
 
 The pipeline emits per-track progress events consumed by `Worker`:
@@ -452,7 +471,9 @@ After a track's batches complete:
 4. Reprobe file, mark `hasTargetSub=true`, clear selection. If target verification is
    enabled, schedule a language-check job for the resulting target tracks (the
    `mismatch`-repair path first moves mismatched target sidecars to
-   `.mismatch-<timestamp>.bak` files, never overwriting them).
+   `.mismatch-<timestamp>.bak` files, never overwriting them; `replaceTarget` jobs first
+   move existing target sidecars to `.replaced-<timestamp>[-n].bak` files and leave
+   embedded target tracks untouched, writing a sidecar alongside).
 5. Trigger Bazarr `scan-disk` for the title if Bazarr API connection is configured
    (best-effort/coalesced; failures do not undo translation).
 6. Job finishes `done` with `outputPath` and `sourceLanguage` provenance; history/queue

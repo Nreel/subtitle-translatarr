@@ -516,7 +516,7 @@ test('custom system prompt template fills placeholders and keeps context optiona
   });
   assert.equal(
     mock.requests[0].system,
-    'Translate English -> Russian.\nCONTEXT:\nTranslation brief and terminology rules (follow strictly; keep names, terms, register and style exactly as specified):\nYume is the president\nJSON only.',
+    'Translate English -> Russian.\nCONTEXT:\nTranslation brief and terminology rules (follow strictly; use character gender, relations, role and speech to choose pronouns, gender agreement and forms of address, and keep names, terms, register and style exactly as specified):\nYume is the president\nJSON only.',
   );
   await client(mock.url, {
     contextMode: 'none',
@@ -1326,8 +1326,12 @@ test('OpenAI-compatible generateContext falls back on 502 structured output with
 test('system context prompt calls the brief terminology rules to follow strictly', async () => {
   const mock = await startMockOpenAICompatible();
   await client(mock.url, { contextMode: 'system' }).translate({ texts: ['a'], targetLang: 'RU', context: 'brief' });
-  assert.match(mock.requests[0].system, /follow strictly/i);
-  assert.match(mock.requests[0].system, /brief/);
+  const { system } = mock.requests[0];
+  assert.match(system, /follow strictly/i);
+  assert.match(system, /brief/);
+  assert.match(system, /character details \(gender, relations, role, speech\)/i);
+  assert.match(system, /glossary and do-not-translate terms exactly as written/i);
+  assert.match(system, /character gender, relations, role and speech to choose pronouns, gender agreement and forms of address/i);
   await mock.close();
 });
 

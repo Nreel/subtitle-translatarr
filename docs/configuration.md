@@ -156,7 +156,7 @@ Backends form an ordered priority list. Fields:
 | `presencePenalty`, `frequencyPenalty` | `null` or −2 to 2. |
 | `seed` | `null` or 0–2147483647 integer. |
 | `extraJson` | String up to 4,000 chars; JSON object merged into each `chat/completions` body. Reserved keys `messages`, `model`, `stream`, `response_format`, `max_tokens`, `max_completion_tokens` are rejected. |
-| `systemPrompt` | Translation system-prompt template up to 12,000 chars. Empty uses the built-in default. Supports `{{source}}` (source language), `{{target}}` (target language) and `{{context}}` (formatted title/season brief, characters, glossary, style and notes; replaced with empty text when context mode is `none` or no profile exists). The built-in default is returned as `promptDefaults.systemPrompt` in the settings snapshot and shown prefilled in the Translation tab. |
+| `systemPrompt` | Translation system-prompt template up to 12,000 chars. Empty uses the built-in default, which tells the model to follow the translation brief on every line (character details for pronouns, gender agreement, forms of address and names; glossary and do-not-translate terms exactly as written). Supports `{{source}}` (source language), `{{target}}` (target language) and `{{context}}` (formatted title/season brief, characters, glossary, style and notes; replaced with empty text when context mode is `none` or no profile exists, or when the profile's target language differs from the current target). The built-in default is returned as `promptDefaults.systemPrompt` in the settings snapshot and shown prefilled in the Translation tab. |
 | `contextSystemPrompt` | Context/glossary generation system-prompt template up to 12,000 chars (CRLF normalized to LF and trimmed). Empty/whitespace-only uses the built-in default `DEFAULT_CONTEXT_SYSTEM_PROMPT`. Supports case-insensitive `{{source}}`, `{{target}}` and `{{metadata}}` placeholders (whitespace allowed inside braces). The default is returned as `promptDefaults.contextSystemPrompt` in the settings snapshot and shown prefilled in the Context / glossary tab. Does not change context sampling settings (`contextSettings`). |
 | `reasoning` | `off` (default), `low`, or `default` (provider default). |
 | `contextSettings` | Independent context/glossary sampling scope with the same sampling fields (`temperature`, `topP`, `topK`, `presencePenalty`, `frequencyPenalty`, `seed`, `extraJson`, `reasoning`); editable in the **Context / glossary** tab. |
@@ -167,10 +167,13 @@ History lines, Max lines per request, Context budget) and two model-settings tab
 - **Translation** — edits the backend's top-level sampling fields and the **System prompt**
   template. The template is shown in an editable textarea with **Reset to default** and a
   **How to edit the system prompt** expandable guide. Placeholders: `{{source}}`, `{{target}}`,
-  `{{context}}`. Keep the JSON-reply contract (`"history"`/`"lines"` user JSON and
+  `{{context}}`. Including `{{context}}` makes the app prepend the strict brief label
+  `Translation brief and terminology rules (follow strictly; use character gender, relations, role and speech to choose pronouns, gender agreement and forms of address, and keep names, terms, register and style exactly as specified):`
+  with straight rules to use character details and keep glossary/no-translate terms
+  exactly as written. Keep the JSON-reply contract (`"history"`/`"lines"` user JSON and
   `{"1":"..."}` reply) because replies are validated as numbered JSON; leave out
-  `{{context}}` to omit the brief, and use Reset/blank to restore the built-in prompt.
-  The plain-text fallback for servers that reject JSON response formats keeps its
+  `{{context}}` to send no context at all, and use Reset/blank to restore the built-in
+  prompt. The plain-text fallback for servers that reject JSON response formats keeps its
   built-in numbered-line system contract.
 - **Context / glossary** — edits `contextSettings` for context/glossary generation jobs
   and the backend's **Context / glossary system prompt** template (`contextSystemPrompt`).
@@ -185,7 +188,9 @@ History lines, Max lines per request, Context budget) and two model-settings tab
   speech, notes}`), `glossary` (`{source, target}`) and `noTranslate` (array of strings);
   `relations` and `speech` are plain strings. The structured `response_format` and its
   fallbacks remain app-controlled. Reset/blank restores the built-in default; customising
-  the prompt does not change `contextSettings`.
+  the prompt does not change `contextSettings`. Profiles whose `targetLang` differs from
+  the current target language are marked stale in the title UI and are not sent to the
+  translation LLM; auto context regenerates them.
 
 Each tab provides:
 
@@ -509,8 +514,8 @@ single-title `title.context` is migrated on load):
 | Glossary | Up to 500: `source`, `target`, `preserve` (forces target = source), `caseSensitive`. |
 | No-translate | Up to 200 unique terms (case-insensitive dedupe). |
 | Style | `formality`: `default`/`formal`/`informal`; `register` (200); `profanity`: `default`/`keep`/`soften`; `keepLineBreaks` (default true); `maxLineChars` 20–500 or null. |
-| Window | `previousLines` 0–30 (default 12), `followingLines` 0–30 (default 3), `maxChars` 0–20,000 (default 4,000), `sceneGapSeconds` 0.5–30 (default 3), `resetContinuityAtScene` (default true). |
-| Meta | `targetLang`, `updatedAt`. |
+| Window | `previousLines` 0–30 (default 12), `followingLines` 0–30 (default 3), `maxChars` 0–20,000 (default 4,000), `sceneGapSeconds` 0.5–30 (default 3), `resetContinuityAtScene` (default true). When `maxChars` is tight, truncation drops neighbor source lines first, then notes/synopsis and the translation brief, then style, before trimming characters, glossary and do-not-translate terms. |
+| Meta | `targetLang`, `updatedAt`. A profile whose `targetLang` differs from the current target language is not applied to translation (auto context regenerates it; the UI marks it stale). |
 
 Context generation uses metadata + sampled subtitle lines; defaults to context sampling
 temperature 0.2 and an 8192-token output budget, and degrades `json_schema` →

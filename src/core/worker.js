@@ -63,6 +63,7 @@ function quarantineSuspiciousFile(filePath, logger) {
 
 const {
   normalizeContextProfile,
+  contextMatchesTargetLang,
   stripConflictingNoTranslate,
   isContextEmpty,
   formatLLMContext,
@@ -71,7 +72,7 @@ const {
   seasonLabelFor,
   parseSeasonEpisode,
 } = require('./context');
-const { selectSourceTrack, hasTargetSubtitle } = require('./tracks');
+const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode } = require('./tracks');
 const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
@@ -669,6 +670,7 @@ class Worker {
         return true;
       }
     }
+    if (job.replaceTarget) return false;
     const found = await this.recheckFileOutput({ file, targetLang, job });
     if (!found.present) {
       this.persistNow();
@@ -923,6 +925,65 @@ class Worker {
     return moved;
   }
 
+  /**
+   * Move existing target-language sidecars aside before a forced replacement
+   * translation is committed, so nothing is overwritten or deleted. The newly
+   * written output sidecar is kept in place.
+   */
+  backupReplacedTargetSidecars(file, targetLang, keepPath = null) {
+    const profile = this.settings.getLanguageProfile();
+    const targetKey = languageProfileKey(String(targetLang ?? '').trim());
+    const sidecars = typeof this.library?.findTargetSidecarsOnDisk === 'function'
+      ? (this.library.findTargetSidecarsOnDisk(file.path, targetLang) || [])
+      : [];
+    const paths = [];
+    const seen = new Set();
+    const addPath = (candidate) => {
+      if (!candidate) return;
+      const normalized = normalizePath(candidate);
+      if (seen.has(normalized)) return;
+      seen.add(normalized);
+      paths.push(candidate);
+    };
+    for (const sidecarPath of sidecars) addPath(sidecarPath);
+    for (const track of Array.isArray(file?.tracks) ? file.tracks : []) {
+      if (!track || track.source !== 'sidecar' || !track.path) continue;
+      const code = trackLanguageCode(track, profile.sourceLangMode, {
+        untaggedSubtitleMode: profile.untaggedSubtitleMode,
+      });
+      if (!code || !targetKey || languageProfileKey(code) !== targetKey) continue;
+      addPath(track.path);
+    }
+    const keep = keepPath ? normalizePath(keepPath) : null;
+    const stamp = Date.now();
+    const warnings = [];
+    for (const sidecarPath of paths) {
+      if (keep && normalizePath(sidecarPath) === keep) continue;
+      if (!fs.existsSync(sidecarPath)) continue;
+      const base = path.basename(sidecarPath);
+      let destination = null;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const suffix = attempt === 0 ? '' : `-${attempt + 1}`;
+        const candidate = `${sidecarPath}.replaced-${stamp}${suffix}.bak`;
+        if (!fs.existsSync(candidate)) {
+          destination = candidate;
+          break;
+        }
+      }
+      if (!destination) {
+        warnings.push(`Could not move previous target subtitle ${base}: no available backup filename`);
+        continue;
+      }
+      try {
+        fs.renameSync(sidecarPath, destination);
+        warnings.push(`Moved previous target subtitle ${base} aside as ${path.basename(destination)}`);
+      } catch (error) {
+        warnings.push(`Could not move previous target subtitle ${base}: ${errorText(error)}`);
+      }
+    }
+    return warnings;
+  }
+
   async runVerifyJob(job, resolved, controller) {
     const title = this.state.titles[job.titleId];
     if (!title) return { skip: true, reason: 'Title no longer exists' };
@@ -1136,7 +1197,7 @@ class Worker {
       }
     } else {
       const preflight = await this.recheckFileOutput({ file, targetLang, job });
-      if (preflight.present) {
+      if (preflight.present && !job.replaceTarget) {
         this.markFileTargetPresent(file, title);
         if (typeof this.library?.scheduleTargetVerification === 'function') {
           this.library.scheduleTargetVerification(title, file);
@@ -1152,8 +1213,10 @@ class Worker {
 
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
     let track = job.trackId ? tracks.find((entry) => entry.id === job.trackId && entry.translatable) : null;
-    if (!track && !job.manual && !job.replaceMismatch) {
-      const choice = selectSourceTrack(tracks, profile);
+    if (!track && (!job.manual || job.replaceTarget)) {
+      const choice = selectSourceTrack(tracks, profile, {
+        ignoreTargetSubtitle: job.replaceMismatch === true || job.replaceTarget === true,
+      });
       if (choice.action === 'translate') track = choice.track;
     }
     if (!track) return { skip: true, reason: 'Source subtitle track is no longer available' };
@@ -1179,7 +1242,10 @@ class Worker {
     const contextRecord = this.library?.contextForSeason
       ? this.library.contextForSeason(title, seasonNumber)
       : (title.contexts?.[seasonKeyFor(seasonNumber)] ?? null);
-    const contextProfile = normalizeContextProfile(contextRecord?.profile ?? null);
+    const storedContextProfile = normalizeContextProfile(contextRecord?.profile ?? null);
+    const contextProfile = contextMatchesTargetLang(storedContextProfile, targetLang)
+      ? storedContextProfile
+      : normalizeContextProfile(null);
     const backend = resolved.backend;
     const client = resolved.client;
     const { signal } = controller;
@@ -1397,7 +1463,7 @@ class Worker {
 
       const remaining = tracks.filter((entry) => !attemptedTrackIds.has(entry.id));
       const choice = selectSourceTrack(remaining, profile, {
-        ignoreTargetSubtitle: job.replaceMismatch === true,
+        ignoreTargetSubtitle: job.replaceMismatch === true || job.replaceTarget === true,
       });
       if (choice.action !== 'translate' || !choice.track) break;
       attemptTrack = choice.track;
@@ -1417,11 +1483,11 @@ class Worker {
       const currentTitle = this.state.titles[job.titleId] || title;
       const currentFile = Object.values(currentTitle.files || {}).find((entry) => entry.path === job.filePath);
       if (currentFile) file = currentFile;
-      const outputPath = resultItems[0].target;
+      let outputPath = resultItems[0].target;
       const normalizedOutput = normalizePath(outputPath);
       // Never mark a job done on a suspicious output file: a truncated/empty
       // sidecar is removed so the next attempt can redo cleanly.
-      if (normalizedOutput === expectedOutputPath || job.replaceMismatch) {
+      if (normalizedOutput === expectedOutputPath || job.replaceMismatch || job.replaceTarget) {
         const validation = validateSubtitleOutput(outputPath);
         if (!validation.ok) {
           try {
@@ -1437,7 +1503,7 @@ class Worker {
       // pipeline picked a suffixed name; drop our duplicate and treat as done.
       // A mismatch repair intentionally writes a unique sidecar while the
       // mismatched file still exists, so it is exempt until quarantine below.
-      if (!job.replaceMismatch && normalizedOutput !== expectedOutputPath) {
+      if (!job.replaceMismatch && !job.replaceTarget && normalizedOutput !== expectedOutputPath) {
         try {
           fs.rmSync(outputPath, { force: true });
         } catch {
@@ -1454,6 +1520,33 @@ class Worker {
       const repairWarnings = job.replaceMismatch
         ? this.quarantineMismatchedTargetSidecars(file, outputPath)
         : [];
+      const replacementWarnings = job.replaceTarget
+        ? this.backupReplacedTargetSidecars(file, targetLang, outputPath)
+        : [];
+      if (job.replaceTarget) {
+        const targetKey = languageProfileKey(String(targetLang ?? '').trim());
+        const hasEmbeddedTarget = (Array.isArray(file.tracks) ? file.tracks : []).some((entry) => {
+          if (!entry || entry.source !== 'embedded') return false;
+          const code = trackLanguageCode(entry, profile.sourceLangMode, {
+            untaggedSubtitleMode: profile.untaggedSubtitleMode,
+          });
+          return Boolean(code) && Boolean(targetKey) && languageProfileKey(code) === targetKey;
+        });
+        if (hasEmbeddedTarget) {
+          replacementWarnings.push('Embedded target-language subtitle track was left unchanged; the new translation was written as a sidecar.');
+        }
+        if (normalizePath(outputPath) !== expectedOutputPath && !fs.existsSync(expectedOutputPath)) {
+          try {
+            fs.renameSync(outputPath, expectedOutputPath);
+            outputPath = expectedOutputPath;
+          } catch (error) {
+            replacementWarnings.push(
+              `Could not rename ${path.basename(outputPath)} to ${path.basename(expectedOutputPath)}: ${errorText(error)}`,
+            );
+          }
+        }
+        delete file.targetVerification;
+      }
       if (job.replaceMismatch) delete file.targetVerification;
       await this.library.reprobeFile(file);
       this.markFileTargetPresent(file, currentTitle);
@@ -1463,7 +1556,7 @@ class Worker {
       const warningMessages = Array.isArray(result.warnings)
         ? [...new Set(result.warnings.map((warning) => String(warning?.message ?? warning ?? '').trim()).filter(Boolean))]
         : [];
-      for (const warning of repairWarnings) {
+      for (const warning of [...repairWarnings, ...replacementWarnings]) {
         if (!warningMessages.includes(warning)) warningMessages.push(warning);
       }
       if (languageFallbackWarning) {

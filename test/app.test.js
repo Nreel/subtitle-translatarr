@@ -1633,6 +1633,65 @@ test('context generation targets the requested season and translation jobs use i
   }
 });
 
+test('translation omits stale season context for another target language', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-season-stale-context-');
+  const { video } = await makeVideoFixtures(dir);
+  const video2 = path.join(dir, 'video-s02e01.mkv');
+  fs.copyFileSync(video, video2);
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video, season: 1, episodeFileId: 10 }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: video2, season: 2, episode: 1, episodeFileId: 11,
+    }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 2
+        && app.titleView(titleId).files.every((file) => file.scanned && file.selectedTrackId),
+      { timeoutMs: 15_000 },
+    ), true);
+
+    app.saveContext(titleId, {
+      synopsis: 'Season one synopsis',
+      glossary: [{ source: 'club', target: 'клуб' }],
+    }, 1);
+    app.saveContext(titleId, {
+      synopsis: 'Season two synopsis',
+      glossary: [{ source: 'tower', target: 'башня' }],
+    }, 2);
+    app.state.titles[titleId].contexts['2'].profile.targetLang = 'EN';
+    app.persistNow();
+
+    const files = app.titleView(titleId).files;
+    const season1File = files.find((file) => file.seasonNumber === 1);
+    const season2File = files.find((file) => file.seasonNumber === 2);
+    app.queueTranslation(titleId, season1File.id, season1File.selectedTrackId);
+    app.queueTranslation(titleId, season2File.id, season2File.selectedTrackId);
+    assert.equal(await app.waitFor(
+      () => app.state.history.filter((job) => job.type === 'translate' && job.state === 'done').length === 2,
+      { timeoutMs: 25_000 },
+    ), true);
+
+    const systems = mock.requests.filter((request) => !request.contextRequest).map((request) => request.system);
+    const currentSystems = systems.filter((system) => system.includes('Season one synopsis'));
+    assert.equal(currentSystems.length, 1, 'current-target season profile is sent');
+    assert.ok(currentSystems[0].includes('клуб'));
+    assert.equal(systems.some((system) => system.includes('Season two synopsis')), false,
+      'stale synopsis is omitted');
+    assert.equal(systems.some((system) => system.includes('башня')), false,
+      'stale glossary is omitted');
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
 test('queued translation jobs expose their used season context and title-card link', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-app-season-used-context-');
   const { video } = await makeVideoFixtures(dir);
@@ -4476,6 +4535,228 @@ test('context draft content errors fail the job instead of marking the backend u
     assert.equal(backend.health.ok, true);
     assert.doesNotMatch(String(backend.health.error ?? ''), /unusable context draft/);
     assert.equal(app.overview().events.some((event) => event.kind === 'queue' && event.eventType === 'requeued'), false);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('forced re-translate (replaceTarget) backs up the existing target subtitle', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-app-replace-target-');
+  const { video } = await makeVideoFixtures(dir);
+  const oldContent = '1\n00:00:00,000 --> 00:00:01,000\nOld Russian subtitle\n';
+  writeSidecar(dir, 'video.ru.srt', oldContent);
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      output: { format: 'srt' },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files[0].scanned
+        && app.titleView(titleId).files[0].hasTargetSub,
+      { timeoutMs: 15_000 },
+    ), true);
+
+    const file = app.titleView(titleId).files[0];
+    assert.ok(file.replacementTrackId, 'a replacement source track is suggested');
+    const sourceTrack = file.tracks.find((track) => track.id === file.replacementTrackId);
+    assert.ok(sourceTrack && sourceTrack.translatable, 'suggested replacement track is translatable');
+    assert.notEqual(sourceTrack.languageCode, 'RU');
+    const targetTrack = file.tracks.find((track) => track.languageCode === 'RU');
+    assert.ok(targetTrack, 'target-language track is present');
+    assert.notEqual(file.replacementTrackId, targetTrack.id);
+
+    assert.throws(
+      () => app.queueTranslation(titleId, file.id, sourceTrack.id),
+      (error) => error.statusCode === 400 && /Target-language subtitle already exists/.test(error.message),
+    );
+    assert.equal(app.state.queue.length, 0);
+
+    assert.throws(
+      () => app.queueTranslation(titleId, file.id, targetTrack.id, { replaceTarget: true }),
+      (error) => error.statusCode === 400 && /source-language track/.test(error.message),
+    );
+    assert.equal(app.state.queue.length, 0);
+
+    const queued = app.queueTranslation(titleId, file.id, sourceTrack.id, { replaceTarget: true });
+    const queuedJob = app.state.queue.find((job) => job.id === queued.jobId)
+      ?? app.state.history.find((job) => job.id === queued.jobId);
+    assert.ok(queuedJob);
+    assert.equal(queuedJob.replaceTarget, true);
+    assert.equal(queuedJob.manual, true);
+    assert.equal(queuedJob.userQueued, true);
+    assert.equal(queuedJob.trackId, sourceTrack.id);
+
+    const finished = await waitForJob(
+      app,
+      (job) => job.id === queued.jobId && job.type === 'translate' && job.state === 'done',
+    );
+    assert.equal(finished.outputPath, path.join(dir, 'video.ru.srt').replace(/\\/g, '/'));
+    assert.equal(fs.existsSync(path.join(dir, 'video.ru.srt')), true);
+    assert.equal(fs.existsSync(path.join(dir, 'video.ru.2.srt')), false, 'suffixed output was renamed to canonical path');
+    const newContent = fs.readFileSync(path.join(dir, 'video.ru.srt'), 'utf8');
+    assert.notEqual(newContent, oldContent);
+    assert.match(newContent, /ru: /);
+
+    const backupName = fs.readdirSync(dir)
+      .find((name) => /^video\.ru\.srt\.replaced-\d+(?:-\d+)?\.bak$/.test(name));
+    assert.ok(backupName, 'old target subtitle was moved aside as a backup');
+    assert.equal(fs.readFileSync(path.join(dir, backupName), 'utf8'), oldContent);
+    assert.ok(
+      Array.isArray(finished.warnings)
+        && finished.warnings.some((warning) => /Moved previous target subtitle video\.ru\.srt aside as/.test(warning)),
+      'replacement warning is recorded on the job',
+    );
+    assert.ok(mock.requests.some((request) => !request.contextRequest && !request.languageRequest),
+      'translation requests reached the backend');
+
+    const view = app.titleView(titleId);
+    assert.equal(view.files[0].hasTargetSub, true);
+    assert.equal(view.files[0].replacementTrackId, sourceTrack.id);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('evaluateTitle preserves a queued replaceTarget translation when the target subtitle is present', async () => {
+  const dir = tempDir('translatarr-replace-target-evaluate-');
+  const offlineUrl = await closedBackendUrl();
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      backends: [{ name: 'Offline', baseUrl: offlineUrl, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    const mediaPath = path.join(dir, 'video.mkv').replace(/\\/g, '/');
+    const title = {
+      id: 'sonarr:replace-eval',
+      source: 'sonarr',
+      kind: 'series',
+      title: 'Replace Show',
+      monitored: true,
+      path: dir.replace(/\\/g, '/'),
+      contexts: {},
+      updatedAt: new Date().toISOString(),
+      files: {
+        f1: {
+          id: 'f1',
+          path: mediaPath,
+          exists: true,
+          scanned: true,
+          hasTargetSub: true,
+          monitored: true,
+          manualTrackId: null,
+          selectedTrackId: null,
+          selectedSource: null,
+          selectionReason: null,
+          tracks: [
+            { id: 't-en', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'ass', order: 0 },
+            { id: 't-ru', translatable: true, language: { code: 'RU' }, source: 'embedded', format: 'ass', order: 1 },
+          ],
+        },
+      },
+    };
+    app.state.titles[title.id] = title;
+    const queued = app.queueTranslation(title.id, 'f1', 't-en', { replaceTarget: true });
+    assert.ok(app.state.queue.some((job) => job.id === queued.jobId), 'replaceTarget job is queued');
+
+    app.library.evaluateTitle(title, { kick: false });
+
+    const preserved = app.state.queue.find((job) => job.id === queued.jobId);
+    assert.ok(preserved, 'queued replaceTarget job survives evaluateTitle');
+    assert.equal(preserved.replaceTarget, true);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('replaceTarget with an embedded target track warns, keeps media unchanged, and writes a target sidecar', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-replace-embedded-target-');
+  const { video } = await makeMultiSubtitleVideoFixture(dir, [
+    { format: 'ass', content: ASS_EN, language: 'eng' },
+    { format: 'srt', content: '1\n00:00:01,000 --> 00:00:03,000\nПривет, мир\n', language: 'rus' },
+  ]);
+  const beforeStat = fs.statSync(video);
+  const beforeBytes = fs.readFileSync(video);
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false, concurrency: 1, backendCheckSeconds: 5 },
+      output: { format: 'srt' },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const titleId = 'sonarr:101';
+    assert.equal(await app.waitFor(
+      () => app.titleView(titleId).files.length === 1
+        && app.titleView(titleId).files[0].scanned
+        && app.titleView(titleId).files[0].hasTargetSub,
+      { timeoutMs: 15_000 },
+    ), true);
+
+    const file = app.titleView(titleId).files[0];
+    const sourceTrack = file.tracks.find((track) => track.languageCode === 'EN' && track.translatable);
+    assert.ok(sourceTrack, 'embedded EN source track is available');
+    const targetTrack = file.tracks.find((track) => track.languageCode === 'RU' && track.source === 'embedded');
+    assert.ok(targetTrack, 'embedded RU target track is present');
+    assert.throws(
+      () => app.queueTranslation(titleId, file.id, targetTrack.id, { replaceTarget: true }),
+      (error) => error.statusCode === 400 && /source-language track/.test(error.message),
+    );
+    assert.equal(app.state.queue.length, 0);
+
+    const queued = app.queueTranslation(titleId, file.id, sourceTrack.id, { replaceTarget: true });
+    const finished = await waitForJob(
+      app,
+      (job) => job.id === queued.jobId && job.type === 'translate' && job.state === 'done',
+    );
+
+    const sidecar = path.join(dir, 'multi-video.ru.srt');
+    assert.equal(fs.existsSync(sidecar), true, 'new target sidecar was written beside the video');
+    assert.ok(
+      Array.isArray(finished.warnings)
+        && finished.warnings.some((warning) => /Embedded target-language subtitle track was left unchanged/.test(warning)),
+      'embedded target warning is recorded on the job',
+    );
+    assert.ok(
+      finished.warnings.some((warning) => /Moved previous target subtitle/.test(warning)) === false,
+      'no sidecar backup is reported when the target track is embedded',
+    );
+    assert.deepEqual(fs.readFileSync(video), beforeBytes, 'original video bytes are unchanged');
+    const afterStat = fs.statSync(video);
+    assert.equal(afterStat.size, beforeStat.size);
+    assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs);
+
+    const view = app.titleView(titleId);
+    assert.equal(view.files[0].hasTargetSub, true);
+    assert.ok(view.files[0].tracks.some((track) => track.source === 'sidecar' && track.languageCode === 'RU'),
+      'new target sidecar is discovered next to the video');
   } finally {
     await app.stop();
     await mock.close();

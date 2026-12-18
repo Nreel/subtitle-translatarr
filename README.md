@@ -159,8 +159,11 @@ sudo chown -R 1000:1000 /path/to/media
   as errors/notices.
 - **Output format** — `.ass` (default) or `.srt`. Output is always written as a sidecar
   file next to the video; existing target-language subtitles in any format are detected and
-  skip translation. Mismatched target sidecars replaced via **Queue language mismatches** are
-  moved aside to `.mismatch-<timestamp>.bak` files (never overwritten).
+  skip automatic/bulk translation. Mismatched target sidecars replaced via **Queue language
+  mismatches** are moved aside to `.mismatch-<timestamp>.bak` files (never overwritten). An
+  existing target subtitle can be explicitly replaced with **Re-translate** on the episode
+  card: the old sidecar is kept as a `.replaced-<timestamp>.bak` backup (never overwritten),
+  the new translation becomes the sidecar, and embedded target tracks are left untouched.
 - Saving a changed language profile records an in-app notification and shows an inline
   **Requeue items** prompt so existing work can be requeued for the new target language and
   profile.
@@ -222,7 +225,9 @@ Automatic translation queueing has no separate toggle: it follows the **Library 
   using each file's language-profile/auto-selected (or manually chosen) track. Unscanned/
   no-source files are skipped and reported. Manual bulk queueing works in any monitor
   mode (including `none`) and its jobs survive monitor-mode pruning until cancelled, a
-  target subtitle arrives, or the file/title is deleted.
+  target subtitle arrives, or the file/title is deleted. Bulk queueing skips files that
+  already have a target subtitle; use per-file **Re-translate** to replace one (keeps the
+  old subtitle as a `.bak` backup; embedded tracks are untouched).
 - **Queue language mismatches** — **Queue language mismatches** on the Queue page (and
   **Queue mismatch translation** on an episode card whose verification status is
   `mismatch`) queues translations for scanned files whose verified target subtitle is
@@ -406,7 +411,10 @@ in the Context & glossary card; tabs show whether each season is ready, missing,
 the current target language, queued or generating. Season detection reads Arr metadata and
 falls back to filename/path patterns. Glossary entries and character names are passed to
 the translation backend for the file's season so names and terms stay consistent across
-episodes and files of that season.
+episodes and files of that season. Character details (gender, relations, role and
+speaking style) and glossary/no-translate terms are sent with strict instructions to use
+them, profiles whose target language differs from the current target are not sent, and the
+translation system prompt can be edited per backend in Settings → Backends → Translation.
 
 ### Library scan, previews and activity bar
 
