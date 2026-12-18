@@ -2,6 +2,42 @@
 
 Versions follow semver.
 
+## 2.11.0
+
+- **Translation history source-language provenance** — completed translation jobs store
+  `sourceLanguage` (picked track label/language/tag, app-detected language, LLM attempt
+  and result/fallback, final `sent` language, and whether `app`, `llm`, or `track-tag`
+  chose it). Queue history and active job cards render a **Source track:** line so users
+  can see the picked track, detected language and detector, and the language sent to the
+  LLM.
+- **Target subtitle language verification job** — new `verify` (`Language check`) job type
+  controlled by `languageProfile.verifyTargetSubtitles` (**Check existing target-language
+  subtitles**), off by default. It checks target-language sidecars and embedded tracks
+  already present against their actual text: app-level detection by default, LLM
+  identification when **Use LLM for language checks** is enabled, with app detection
+  cross-checking LLM answers (contradicting LLM target claims become `ambiguous`). Results
+  (`verified`/`mismatch`/`ambiguous`/`unknown` with per-track detections) appear in Queue
+  history (+ `Language check jobs` filter), status-bar `verify-*` events, and the episode
+  card, with episode-card links. App-level detection was expanded to cover every language
+  in `LM_TARGETS`, with an invariant test.
+- **Verification triggers** — queues/cleans up checks on profile changes (enable/disable,
+  target language, LLM mode), startup reconciliation, webhook scans/upserts/rescans,
+  Bazarr `rescan-path` target arrival, background/force scans, title rescans, Arr sync,
+  translation completion/recovery, and media/target-track changes; signature-based
+  deduplication avoids rechecking unchanged inputs.
+- **Queue language mismatches** — **Queue → Queue language mismatches** and the episode
+  card's **Queue mismatch translation** action (`POST /api/queue/mismatches`) queue
+  translations for verified mismatched targets. Mislabeled target tracks can supply their
+  detected language as the translation source (`sourceLangOverride`). Mismatched target
+  sidecars are moved aside to `.mismatch-<timestamp>.bak` after successful replacement
+  (never overwritten); embedded tracks are not modified.
+- **Renamed LLM language setting** — **Use LLM for language checks — confirm source
+  language before translation and verify target subtitles**; the prompt/help/search/docs
+  now describe both source confirmation and target verification.
+- **Tests/docs** — added language-check, verification integration, mismatch queue,
+  API route, detection coverage, pipeline provenance, and config tests; updated README
+  and docs.
+
 ## 2.10.0
 
 - **Language profile workflow clarity** — renamed the setting labels to **How the app

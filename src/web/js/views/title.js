@@ -3,7 +3,7 @@
 import {
   h, clear, deepClone, parseOptionalNumber, parseOptionalInt, badge,
   typeLabel, typeBadgeClass, stateLabel, stateBadgeClass, kindLabel,
-  buildProgress, toast, queueMissingSummary,
+  buildProgress, toast, queueMissingSummary, queueMismatchSummary,
 } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
@@ -529,6 +529,7 @@ function renderFiles(d) {
   const built = renderFilesSection(d, detailSelections, {
     onQueue: queueTranslation,
     onQueueSelected: queueSelectedFiles,
+    onQueueMismatch: queueMismatchTranslation,
   }, detailFileSelection);
   refs.fileJobHosts = built.jobHosts;
   refs.filesHost.appendChild(built.section);
@@ -556,6 +557,27 @@ async function queueTranslation(file, button) {
     if (button && button.isConnected) {
       button.disabled = false;
       button.textContent = 'Queue translation';
+    }
+  }
+}
+
+async function queueMismatchTranslation(file, button) {
+  if (!file || !state.activeView || state.activeView.type !== 'title') return;
+  const titleId = state.activeView.id;
+  if (button) { button.disabled = true; button.textContent = 'Queueing…'; }
+  try {
+    const result = await api('/api/queue/mismatches', {
+      method: 'POST',
+      body: { titleId, fileId: file.id },
+    });
+    const summary = queueMismatchSummary(result);
+    toast(summary.text, summary.variant);
+    await Promise.allSettled([refreshDetail(true), ctxRef.refreshOverview()]);
+  } catch (err) {
+    toast(err.message, 'error');
+    if (button && button.isConnected) {
+      button.disabled = false;
+      button.textContent = 'Queue mismatch translation';
     }
   }
 }

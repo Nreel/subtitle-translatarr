@@ -54,10 +54,10 @@ credentials; use **Settings → Account** or reset the data directory.
   default `tag`) — choose which source language is sent to the LLM in translation
   prompts (`{{source}}`) and context generation:
   - `tag` — use the language from the selected subtitle track metadata or sidecar
-    filename. This mode never performs LLM language guessing/confirmation; untagged
-    tracks can still use app-level detection only (see below) or be skipped.
+    filename. This mode never performs LLM language guessing or LLM language checks;
+    untagged tracks can still use app-level detection only (see below) or be skipped.
   - `guess` — use the app's language detection on the subtitle lines, even if the track
-    tag says otherwise. Selecting this mode unlocks the **Guess using LLM** option.
+    tag says otherwise. Selecting this mode unlocks **Use LLM for language checks**.
   When the chosen source is unavailable (missing tag or inconclusive guess), the other
   is used as a fallback.
 - **What action should be performed when a track's subtitle language is not tagged
@@ -75,27 +75,48 @@ credentials; use **Settings → Account** or reset the data directory.
   Manual track selection on a title page still overrides this setting. In `guess`
   mode, untagged scans/probes sample a short subtitle preview; in `skip` mode untagged
   text detection is skipped.
-- **Guess using LLM — confirm the guessed source language before translation**
-  (`languageProfile.sourceLangLlmConfirm`, default `false`) — unlocked in **Settings →
-  Language profile** only when **How the app sends source language to LLM** is
-  `guess`; with `tag` it is hidden/disabled and normalizes to `false`. Off by default.
-  When enabled, each translation job samples up to 10 dialogue lines (max 800 chars)
-  from the selected track and asks the translation backend to identify the actual
-  language immediately before translating that track. The validated language overrides
-  the app's guess for the translation prompt; an unusable or unsupported reply falls
-  back to the app guess, while a backend/request failure is handled like a translation
-  backend failure. This is a lazy per-job check: scans, queueing and context generation
-  do not call the LLM for language confirmation.
-- **Language confirmation prompt** (`languageProfile.sourceLangLlmPrompt`, default
-  empty) — editable system-prompt template for the confirmation request, capped at
-  12,000 chars (CRLF normalized, trimmed; empty uses the built-in default exposed as
-  `promptDefaults.sourceLangLlmPrompt`). Placeholders: `{{tag}}` — the selected track's
-  metadata/filename language tag or `unknown`; `{{languages}}` — supported language
-  codes and names. The user message JSON is `{ "track_tag": "...", "lines": [...] }`;
-  the expected reply is only `{"language":"<code or name>","language_name":"<English
-  name>"}`. The app accepts supported codes/names and falls back to its own guess on
-  invalid answers. The UI shows **Reset to default** and a **How to edit the language
-  confirmation prompt** guide.
+- **Use LLM for language checks — confirm source language before translation and verify
+  target subtitles** (`languageProfile.sourceLangLlmConfirm`, default `false`) —
+  unlocked in **Settings → Language profile** only when **How the app sends source
+  language to LLM** is `guess`; with `tag` it is hidden/disabled and normalizes to
+  `false`. Off by default. When enabled, each translation job samples up to 10 dialogue
+  lines (max 800 chars) from the selected track and asks the translation backend to
+  identify the actual language immediately before translating that track; the validated
+  language overrides the app's guess for the translation prompt, an unusable or
+  unsupported reply falls back to the app guess, and a backend/request failure is handled
+  like a translation backend failure. The same setting also makes target-subtitle
+  verification use the LLM instead of app-level detection (LLM answers are cross-checked
+  against app detection; see below). Source confirmation remains lazy per translation
+  job: scans, queueing and context generation do not call the LLM for it.
+- **Check existing target-language subtitles** (`languageProfile.verifyTargetSubtitles`,
+  default `false`) — when enabled, a `verify` (language-check) job runs for scanned files
+  that already have target-language subtitle tracks (sidecars and/or embedded tracks).
+  It reads the target track text and compares actual language against the configured
+  target language: default identification is app-level detection across the full
+  supported language list; when **Use LLM for language checks** is enabled, the LLM
+  identifies the language and app-level detection cross-checks its answer (an LLM answer
+  that claims the target language while app detection points at another language is
+  reported `ambiguous`, not verified). Results (`verified`, `mismatch`, `ambiguous`,
+  `unknown` with per-track `appDetected`/`llmDetected`/`detectedBy`) are stored on the
+  file, shown on the episode card, reported as `verify-*` queue events in Queue history
+  and the status bar, and linked to the episode. Verification runs when enabled, on
+  scans/webhooks/Bazarr rescans/Arr sync/startup reconciliation, after target-language
+  translation completion/recovery, and when target profile/mode/media/target-track inputs
+  change; it is removed when disabled or when no target subtitle remains. Verified
+  mismatches can be queued from **Queue → Queue language mismatches** or the episode
+  card's **Queue mismatch translation** button; existing mismatched sidecars are moved
+  aside to `.mismatch-<timestamp>.bak` after a successful replacement, never overwritten.
+- **Language check prompt** (`languageProfile.sourceLangLlmPrompt`, default empty) —
+  editable system-prompt template for the LLM language checks (source confirmation and
+  target verification), capped at 12,000 chars (CRLF normalized, trimmed; empty uses the
+  built-in default exposed as `promptDefaults.sourceLangLlmPrompt`). Placeholders:
+  `{{tag}}` — the selected track's metadata/filename language tag or `unknown`;
+  `{{languages}}` — supported language codes and names. The user message JSON is
+  `{ "track_tag": "...", "lines": [...] }`; the expected reply is only
+  `{"language":"<code or name>","language_name":"<English name>"}`. The app accepts
+  supported codes/names; on invalid answers source confirmation falls back to the app
+  guess and verification falls back to app detection. The UI shows **Reset to default**
+  and the prompt help guide.
 - **Output format** — `ass` (default) or `srt`; output is always a sidecar next to the
   video.
 - **Track preview lines** — number of lines requested by the UI track preview (default
@@ -191,8 +212,9 @@ Note: the settings snapshot exposes the built-in prompt defaults as
 `promptDefaults.systemPrompt`, `promptDefaults.contextSystemPrompt` and
 `promptDefaults.sourceLangLlmPrompt`; per-backend snapshots include the normalized
 `systemPrompt` and `contextSystemPrompt` fields (plus `contextSettings`) and round-trip
-them through `PUT /api/settings`. The language-profile prompt fields
-(`sourceLangLlmConfirm`, `sourceLangLlmPrompt`) round-trip through `languageProfile`.
+them through `PUT /api/settings`. The language-profile prompt/verification fields
+(`sourceLangLlmConfirm`, `sourceLangLlmPrompt`, `verifyTargetSubtitles`) round-trip
+through `languageProfile`.
 
 **Backend online check interval** (UI: **Settings → Backends → Backend online check
 interval (seconds)**, setting key `queue.backendCheckSeconds`) — 5–300 seconds, default
@@ -384,7 +406,8 @@ Defaults (normalized on load/save):
     "sourceLangMode": "tag",
     "untaggedSubtitleMode": "guess",
     "sourceLangLlmConfirm": false,
-    "sourceLangLlmPrompt": ""
+    "sourceLangLlmPrompt": "",
+    "verifyTargetSubtitles": false
   },
   "output": { "format": "ass" },
   "preview": { "lines": 100 },
@@ -438,9 +461,10 @@ Normalization rules include:
   `languageProfile.sourceLangMode` allows `tag` (default) or `guess`, unknown/missing
   values normalize to `tag`. `languageProfile.untaggedSubtitleMode` allows `guess`
   (default) or `skip`, unknown/missing values normalize to `guess`.
-  `sourceLangLlmConfirm` defaults to `false` (only `true` enables);
-  `sourceLangLlmPrompt` is CRLF-normalized, trimmed, capped at 12,000 chars and
-  defaults to empty.
+  `sourceLangLlmConfirm` defaults to `false` (only `true` enables; normalized to
+  `false` in `tag` mode); `sourceLangLlmPrompt` is CRLF-normalized, trimmed, capped at
+  12,000 chars and defaults to empty; `verifyTargetSubtitles` defaults to `false` (only
+  `true` enables).
 - Output format allowed `ass` or `srt`; preview lines clamped 0–100,000; status bar
   notification duration clamped 1–300 seconds (default 10); `statusBar.show` categories
   (`jobs`, `scans`, `status`, `webhooks`, `integrations`, `queue`, `notifications`) are

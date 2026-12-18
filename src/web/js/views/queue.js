@@ -1,10 +1,13 @@
 // Queue page: active jobs (in-place progress updates) and history table.
 
 import {
-  h, clear, badge, formatDate, buildProgress, queueMissingSummary, toast, copyText,
+  h, clear, badge, formatDate, buildProgress, queueMissingSummary, queueMismatchSummary, toast, copyText,
   typeLabel, typeBadgeClass, stateLabel, stateBadgeClass, kindLabel,
 } from '../dom.js';
 import { api } from '../api.js';
+import {
+  sourceLanguageSummary, verificationBadgeMeta, verificationSummaryText,
+} from '../language-display.js';
 import { state } from '../store.js';
 
 let refs = null;
@@ -21,7 +24,12 @@ const HISTORY_CATEGORIES = [
   ['errors', 'Errors'],
   ['translate', 'Translation jobs'],
   ['context', 'Context jobs'],
+  ['verify', 'Language check jobs'],
 ];
+
+function isJobCategory(category) {
+  return category === 'translate' || category === 'context' || category === 'verify';
+}
 
 function isArrEvent(event) {
   return Boolean(event && (event.source === 'sonarr' || event.source === 'radarr' || event.source === 'bazarr'));
@@ -106,7 +114,7 @@ function historyTypeOptions(category, events, history) {
     if (failedJobs > 0) options.push(['__failed_jobs__', `Failed jobs (${failedJobs})`]);
     return options;
   }
-  if (category === 'translate' || category === 'context') {
+  if (isJobCategory(category)) {
     for (const job of history) {
       if (job.type !== category) continue;
       const value = job.state || 'unknown';
@@ -141,18 +149,18 @@ function syncHistoryFilters(events, history) {
   if (filtersSig !== refs.historyFiltersSig) {
     refs.historyFiltersSig = filtersSig;
     clear(refs.historyTypeSelect);
-    const isJobCategory = refs.historyCategory === 'translate' || refs.historyCategory === 'context';
+    const jobCategory = isJobCategory(refs.historyCategory);
     const allLabel = refs.historyCategory === 'errors'
       ? 'All errors'
-      : (isJobCategory ? 'All statuses' : 'All event types');
+      : (jobCategory ? 'All statuses' : 'All event types');
     refs.historyTypeSelect.appendChild(h('option', { value: 'all' }, allLabel));
     for (const [value, label] of typeOptions) {
       refs.historyTypeSelect.appendChild(h('option', { value }, label));
     }
     refs.historyCategorySelect.value = refs.historyCategory;
   }
-  const isJobCategory = refs.historyCategory === 'translate' || refs.historyCategory === 'context';
-  refs.historyTypeLabel.textContent = isJobCategory
+  const jobCategory = isJobCategory(refs.historyCategory);
+  refs.historyTypeLabel.textContent = jobCategory
     ? 'Status'
     : (refs.historyCategory === 'errors' ? 'Error type' : 'Event type');
   refs.historyTypeSelect.disabled = refs.historyCategory === 'all';
@@ -191,9 +199,9 @@ function filterHistory(events, history) {
       return true;
     });
   }
-  if (category === 'all' || category === 'translate' || category === 'context') {
+  if (category === 'all' || isJobCategory(category)) {
     visibleJobs = history.filter((job) => {
-      if (category === 'translate' || category === 'context') {
+      if (isJobCategory(category)) {
         if (job.type !== category) return false;
         if (type !== 'all' && job.state !== type) return false;
       }
@@ -228,6 +236,28 @@ export function renderQueueView(ctx) {
       if (queueMissingBtn.isConnected) {
         queueMissingBtn.disabled = false;
         queueMissingBtn.textContent = 'Queue missing translations';
+      }
+    }
+  });
+  const queueMismatchBtn = h('button', {
+    type: 'button', class: 'btn', id: 'queue-mismatch-btn',
+    title: 'Queue translations for files whose verified target subtitle is actually in another language (replaces the mismatched sidecar safely)',
+  }, 'Queue language mismatches');
+  queueMismatchBtn.addEventListener('click', async () => {
+    if (queueMismatchBtn.disabled) return;
+    queueMismatchBtn.disabled = true;
+    queueMismatchBtn.textContent = 'Queueing…';
+    try {
+      const result = await api('/api/queue/mismatches', { method: 'POST', body: {} });
+      const summary = queueMismatchSummary(result);
+      toast(summary.text, summary.variant);
+      await ctx.refreshOverview();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (queueMismatchBtn.isConnected) {
+        queueMismatchBtn.disabled = false;
+        queueMismatchBtn.textContent = 'Queue language mismatches';
       }
     }
   });
@@ -409,7 +439,7 @@ export function renderQueueView(ctx) {
       h('div', null,
         h('h1', null, 'Queue'),
         h('p', { class: 'subtitle' }, 'Active translation, context, and file scan tasks, plus recent history.')),
-      h('div', { class: 'actions' }, queueMissingBtn, requeueBtn, clearBtn, clearHistoryBtn, refreshBtn)),
+      h('div', { class: 'actions' }, queueMissingBtn, queueMismatchBtn, requeueBtn, clearBtn, clearHistoryBtn, refreshBtn)),
     h('section', { class: 'form-section' }, h('h2', null, 'Active jobs'), scanHost, activeHost),
     h('section', { class: 'form-section' }, h('h2', null, 'History'),
       historyFiltersHost, historyHost)));
@@ -560,6 +590,7 @@ function buildActiveJobCard(job) {
         contextLink ? h('div', { class: 'job-details queue-context-row' }, contextLink) : null,
         h('div', { class: 'job-details' },
           job.trackLabel ? h('span', null, job.trackLabel) : null,
+          job.sourceLanguage ? h('span', null, sourceLanguageSummary(job.sourceLanguage)) : null,
           job.filePath ? h('span', { class: 'mono' }, job.filePath) : null),
         h('div', { class: 'job-details' },
           job.createdAt ? h('span', null, `Created ${formatDate(job.createdAt)}`) : null,
@@ -616,7 +647,8 @@ function updateQueueView() {
     jobs: activeJobs.map((job) => ({
     id: job.id, type: job.type, state: job.state, titleId: job.titleId, titleName: job.titleName,
     kind: job.kind, episodeLabel: job.episodeLabel, seasonNumber: job.seasonNumber, seasonLabel: job.seasonLabel,
-    filePath: job.filePath, trackLabel: job.trackLabel,
+    filePath: job.filePath, trackLabel: job.trackLabel, sourceLanguage: job.sourceLanguage || null,
+    replaceMismatch: job.replaceMismatch || false,
     manual: job.manual, createdAt: job.createdAt, startedAt: job.startedAt, error: job.error, reason: job.reason,
     usedContext: job.usedContext || null,
     targetHref: jobTargetHref(job),
@@ -722,7 +754,16 @@ function updateQueueView() {
       for (const warning of warnings) {
         details.appendChild(h('span', { class: 'detail-line detail-warning' }, `Warning: ${warning}`));
       }
-      if (!job.error && !job.reason && !job.outputPath && warnings.length === 0) {
+      const sourceLine = job.sourceLanguage ? sourceLanguageSummary(job.sourceLanguage) : '';
+      if (sourceLine) details.appendChild(h('span', { class: 'detail-line source-language-line' }, sourceLine));
+      if (job.verification) {
+        const meta = verificationBadgeMeta(job.verification);
+        const summaryText = verificationSummaryText(job.verification);
+        details.appendChild(h('span', { class: 'detail-line verification-detail' },
+          badge(meta.label, meta.variant),
+          summaryText ? h('span', { class: 'small' }, summaryText) : null));
+      }
+      if (!job.error && !job.reason && !job.outputPath && warnings.length === 0 && !sourceLine && !job.verification) {
         details.appendChild(h('span', { class: 'muted' }, '—'));
       }
       const contextLink = buildUsedContextLink(job);

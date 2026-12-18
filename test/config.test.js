@@ -33,6 +33,7 @@ test('first load seeds credentials, tokens and defaults', () => {
   assert.equal(snapshot.languageProfile.untaggedSubtitleMode, 'guess');
   assert.equal(snapshot.languageProfile.sourceLangLlmConfirm, false);
   assert.equal(snapshot.languageProfile.sourceLangLlmPrompt, '');
+  assert.equal(snapshot.languageProfile.verifyTargetSubtitles, false);
   assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{tag\}\}/);
   assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{languages\}\}/);
   assert.equal('autoTranslate' in snapshot.queue, false);
@@ -163,6 +164,16 @@ test('language profile LLM confirmation fields default off and round-trip prompt
   store.save({ languageProfile: { sourceLangMode: 'guess', sourceLangLlmConfirm: true } });
   assert.equal(store.getLanguageProfile().sourceLangMode, 'guess');
   assert.equal(store.getLanguageProfile().sourceLangLlmConfirm, true, 'guess mode unlocks LLM confirmation');
+});
+
+test('language profile target subtitle verification defaults off and round-trips', () => {
+  const { store } = tmpStore();
+  assert.equal(store.getLanguageProfile().verifyTargetSubtitles, false);
+  store.save({ languageProfile: { verifyTargetSubtitles: true } });
+  assert.equal(store.getLanguageProfile().verifyTargetSubtitles, true);
+  assert.equal(store.snapshot().languageProfile.verifyTargetSubtitles, true);
+  store.save({ languageProfile: { verifyTargetSubtitles: 'yes' } });
+  assert.equal(store.getLanguageProfile().verifyTargetSubtitles, false);
 });
 
 test('backends preserve stored apiKey when omitted and clear when explicit', () => {

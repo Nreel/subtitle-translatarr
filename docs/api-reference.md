@@ -47,7 +47,9 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 - Settings search indexes both per-backend prompt fields (the context prompt under
   Backends → Context / glossary) and the language-profile confirmation prompt under
   Language profile when **How the app sends source language to LLM** is set to Guess
-  from subtitle text (which unlocks **Guess using LLM**).
+  from subtitle text (which unlocks **Use LLM for language checks — confirm source
+  language before translation and verify target subtitles**). `languageProfile.verifyTargetSubtitles`
+  defaults to `false` (only `true` enables target-subtitle verification jobs).
 - `arr.sonarr/radarr/bazarr` expose `{ url, hasApiKey }`; `arr.webhooks[source]` exposes
   the full `/hooks/<source>/<token>` URL to the authenticated UI.
 - `metadata.availableProviders` describes known providers/credential fields and
@@ -86,7 +88,8 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 Saving a changed language profile (`languageProfile.targetLang`, `sourceLanguages`,
 `preferDialogue`, `trackPreference`, `sourceLangMode`, `untaggedSubtitleMode`,
-`sourceLangLlmConfirm`, `sourceLangLlmPrompt`) persists it, reconciles titles, records a
+`sourceLangLlmConfirm`, `sourceLangLlmPrompt`, `verifyTargetSubtitles`) persists it,
+reconciles titles (including scheduling/removing target-subtitle verification jobs), records a
 `language-profile-changed` notification event, and keeps existing auto-context behavior
 (target-language change or auto context enabled). Saving `library.monitorMode` reconciles
 all titles, pruning automatic translation jobs for now-ineligible files while preserving
@@ -147,6 +150,7 @@ connectivity/model list before saving.
 | POST | `/api/titles/:id/files/:fileId/translate` | `{ trackId }` | `{ ok: true, jobId }`; validates file/scanned/track/target-not-present, marks manual track, queues job. |
 | GET | `/api/titles/:id/files/:fileId/tracks/:trackId/preview` | — | `{ ok: true, ...preview }`; preview lines/cache for a translatable track. |
 | POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`. Manual queueing ignores the library monitor mode (including in `none` mode) and marks jobs `userQueued` so they survive monitor-mode pruning until cancelled, a target subtitle appears, or the file/title is deleted; `unmonitored` is `0` unless a monitored-only pass is requested. |
+| POST | `/api/queue/mismatches` | optional `{ titleId, fileId }` | Queue translations for files whose current-target `targetVerification.status` is `mismatch` (verified target subtitle actually in another language). Returns `{ ok, titles, files, queued, updated, alreadyQueued, mismatches, unscanned, noSourceTrack, missing, unmonitored }`. Sets `replaceMismatch: true` and `userQueued: true`; uses verified detected language as source override for mislabeled target tracks; mismatched target sidecars are moved aside to `.mismatch-*.bak` after successful replacement. |
 | POST | `/api/queue/clear` | — | `{ ok: true, cleared }`; removes all active jobs via `Queue.clearAll` (queued jobs become history `cancelled` with reason `Queue cleared by user`; running jobs are cancelled). |
 | POST | `/api/queue/history/clear` | — (no body required) | `{ ok: true, removedJobs, removedEvents }`; clears completed/failed/cancelled/skipped job history (`state.history`) and the event feed (`state.events`, including webhook/integration/queue/scan/notification events). The active queue, titles, contexts, and active jobs are untouched; persisted immediately. |
 | POST | `/api/queue/requeue` | — (no body required) | `{ ok: true, cleared, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`; clears all active jobs (`skipped`, reason `Requeued for the current library monitor mode and language profile`), queues monitored missing translations for the current monitor mode/profile, evaluates all titles for auto context when `queue.autoContext` is enabled, persists, and kicks the worker. |
@@ -208,7 +212,7 @@ Processing continues asynchronously and is recorded in `state.events`.
       "health": { "ok": true, "error": null, "checkedAt": "...", "cooldownUntil": null, "lastUsedAt": null } }
   ],
   "tools": { "ffmpeg": true, "ffprobe": true, "version": "..." },
-  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "" },
+  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "", "verifyTargetSubtitles": false },
   "activeJobs": [ /* job views */ ],
   "history": [ /* latest 50 job views */ ],
   "titles": [ /* title summaries with counts/poster */ ],
@@ -242,6 +246,12 @@ Examples:
   `<Sonarr|Radarr> monitor sync — N newly monitored, M unmonitored, queued X translation(s)`),
   recorded once per sync when monitored flags changed or titles/files appeared; Bazarr
   `scan-disk` results also use integration events.
+- `kind: "queue"`: in addition to job lifecycle events (`queued`, `started`, `done`,
+  `failed`, `cancelled`, `skipped`, `requeued`, etc.), target verification emits
+  `verify-verified`, `verify-mismatch`, `verify-ambiguous`, and `verify-unknown`
+  (`summary` is the verification summary + job description; mismatch/ambiguous/unknown use
+  `ok: false` with `error`; `jobId` + resolved target link to the episode file;
+  `job.verification` carries per-track results).
 - `kind: "notification"`: `file-updated` (summary `Media file updated: <basename>`, plus
   ` — previous target subtitle moved aside` when a target sidecar was moved;
   `target.href: "#/titles/<encoded id>"`), `no-subtitle-tracks` (summary
@@ -282,10 +292,28 @@ Job view (`progress` plus metadata):
   },
   "error": null,
   "reason": null,
+  "sourceLanguage": {
+    "trackId": "...", "trackLabel": "EN — embedded #2 .ass",
+    "trackLanguage": { "code": "EN", "name": "English", "tag": "eng" },
+    "mode": "guess", "detectionEnabled": true,
+    "appDetected": { "code": "EN", "name": "English" },
+    "llmAttempted": true, "llmDetected": { "code": "DE", "name": "German" }, "llmFailed": false,
+    "detected": { "code": "DE", "name": "German", "by": "llm" },
+    "sent": { "code": "DE", "name": "German", "by": "llm" }
+  },
+  "verification": null,
+  "replaceMismatch": false,
   "createdAt": "...", "startedAt": "...", "finishedAt": null, "outputPath": null
 }
 ```
 
+For `type: "verify"` jobs, `verification` is an object with `status`
+(`verified`/`mismatch`/`ambiguous`/`unknown`), `mode` (`app`/`llm`), `targetLang`,
+`targetName`, `summary`, `checkedAt`, `signature`, `tracks` (each with `trackId`,
+`trackLabel`, `source`, `fileName`, `statedLanguage`, `expected`, `appDetected`,
+`llmAttempted`, `llmDetected`, `llmFailed`, `detected`, `detectedBy`, `disagreement`,
+`status`, `error`), and `tokensUsed` when LLM mode ran. `sourceLanguage` appears on
+completed/active translation jobs and drives the **Source track:** history line.
 `progress.live` is `null` when no active line preview exists; active results are limited
 to latest 3 in `toView`.
 
@@ -298,8 +326,10 @@ to latest 3 in `toView`.
   stamps the saved profile with the current `languageProfile.targetLang` when one is
   configured. Files include
   `path`, `relativePath`, `seasonNumber`, `episodeNumber`, `episodeLabel`, `exists`,
-  `scanned`, `hasTargetSub`, `targetTracks`, selection fields, `tracks[]`
-  (language/codec/title/dialogue/translatable/reason), `activeJobId`; `contextJobs` lists
+  `scanned`, `hasTargetSub`, `targetTracks`, selection fields, `targetVerification`
+  (latest verification result when `verifyTargetSubtitles` is enabled, otherwise `null`),
+  `tracks[]` (language/codec/title/dialogue/translatable/reason), `activeJobId` (active
+  translation or verification job); `contextJobs` lists
   active context jobs (now carrying `seasonNumber`/`seasonLabel`) plus a compatibility
   `contextJob` and `filesNeedingTranslation` summary.
 - Overview `activeJobs` and `history` translation job views include `seasonNumber`,

@@ -3,6 +3,9 @@
 import { h, badge, formatDate, baseName } from '../dom.js';
 import { api } from '../api.js';
 import { truncatedText } from '../text-popup.js';
+import {
+  verificationBadgeMeta, verificationSummaryText,
+} from '../language-display.js';
 
 // Inline track previews survive polling re-renders of the files section.
 const previewRows = new Map();
@@ -110,6 +113,19 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     const queueBtn = h('button', {
       type: 'button', class: 'btn btn-primary', id: `queue-${file.id}`,
     }, 'Queue translation');
+    const verification = file.targetVerification || null;
+    const mismatchBtn = verification && verification.status === 'mismatch'
+      ? h('button', {
+        type: 'button', class: 'btn', id: `queue-mismatch-${file.id}`,
+        disabled: Boolean(file.activeJobId),
+        title: file.activeJobId
+          ? 'A job is already active for this file'
+          : 'Queue translation to replace the target subtitle whose actual language does not match the target language',
+      }, 'Queue mismatch translation')
+      : null;
+    if (mismatchBtn) {
+      mismatchBtn.addEventListener('click', () => handlers.onQueueMismatch?.(file, mismatchBtn));
+    }
     const setQueueButtonState = () => {
       const selectedTrack = chosenTrackFor(file, selections);
       queueBtn.disabled = !file.exists || !scanned || file.hasTargetSub || !selectedTrack;
@@ -187,6 +203,13 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
         h('p', { class: 'path-line' }, file.path || file.relativePath || '')),
       fileBadges));
     fileCard.appendChild(targetRow);
+    if (verification) {
+      const meta = verificationBadgeMeta(verification);
+      const summary = verificationSummaryText(verification);
+      fileCard.appendChild(h('div', { class: `file-verification verification-${verification.status || 'unknown'}` },
+        badge(meta.label, meta.variant),
+        summary ? h('span', { class: 'small muted' }, summary) : null));
+    }
 
     if (!scanned) {
       fileCard.appendChild(h('p', { class: 'muted small' },
@@ -341,6 +364,7 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
 
     fileCard.appendChild(h('div', { class: 'file-actions' },
       queueBtn,
+      mismatchBtn,
       !scanned
         ? h('span', { class: 'small muted' }, 'Not scanned yet — press "Rescan title" to probe subtitle tracks.')
         : (file.hasTargetSub

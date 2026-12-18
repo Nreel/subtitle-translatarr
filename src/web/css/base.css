@@ -647,6 +647,7 @@ input[type="radio"] {
 .badge-accent { background: var(--accent-soft); border-color: var(--info-border); color: var(--accent); }
 .badge-context { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning); }
 .badge-translate { background: var(--accent-soft); border-color: var(--info-border); color: var(--accent); }
+.badge-verify { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
 
 .badge-row {
   display: flex;

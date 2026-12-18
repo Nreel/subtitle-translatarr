@@ -235,6 +235,15 @@ test('LLM source-language confirmation runs once per translation job and feeds t
     assert.ok(doneEvent.target && doneEvent.target.href, 'confirmation success links to the job target');
     assert.equal(events.some((event) => event.eventType === 'language-confirm-failed'), false);
     assert.ok(jobHistory && jobHistory.state === 'done');
+    assert.ok(jobHistory.sourceLanguage, 'history records source language provenance');
+    assert.equal(jobHistory.sourceLanguage.appDetected.code, 'EN');
+    assert.equal(jobHistory.sourceLanguage.llmAttempted, true);
+    assert.equal(jobHistory.sourceLanguage.llmDetected.code, 'DE');
+    assert.equal(jobHistory.sourceLanguage.detected.code, 'DE');
+    assert.equal(jobHistory.sourceLanguage.detected.by, 'llm');
+    assert.equal(jobHistory.sourceLanguage.sent.code, 'DE');
+    assert.equal(jobHistory.sourceLanguage.sent.by, 'llm');
+    assert.match(jobHistory.sourceLanguage.trackLabel, /\bEN\b/);
   } finally {
     await app.stop();
     await mock.close();

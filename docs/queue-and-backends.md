@@ -2,9 +2,14 @@
 
 ## Job model
 
-A job (`src/core/queue.js`) is one of two types:
+A job (`src/core/queue.js`) is one of three types:
 
 - `translate` — translates one file's selected source track to a target-language sidecar.
+  Completed translation jobs store `sourceLanguage` provenance (picked track/label, track
+  language/tag, app detection, LLM detection/fallback, and final `sent` language + `by`:
+  `app`, `llm`, or `track-tag`) shown as a **Source track:** line in history. A mismatch
+  repair job sets `replaceMismatch: true` and optional `sourceLangOverride` so the
+  detected language of a mislabeled target track can be used as the translation source.
 - `context` — generates the per-season context/glossary profile from metadata + subtitle
   samples from that season's files (movies/unseasoned titles use `seasonNumber: null` /
   `seasonLabel: "Movie"` or `"Title"`, keyed as `default`). Series files without an
@@ -13,8 +18,20 @@ A job (`src/core/queue.js`) is one of two types:
   library monitor mode, and lack a profile for the current target language; enabling auto
   context or changing the target language sweeps all titles/seasons, and startup
   reconciles them as well.
+- `verify` — language-check job for existing target-language subtitle tracks of one file
+  (see [Target subtitle language verification](translation-pipeline.md#13-target-subtitle-language-verification)).
+  Off by default (`languageProfile.verifyTargetSubtitles`). App-level detection runs
+  without a backend; when `sourceLangLlmConfirm` is enabled the job resolves a backend,
+  sends one language request per target track, and cross-checks against app detection.
+  Results are stored on the file as `targetVerification` and on the job as `verification`
+  (`status` verified/mismatch/ambiguous/unknown, `mode`, `targetLang`, `summary`, per-track
+  `appDetected`/`llmDetected`/`detectedBy`). At most one active verify job exists per
+  file; it is queued when verification is enabled during scans, webhooks, Bazarr target
+  arrival/rescans, Arr sync, startup reconciliation, translation completion/recovery, and
+  target/profile/media/track changes, and pruned when disabled or no target subtitle
+  remains.
 
-Fields include `id`, `type`, `titleId`, `titleName`, `kind`, `filePath` (translate),
+Fields include `id`, `type`, `titleId`, `titleName`, `kind`, `filePath` (translate/verify),
 `episodeLabel`, `seasonNumber`/`seasonLabel` (both context and translation jobs; translation
 jobs use the resolved file season so the queue can link to that season's context),
 `trackId`/`trackLabel`, `manual`, `userQueued` (manual bulk queueing from **Queue missing
@@ -85,17 +102,22 @@ Scheduling rules:
   `language-confirm-failed` (`ok: false` with `error`; either fallback to the app guess or a
   failed request). While running, the active job progress shows phase `language` and the
   confirmation message; successful events appear green/`Language` in the status bar, failed
-  events appear red/`Language` and are included in History → Errors. Done events and
-  completed job details include translation warnings; an unusable LLM confirmation adds a
-  fallback warning to the completed job, and outbound Bazarr
-  `scan-disk` results appear as `kind: "integration"` events. Library scan events use
-  `kind: "scan"` and notifications (such as `file-updated` and
+  events appear red/`Language` and are included in History → Errors. Target-subtitle
+  verification jobs report `verify-verified`, `verify-mismatch`, `verify-ambiguous`, and
+  `verify-unknown` queue events (non-verified events use `ok: false`/`error` and appear in
+  History → Errors and red in the status bar as a `Language check` row; verified is green).
+  While running, progress uses phase `verifying` with target track and detection mode.
+  Done events and completed job details include translation warnings and the verification
+  badge/summary; an unusable LLM confirmation adds a fallback warning to the completed
+  job, and outbound Bazarr `scan-disk` results appear as `kind: "integration"` events.
+  Library scan events use `kind: "scan"` and notifications (such as `file-updated` and
   `language-profile-changed`) use `kind: "notification"`; events may carry optional
   `variant` and `target: { href }` fields for clickable status-bar/event links. History
   filters narrow the view by category (`All history`, `All events`, `Arr events`,
   `Webhooks`, `Integrations`, `Queue events`, `Disk scans`, `Notifications`, `Errors`,
-  `Translation jobs`, `Context jobs`) and by the selected category's event type or job
-  status; `Errors` shows failed/error events and failed jobs, and options include counts.
+  `Translation jobs`, `Context jobs`, `Language check jobs`) and by the selected category's
+  event type or job status; `Errors` shows failed/error events and failed jobs, and options
+  include counts.
   `Arr events` groups every event whose `source` is `sonarr`, `radarr`, or `bazarr`
   regardless of `kind` (`webhook`, `integration` such as `monitor-sync` / `scan-disk`,
   `scan`, `notification`) and its event type options/counts cover those Arr events;
@@ -105,11 +127,11 @@ Scheduling rules:
   other parts of a linked row still opens the title card).
 - Active job cards, completed/failed job rows, queue event rows tied to a job, and status
   bar rows with a job target are clickable (or Enter/Space when focused). They open the
-  title card at the job target: translation jobs (including failed/active ones) scroll to
-  and highlight the specific episode file card; context/glossary jobs (including failed/
-  active ones) select the job's season and scroll to its glossary/context panel. Overview
-  jobs and events expose this as `target: { titleId, type, seasonKey, fileId, filePath,
-  href }`; deleted titles have no target.
+  title card at the job target: translation and verification jobs (including failed/active
+  ones) scroll to and highlight the specific episode file card; context/glossary jobs
+  (including failed/active ones) select the job's season and scroll to its glossary/context
+  panel. Overview jobs and events expose this as `target: { titleId, type, seasonKey, fileId,
+  filePath, href }`; deleted titles have no target.
 - `progress.live` is cleared when a job finishes; active progress is persisted with
   debounced writes (700ms).
 
@@ -262,6 +284,27 @@ Overview (`GET /api/overview`) polling every 1.5s drives:
 - Bulk queueing only creates translation jobs; automatic context generation still follows
   the **Auto context** setting (use **Generate context** or enable Auto context on
   events/titles), limited to files eligible under the monitor mode.
+
+### Queueing target-language mismatches
+
+- **Queue page → Queue language mismatches** queues translations for scanned files whose
+  current-target verification result is `mismatch`; an episode card with a mismatched
+  target also has **Queue mismatch translation** (`POST /api/queue/mismatches` with
+  `{ titleId, fileId }`). The route accepts optional `titleId`/`fileId` and returns
+  `{ ok, titles, files, queued, updated, alreadyQueued, mismatches, unscanned,
+  noSourceTrack, missing, unmonitored }`.
+- Mismatched target tracks are treated as their detected language during source
+  selection. If the misleading target track itself is the only usable source (for example
+  a track tagged `rus` whose text is English and `sourceLanguages` includes `EN`), the
+  translation job records `sourceLangOverride` and sends that detected language as
+  `{{source}}`.
+- Queued repair jobs set `replaceMismatch: true` and `userQueued: true`; they are kept
+  alive while the file's target verification remains `mismatch` and are not pruned by
+  monitor reconciliation until they complete/fail/cancel. Existing mismatched target
+  sidecars are moved aside to `.mismatch-<timestamp>[-n].bak` after a successful atomic
+  replacement (never overwritten); embedded tracks are never modified and a correct
+  sidecar is written alongside. The file is reprobed and a fresh verification job is
+  scheduled when verification is enabled.
 
 ## Queue actions
 

@@ -163,3 +163,119 @@ test('source codes trim whitespace and unknown iso3 codes fall back safely', () 
   assert.equal(lang.toSourceCode(' de '), 'DE');
   assert.equal(lang.iso3ForCode(null), 'und');
 });
+
+const DETECTION_SAMPLES = {
+  AF: 'ek het baie goed hulle',
+  AR: 'مرحبا كيف حالك',
+  BG: 'това много имам',
+  BN: 'এটা বাংলা ভাষা',
+  BS: 'šta hoću baš ovdje nema',
+  CA: 'això també molt aquí',
+  CS: 'jsem pro ale jak',
+  DA: 'og ikke jeg med af',
+  DE: 'und ich bin nicht hier',
+  EL: 'Και σου λέω',
+  EN: 'the you and this was',
+  ES: 'que está para pero más como',
+  ET: 'on ei saab väga',
+  EU: 'eta dira baina nire',
+  FI: 'on ei minä että',
+  FR: 'je ne suis pas là',
+  GA: 'agus tá mé anois',
+  GL: 'iso non moi unha',
+  GU: 'નમસ્તે દુનિયા',
+  HE: 'שלום עולם',
+  HI: 'यह क्या है',
+  HR: 'tko što želim uvijek',
+  HU: 'az nem van hogy',
+  ID: 'saya tidak tahu ini',
+  IS: 'ég er ekki hér',
+  IT: 'che è non per come',
+  JA: '今日は天気です',
+  KM: 'សួស្តី',
+  KO: '안녕하세요 친구',
+  LA: 'ສະບາຍດີ',
+  LT: 'tai yra labai gerai',
+  LV: 'es esmu ļoti labi',
+  MK: 'ова дека ќе сум добро',
+  MT: 'jien huwa tajjeb ħafna',
+  MY: 'မြန်မာစာ',
+  NB: 'og ikke jeg med av',
+  NE: 'यो नेपाली मा पनि छ',
+  NL: 'het niet met voor maar',
+  NN: 'eg ikkje kva korleis',
+  PL: 'jest nie się dobrze',
+  PT: 'você não está aqui porque isso',
+  RO: 'nu pentru că dar cu',
+  RU: 'это как но для тебя',
+  SK: 'som že pro ale',
+  SL: 'bi ki tem se z',
+  SQ: 'unë nuk çfarë shumë',
+  SR: 'ово је није врло хвала',
+  SV: 'och inte jag med',
+  SW: 'mimi wewe asante sana',
+  TA: 'வணக்கம்',
+  TE: 'నమస్తే',
+  TH: 'สวัสดี',
+  TL: 'ako hindi ikaw',
+  TR: 've bir için değil',
+  UK: 'як але цьому так',
+  UR: 'یہ کیا ہے',
+  VI: 'tôi không được',
+  ZH: '今天天气很好',
+};
+
+test('every LM_TARGETS language is reachable by app-level detection', () => {
+  const targetCodes = [...new Set(lang.LM_TARGETS.map((entry) => lang.toSourceCode(entry.code)))].sort();
+  assert.deepEqual(Object.keys(DETECTION_SAMPLES).sort(), targetCodes);
+  for (const code of targetCodes) {
+    const guess = lang.detectLanguage([DETECTION_SAMPLES[code]]);
+    assert.ok(guess, `${code} sample was not detected`);
+    const detected = lang.toSourceCode(guess.code ?? guess.lmCode);
+    assert.equal(detected, code, `${code} sample detected as ${detected}`);
+  }
+});
+
+test('newly covered Latin languages are detected by distinctive words', () => {
+  const cases = [
+    ['VI', 'Vietnamese', 'tôi không được'],
+    ['ID', 'Indonesian', 'saya tidak tahu ini'],
+    ['SW', 'Swahili', 'mimi wewe asante sana'],
+    ['CA', 'Catalan', 'això també molt aquí'],
+    ['HR', 'Croatian', 'tko što želim uvijek'],
+    ['LT', 'Lithuanian', 'tai yra labai gerai'],
+    ['LV', 'Latvian', 'es esmu ļoti labi'],
+    ['IS', 'Icelandic', 'ég er ekki hér'],
+    ['MT', 'Maltese', 'jien huwa tajjeb ħafna'],
+    ['NN', 'Norwegian (Nynorsk)', 'eg ikkje kva korleis'],
+    ['SQ', 'Albanian', 'unë nuk çfarë shumë'],
+    ['TL', 'Tagalog', 'ako hindi ikaw'],
+  ];
+  for (const [code, name, line] of cases) {
+    const guess = lang.detectLanguage([line]);
+    assert.equal(guess.code, code, `${code} sample`);
+    assert.equal(guess.name, name, `${code} name`);
+  }
+});
+
+test('new scripts and shared-script languages are disambiguated', () => {
+  const bn = lang.detectLanguage(['এটা বাংলা ভাষা']);
+  assert.equal(bn.code, null);
+  assert.equal(bn.lmCode, 'BN');
+  assert.equal(bn.name, 'Bengali');
+
+  const ur = lang.detectLanguage(['یہ کیا ہے']);
+  assert.equal(ur.code, null);
+  assert.equal(ur.lmCode, 'UR');
+  assert.equal(ur.name, 'Urdu');
+
+  const ne = lang.detectLanguage(['यो नेपाली मा पनि छ']);
+  assert.equal(ne.code, null);
+  assert.equal(ne.lmCode, 'NE');
+  assert.equal(ne.name, 'Nepali');
+
+  assert.equal(lang.detectLanguage(['هذا كتاب']).code, 'AR');
+  assert.equal(lang.detectLanguage(['مرحبا كيف حالك']).code, 'AR');
+  assert.equal(lang.detectLanguage(['ово је није врло хвала']).code, 'SR');
+  assert.equal(lang.detectLanguage(['ова дека ќе сум добро']).code, 'MK');
+});

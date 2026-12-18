@@ -16,10 +16,11 @@ const {
   probeVideoFile,
   selectSourceTrack,
   hasTargetSubtitle,
+  trackLanguageCode,
   episodeLabel,
   findVideoFiles,
 } = require('./tracks');
-const { fromTag } = require('./lang');
+const { fromTag, languageName } = require('./lang');
 const { languageProfileKey } = require('./language-profile');
 const { isSidecarOf, sidecarLanguageToken } = require('./naming');
 const {
@@ -93,6 +94,98 @@ class Library {
 
   guessUntaggedLanguage() {
     return this.settings.getLanguageProfile().untaggedSubtitleMode !== 'skip';
+  }
+
+  /** Tracks that currently count as the configured target language. */
+  targetTracksForFile(file, profile = this.settings.getLanguageProfile()) {
+    if (!file || !profile?.targetLang) return [];
+    const targetKey = languageProfileKey(profile.targetLang);
+    if (!targetKey) return [];
+    const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+    return tracks.filter((track) => {
+      const code = trackLanguageCode(track, profile.sourceLangMode, {
+        untaggedSubtitleMode: profile.untaggedSubtitleMode,
+      });
+      return Boolean(code) && languageProfileKey(code) === targetKey;
+    });
+  }
+
+  /**
+   * Inputs that determine whether an existing target verification result is
+   * still current: target language, identification mode, media fingerprint,
+   * and the target track list (including sidecar mtimes).
+   */
+  targetVerificationSignature(file, profile = this.settings.getLanguageProfile()) {
+    if (!file || !profile?.targetLang) return '';
+    const targetLang = String(profile.targetLang).trim().toUpperCase();
+    const mode = profile.sourceLangLlmConfirm === true ? 'llm' : 'app';
+    const tracks = this.targetTracksForFile(file, profile).map((track) => {
+      let sidecarMtime = null;
+      let sidecarSize = null;
+      if (track.source === 'sidecar' && track.path) {
+        try {
+          const stat = fs.statSync(track.path);
+          sidecarMtime = stat.mtimeMs;
+          sidecarSize = stat.size;
+        } catch {
+          sidecarMtime = null;
+          sidecarSize = null;
+        }
+      }
+      return [
+        track.id,
+        track.language?.code ?? null,
+        track.language?.tag ?? track.languageTag ?? null,
+        sidecarMtime,
+        sidecarSize,
+      ];
+    });
+    return JSON.stringify({
+      targetLang,
+      mode,
+      mtimeMs: file.mtimeMs ?? null,
+      size: file.size ?? null,
+      tracks,
+    });
+  }
+
+  /**
+   * Queue a target-language verification job for a file when the feature is
+   * enabled and the current target tracks have not been checked for the
+   * current profile/media fingerprint yet.
+   */
+  scheduleTargetVerification(title, file, { kick = false } = {}) {
+    if (!title || !file || !file.path) return null;
+    const profile = this.settings.getLanguageProfile();
+    if (!profile.verifyTargetSubtitles) {
+      this.queue.removeVerifyForFile(file.path, { reason: 'Target subtitle verification is disabled' });
+      return null;
+    }
+    if (!profile.targetLang || !file.exists || file.scanned === false) {
+      this.queue.removeVerifyForFile(file.path, { reason: 'Target subtitle is not available for verification' });
+      return null;
+    }
+    const targetTracks = this.targetTracksForFile(file, profile);
+    if (targetTracks.length === 0) {
+      this.queue.removeVerifyForFile(file.path, { reason: 'No target-language subtitle track to verify' });
+      return null;
+    }
+    const signature = this.targetVerificationSignature(file, profile);
+    if (file.targetVerification && file.targetVerification.signature === signature) {
+      return null;
+    }
+    const existing = this.queue.findActiveVerifyForFile(file.path);
+    if (existing) return existing;
+    const result = this.queue.enqueueVerify({
+      titleId: title.id,
+      titleName: title.title,
+      kind: title.kind,
+      filePath: file.path,
+      episodeLabel: file.episodeLabel || null,
+      seasonNumber: this.seasonNumberForFile(title, file),
+    });
+    if (kick) this.kick();
+    return result.job;
   }
 
   reportNoSourceTrack(title, file) {
@@ -255,6 +348,7 @@ class Library {
       selectionReason: existing?.selectionReason ?? (exists ? 'not-scanned' : 'file-missing'),
       error: exists ? (existing?.error ?? null) : 'File not found on disk (check media mounts and path mappings)',
       lastScannedAt: existing?.lastScannedAt ?? null,
+      targetVerification: existing?.targetVerification ?? null,
       mtimeMs: existing?.mtimeMs ?? stat?.mtimeMs ?? null,
       size: existing?.size ?? stat?.size ?? (Number.isFinite(meta.size) ? meta.size : null),
       createdAt: existing?.createdAt ?? now,
@@ -352,6 +446,7 @@ class Library {
       selectionReason: existing?.selectionReason ?? null,
       error: null,
       lastScannedAt: null,
+      targetVerification: mediaChanged ? null : (existing?.targetVerification ?? null),
       mtimeMs: null,
       size: null,
       createdAt: existing?.createdAt ?? now,
@@ -854,6 +949,8 @@ class Library {
         file.selectedTrackId = null;
         file.selectedSource = null;
         file.selectionReason = file.exists ? 'not-scanned' : 'file-missing';
+        delete file.targetVerification;
+        this.queue.removeVerifyForFile(file.path, { reason: 'File has not been scanned yet' });
         continue;
       }
       if (!file.exists) {
@@ -862,6 +959,7 @@ class Library {
         file.selectedTrackId = null;
         file.selectedSource = null;
         file.selectionReason = 'file-missing';
+        delete file.targetVerification;
         this.queue.removeForFile(file.path, { reason: 'Media file is missing on disk' });
         continue;
       }
@@ -876,9 +974,36 @@ class Library {
         file.selectedTrackId = null;
         file.selectedSource = null;
         file.selectionReason = 'target-subtitle-present';
-        this.queue.removeForFile(file.path, { reason: 'Target-language subtitle is already present' });
+        const activeTranslate = this.queue.findActiveForFile(file.path);
+        const verificationMatchesProfile = Boolean(file.targetVerification
+          && profile.targetLang
+          && languageProfileKey(file.targetVerification.targetLang) === languageProfileKey(profile.targetLang));
+        const preserveMismatchRepair = Boolean(
+          activeTranslate
+          && activeTranslate.replaceMismatch
+          && file.targetVerification
+          && file.targetVerification.status === 'mismatch'
+          && verificationMatchesProfile,
+        );
+        if (!preserveMismatchRepair) {
+          this.queue.removeForFile(file.path, {
+            reason: 'Target-language subtitle is already present',
+            includeVerify: false,
+          });
+        }
+        if (profile.verifyTargetSubtitles) {
+          if (preserveMismatchRepair) {
+            this.queue.removeVerifyForFile(file.path, { reason: 'Mismatch translation is queued' });
+          } else {
+            this.scheduleTargetVerification(title, file);
+          }
+        } else {
+          this.queue.removeVerifyForFile(file.path, { reason: 'Target subtitle verification is disabled' });
+        }
         continue;
       }
+      delete file.targetVerification;
+      this.queue.removeVerifyForFile(file.path, { reason: 'Target-language subtitle is no longer present' });
 
       const manualTrack = file.manualTrackId
         ? tracks.find((track) => track.id === file.manualTrackId && track.translatable)
@@ -1301,6 +1426,129 @@ class Library {
     }
 
     if (summary.queued + summary.updated > 0) summary.titles = 1;
+    if (changed) this.persistNow();
+    this.kick();
+    return summary;
+  }
+
+  /**
+   * Queue translations for files whose verified target subtitle is actually in
+   * another language. Each mismatched target track is treated as its detected
+   * source language when selecting a translatable track; the existing mismatched
+   * sidecar is moved aside after a successful translation (never overwritten).
+   */
+  queueMismatchedTranslations({ titleId = null, monitoredOnly = false, fileId = null } = {}) {
+    const titles = titleId
+      ? [this.state.titles[titleId]]
+      : Object.values(this.state.titles || {});
+    if (titleId && !titles[0]) throw httpError(404, 'Title not found');
+    const profile = this.settings.getLanguageProfile();
+    const summary = {
+      ok: true,
+      titles: 0,
+      files: 0,
+      queued: 0,
+      updated: 0,
+      alreadyQueued: 0,
+      mismatches: 0,
+      unscanned: 0,
+      noSourceTrack: 0,
+      missing: 0,
+      unmonitored: 0,
+    };
+    let changed = false;
+    let fileFound = false;
+
+    for (const title of titles) {
+      if (!title) continue;
+      let queuedForTitle = 0;
+      for (const file of Object.values(title.files || {})) {
+        if (!file || !file.path) continue;
+        if (fileId && file.id !== fileId) continue;
+        fileFound = true;
+        if (monitoredOnly && !this.isFileMonitored(title, file)) {
+          summary.unmonitored += 1;
+          continue;
+        }
+        if (!file.exists) {
+          summary.missing += 1;
+          continue;
+        }
+        if (file.scanned === false) {
+          summary.unscanned += 1;
+          continue;
+        }
+        const verification = file.targetVerification;
+        if (!verification || verification.status !== 'mismatch') continue;
+        if (!profile.targetLang
+          || languageProfileKey(verification.targetLang) !== languageProfileKey(profile.targetLang)) {
+          continue;
+        }
+        summary.mismatches += 1;
+        const tracks = Array.isArray(file.tracks) ? file.tracks : [];
+        const mismatchedByTrack = new Map();
+        for (const entry of Array.isArray(verification.tracks) ? verification.tracks : []) {
+          if (entry && entry.status === 'mismatch' && entry.trackId) {
+            mismatchedByTrack.set(entry.trackId, entry);
+          }
+        }
+        const adjustedTracks = tracks.map((track) => {
+          const mismatched = mismatchedByTrack.get(track.id);
+          if (!mismatched || !mismatched.detected?.code) return track;
+          const code = String(mismatched.detected.code).trim().toUpperCase();
+          return {
+            ...track,
+            language: {
+              ...(track.language || {}),
+              code,
+              name: mismatched.detected.name || languageName(code),
+            },
+          };
+        });
+        const choice = selectSourceTrack(adjustedTracks, profile, { ignoreTargetSubtitle: true });
+        if (choice.action !== 'translate' || !choice.track) {
+          summary.noSourceTrack += 1;
+          continue;
+        }
+        const originalTrack = tracks.find((track) => track.id === choice.track.id) || choice.track;
+        const effectiveTrack = adjustedTracks.find((track) => track.id === choice.track.id) || choice.track;
+        const mismatched = mismatchedByTrack.get(originalTrack.id) || null;
+        const sourceLangOverride = mismatched
+          ? (mismatched.detected?.code || choice.sourceLang || null)
+          : null;
+        summary.files += 1;
+        const result = this.queue.enqueueTranslate({
+          titleId: title.id,
+          titleName: title.title,
+          kind: title.kind,
+          filePath: file.path,
+          episodeLabel: file.episodeLabel || null,
+          seasonNumber: this.seasonNumberForFile(title, file),
+          trackId: originalTrack.id,
+          trackLabel: trackLabel(effectiveTrack),
+          sourceLangOverride,
+          replaceMismatch: true,
+          manual: false,
+          userQueued: true,
+        });
+        if (result.created) {
+          summary.queued += 1;
+          queuedForTitle += 1;
+          changed = true;
+        } else if (result.updated) {
+          summary.updated += 1;
+          queuedForTitle += 1;
+          changed = true;
+        } else {
+          summary.alreadyQueued += 1;
+        }
+      }
+      if (queuedForTitle > 0) {
+        summary.titles += 1;
+        title.updatedAt = new Date().toISOString();
+      }
+    }
+    if (fileId && !fileFound) throw httpError(404, 'File not found');
     if (changed) this.persistNow();
     this.kick();
     return summary;

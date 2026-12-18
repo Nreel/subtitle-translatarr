@@ -1329,6 +1329,17 @@ class App {
     return this.library.queueSelectedTranslations(titleId, files);
   }
 
+  queueMismatchedTranslations(options = {}) {
+    const titleId = options && typeof options.titleId === 'string' && options.titleId.trim()
+      ? options.titleId.trim()
+      : null;
+    const fileId = options && typeof options.fileId === 'string' && options.fileId.trim()
+      ? options.fileId.trim()
+      : null;
+    const monitoredOnly = Boolean(options && options.monitoredOnly === true);
+    return this.library.queueMismatchedTranslations({ titleId, fileId, monitoredOnly });
+  }
+
   saveContext(titleId, profile, seasonNumber) {
     this.library.saveContext(titleId, profile, seasonNumber);
     return this.titleView(titleId);

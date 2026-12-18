@@ -100,11 +100,15 @@ export function badge(text, variant) {
 }
 
 export function typeLabel(type) {
-  return type === 'context' ? 'Context' : 'Translation';
+  if (type === 'context') return 'Context';
+  if (type === 'verify') return 'Language check';
+  return 'Translation';
 }
 
 export function typeBadgeClass(type) {
-  return type === 'context' ? 'badge-context' : 'badge-translate';
+  if (type === 'context') return 'badge-context';
+  if (type === 'verify') return 'badge-verify';
+  return 'badge-translate';
 }
 
 export function stateLabel(jobState) {
@@ -209,6 +213,19 @@ export function queueMissingSummary(result) {
   parts.push(queued > 0 ? `Queued ${queued} translation${queued === 1 ? '' : 's'}` : 'Nothing new to queue');
   if (result?.alreadyQueued) parts.push(`${result.alreadyQueued} already queued`);
   if (result?.alreadyTarget) parts.push(`${result.alreadyTarget} already have target subs`);
+  if (result?.unscanned) parts.push(`${result.unscanned} unscanned skipped`);
+  if (result?.unmonitored) parts.push(`${result.unmonitored} unmonitored skipped`);
+  if (result?.noSourceTrack) parts.push(`${result.noSourceTrack} without source track skipped`);
+  if (result?.missing) parts.push(`${result.missing} missing file${result.missing === 1 ? '' : 's'} skipped`);
+  return { text: parts.join(' · '), variant: queued > 0 ? 'success' : 'info' };
+}
+
+export function queueMismatchSummary(result) {
+  const queued = Number(result?.queued || 0) + Number(result?.updated || 0);
+  const parts = [];
+  parts.push(queued > 0 ? `Queued ${queued} mismatch translation${queued === 1 ? '' : 's'}` : 'Nothing new to queue');
+  if (result?.mismatches) parts.push(`${result.mismatches} mismatched target${result.mismatches === 1 ? '' : 's'}`);
+  if (result?.alreadyQueued) parts.push(`${result.alreadyQueued} already queued`);
   if (result?.unscanned) parts.push(`${result.unscanned} unscanned skipped`);
   if (result?.unmonitored) parts.push(`${result.unmonitored} unmonitored skipped`);
   if (result?.noSourceTrack) parts.push(`${result.noSourceTrack} without source track skipped`);

@@ -29,6 +29,12 @@ old target sidecar aside, `language-profile-changed` after a changed profile sav
 from, and `no-matching-source-track` when a scan detects subtitle tracks but none match
 the current language profile) and
 `kind: "scan"` (background scan and per-title rescan start/completed/cancelled/failed).
+When `languageProfile.verifyTargetSubtitles` is enabled, webhook scans/upserts, rescan
+paths (including Bazarr target-subtitle arrival), Arr sync/evaluation, background scans,
+translation completion/recovery, and profile changes queue a `verify` language-check job
+for scanned files with target subtitle tracks. Its `verify-verified` / `verify-mismatch` /
+`verify-ambiguous` / `verify-unknown` queue events link to the job/episode and report in
+Queue history and the status bar; the file view carries the latest `targetVerification`.
 Events may carry an optional `variant` (e.g. `info`) and `target: { href }` link. Outbound integration notifications such as Bazarr `scan-disk`
 requests are recorded too, with `kind: "integration"`, `source: "bazarr"`, event type
 `scan-disk`, and success/error outcome. Sonarr/Radarr library syncs record

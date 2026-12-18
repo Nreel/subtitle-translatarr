@@ -72,10 +72,19 @@ const {
   parseSeasonEpisode,
 } = require('./context');
 const { selectSourceTrack, hasTargetSubtitle } = require('./tracks');
+const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
+const {
+  normalizeDetectedLanguage,
+  detectSubtitleLanguage,
+  sampleLanguageText,
+  evaluateLanguageMatch,
+  combineVerificationStatuses,
+  verificationSummary,
+} = require('./language-check');
 const { searchAllMetadata, fetchMetadata, mergeMetadata } = require('./metadata');
 const {
   compactMetadataForPrompt,
@@ -295,14 +304,20 @@ class Worker {
           });
         }
 
+        const profileForJob = this.settings.getLanguageProfile();
+        const verifyNeedsBackend = job.type !== 'verify' || profileForJob.sourceLangLlmConfirm === true;
         let resolved;
-        try {
-          resolved = await this.pool.resolve({ forContext: job.type === 'context' });
-        } catch (error) {
-          resolved = { ok: false, errors: [{ backendId: null, name: 'Backend', error: errorText(error) }] };
+        if (verifyNeedsBackend) {
+          try {
+            resolved = await this.pool.resolve({ forContext: job.type === 'context' });
+          } catch (error) {
+            resolved = { ok: false, errors: [{ backendId: null, name: 'Backend', error: errorText(error) }] };
+          }
+        } else {
+          resolved = { ok: true, backend: { id: null, name: 'App detection' }, client: null };
         }
         if (this.closed) break;
-        if (!resolved || !resolved.ok) {
+        if (verifyNeedsBackend && (!resolved || !resolved.ok)) {
           const errors = Array.isArray(resolved?.errors) ? resolved.errors : [];
           const enabled = this.settings.getBackends().filter((backend) => backend.enabled !== false);
           const checkSeconds = this.settings.getQueueSettings().backendCheckSeconds;
@@ -323,9 +338,12 @@ class Worker {
           break;
         }
 
-        const backend = resolved.backend;
-        const backendName = backend.name || backend.id;
-        this.queue.start(job, { backendName });
+        const backend = resolved.backend || {};
+        const backendName = backend.name || backend.id || null;
+        this.queue.start(job, {
+          backendName: verifyNeedsBackend ? backendName : null,
+          message: job.type === 'verify' ? 'Checking target subtitle language' : 'Starting…',
+        });
         this.workerState.waitingForBackend = false;
         this.workerState.currentJobId = job.id;
         this.clearRetry();
@@ -403,6 +421,8 @@ class Worker {
       let outcome;
       if (job.type === 'context') {
         outcome = await this.runContextJob(job, resolved, controller);
+      } else if (job.type === 'verify') {
+        outcome = await this.runVerifyJob(job, resolved, controller);
       } else {
         outcome = await this.runTranslateJob(job, resolved, controller);
       }
@@ -413,7 +433,7 @@ class Worker {
       // before a cancel/abort raced in, finish the job instead of cancelling it
       // with untracked output on disk.
       if (outcome && (outcome.outputPath || outcome.committed)) {
-        this.pool.markSuccess(backend.id);
+        if (backend?.id) this.pool.markSuccess(backend.id);
         this.queue.finish(job.id, {
           state: 'done',
           outputPath: outcome.outputPath ?? null,
@@ -433,6 +453,19 @@ class Worker {
         this.settleCancelled(job);
         return;
       }
+      if (job.type === 'verify' && outcome && outcome.verification) {
+        this.queue.finish(job.id, {
+          state: 'done',
+          verification: outcome.verification,
+          progress: {
+            phase: 'done',
+            percent: 100,
+            message: `Target language check: ${outcome.verification.status}`,
+          },
+        });
+        this.workerState.lastError = null;
+        return;
+      }
       if (outcome && outcome.skip) {
         const reason = outcome.reason || 'Skipped';
         this.queue.finish(job.id, {
@@ -442,7 +475,7 @@ class Worker {
         });
         return;
       }
-      this.pool.markSuccess(backend.id);
+      if (backend?.id) this.pool.markSuccess(backend.id);
       this.queue.finish(job.id, {
         state: 'done',
         outputPath: outcome?.outputPath ?? null,
@@ -462,7 +495,7 @@ class Worker {
       }
       if (error?.retryableBackend || isBackendUnavailableError(error)) {
         const message = errorText(error);
-        this.pool.markFailure(backend.id, error);
+        if (backend?.id) this.pool.markFailure(backend.id, error);
         this.queue.requeue(job, {
           message: `Backend ${backend.name || backend.id} unavailable: ${message}`,
           backendName: backend.name || backend.id,
@@ -641,6 +674,9 @@ class Worker {
       return false;
     }
     this.markFileTargetPresent(file, title);
+    if (typeof this.library?.scheduleTargetVerification === 'function') {
+      this.library.scheduleTargetVerification(title, file);
+    }
     this.persistNow();
     this.triggerBazarrScan(title);
     this.markRecoveryRecovered(job, `App restarted — ${found.source === 'sidecar' ? 'sidecar' : 'embedded subtitle'} was already complete`);
@@ -843,6 +879,232 @@ class Worker {
     return { outputPath: null, committed: true };
   }
 
+  /**
+   * Move sidecar tracks that verification found in another language aside
+   * (`.mismatch-*.bak`) before a replacement translation is committed, so the
+   * old file is preserved but no longer competes with the new target subtitle.
+   */
+  quarantineMismatchedTargetSidecars(file, keepPath = null) {
+    const verification = file?.targetVerification;
+    if (!verification || !Array.isArray(verification.tracks)) return [];
+    const mismatchedIds = new Set(
+      verification.tracks
+        .filter((entry) => entry && entry.status === 'mismatch' && entry.trackId)
+        .map((entry) => entry.trackId),
+    );
+    if (mismatchedIds.size === 0) return [];
+    const moved = [];
+    const keep = keepPath ? normalizePath(keepPath) : null;
+    for (const track of Array.isArray(file.tracks) ? file.tracks : []) {
+      if (!track || !mismatchedIds.has(track.id)) continue;
+      if (track.source !== 'sidecar' || !track.path) continue;
+      if (keep && normalizePath(track.path) === keep) continue;
+      if (!fs.existsSync(track.path)) continue;
+      const base = path.basename(track.path);
+      let destination = null;
+      const stamp = Date.now();
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const suffix = attempt === 0 ? '' : `-${attempt}`;
+        const candidate = `${track.path}.mismatch-${stamp}${suffix}.bak`;
+        if (!fs.existsSync(candidate)) {
+          destination = candidate;
+          break;
+        }
+      }
+      if (!destination) continue;
+      try {
+        fs.renameSync(track.path, destination);
+        moved.push(`Moved mismatched target subtitle ${base} aside as ${path.basename(destination)}`);
+      } catch (error) {
+        this.logger?.warn?.(`Could not move mismatched subtitle ${base}: ${errorText(error)}`);
+      }
+    }
+    return moved;
+  }
+
+  async runVerifyJob(job, resolved, controller) {
+    const title = this.state.titles[job.titleId];
+    if (!title) return { skip: true, reason: 'Title no longer exists' };
+    let file = Object.values(title.files || {}).find((entry) => entry.path === job.filePath);
+    if (!file) return { skip: true, reason: 'File is no longer part of the library' };
+    const profile = this.settings.getLanguageProfile();
+    const targetLang = profile.targetLang;
+    if (!targetLang) return { skip: true, reason: 'No target language configured' };
+    if (!profile.verifyTargetSubtitles) return { skip: true, reason: 'Target subtitle verification is disabled' };
+    if (!file.exists || file.scanned === false) {
+      return { skip: true, reason: 'Target subtitle is not available for verification' };
+    }
+    if (!this.library || typeof this.library.targetTracksForFile !== 'function') {
+      return { skip: true, reason: 'Target verification unavailable' };
+    }
+    const targetTracks = this.library.targetTracksForFile(file, profile);
+    if (targetTracks.length === 0) {
+      return { skip: true, reason: 'No target-language subtitle track to verify' };
+    }
+    const { signal } = controller;
+    const useLlm = profile.sourceLangLlmConfirm === true;
+    const client = resolved?.client ?? null;
+    const backendName = resolved?.backend?.name || resolved?.backend?.id || 'LLM';
+    const expectedCode = toSourceCode(targetLang);
+    const expected = { code: expectedCode, name: languageName(expectedCode) };
+    const signature = typeof this.library.targetVerificationSignature === 'function'
+      ? this.library.targetVerificationSignature(file, profile)
+      : '';
+    const trackResults = [];
+    let tokensUsed = 0;
+
+    for (let index = 0; index < targetTracks.length; index += 1) {
+      if (signal.aborted) throw this.cancellationError();
+      const track = targetTracks[index];
+      const label = trackLabel(track);
+      this.queue.setProgress(job, {
+        phase: 'verifying',
+        percent: Math.floor((index / targetTracks.length) * 100),
+        done: index,
+        total: targetTracks.length,
+        message: `${useLlm ? `Checking target language with ${backendName}` : 'Checking target language'} (${index + 1}/${targetTracks.length}) — ${label}`,
+        backendName: useLlm ? backendName : null,
+      });
+
+      let preview = null;
+      let trackError = null;
+      try {
+        preview = await this.loader.previewTrack(track, {
+          previewLines: 200,
+          timeoutMs: 15_000,
+          maxChars: 200_000,
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted || isCancelledError(error, signal)) throw this.cancellationError();
+        trackError = errorText(error);
+      }
+      if (signal.aborted) throw this.cancellationError();
+
+      const lines = Array.isArray(preview?.preview) ? preview.preview : [];
+      let appDetected = null;
+      let llmAttempted = false;
+      let llmDetected = null;
+      let llmError = null;
+      if (!trackError && lines.length === 0) trackError = 'no readable subtitle lines';
+
+      if (!trackError) {
+        appDetected = detectSubtitleLanguage(lines.slice(0, 150))
+          || normalizeDetectedLanguage(preview?.guess);
+        if (useLlm) {
+          const sample = sampleLanguageText(lines);
+          if (client && typeof client.detectLanguage === 'function' && sample.length > 0) {
+            llmAttempted = true;
+            const tag = track.language?.tag ?? track.languageTag ?? null;
+            try {
+              const detected = await client.detectLanguage({
+                texts: sample,
+                tag,
+                tagLabel: tag,
+                prompt: profile.sourceLangLlmPrompt || '',
+                signal,
+              });
+              if (signal.aborted) throw this.cancellationError();
+              if (detected && (detected.code || detected.lmCode || detected.language)) {
+                llmDetected = normalizeDetectedLanguage({
+                  code: detected.code || detected.lmCode || detected.language,
+                  name: detected.name || detected.language_name,
+                });
+              }
+              if (Number.isFinite(detected?.tokens)) tokensUsed += detected.tokens;
+            } catch (error) {
+              if (signal.aborted || isCancelledError(error, signal)) throw this.cancellationError();
+              const message = error?.message || String(error);
+              const wrapped = new Error(`Target language verification failed: ${message}`);
+              wrapped.cause = error;
+              if (error?.retryable === true
+                || error?.retryableBackend === true
+                || isBackendUnavailableError(error)) {
+                wrapped.retryableBackend = true;
+              }
+              throw wrapped;
+            }
+          } else {
+            llmError = 'LLM detection unavailable; used app detection';
+          }
+        }
+      }
+
+      const match = trackError
+        ? { status: 'unknown', detected: null, detectedBy: null, disagreement: false, llmFailed: false }
+        : evaluateLanguageMatch({
+          expectedLang: targetLang,
+          appDetected,
+          llmAttempted,
+          llmDetected,
+        });
+      trackResults.push({
+        trackId: track.id,
+        trackLabel: label,
+        source: track.source,
+        fileName: track.fileName ?? null,
+        statedLanguage: track.language?.code || track.languageTag || null,
+        expected: { ...expected },
+        appDetected: appDetected ? { ...appDetected } : null,
+        llmAttempted,
+        llmDetected: llmDetected ? { ...llmDetected } : null,
+        llmFailed: Boolean(match.llmFailed || (useLlm && !llmAttempted && llmError)),
+        llmError: llmError || null,
+        detected: match.detected ? { ...match.detected } : null,
+        detectedBy: match.detectedBy,
+        disagreement: Boolean(match.disagreement),
+        status: trackError ? 'unknown' : match.status,
+        error: trackError || null,
+      });
+    }
+
+    if (signal.aborted) throw this.cancellationError();
+    const status = combineVerificationStatuses(trackResults.map((entry) => entry.status));
+
+    // Re-resolve the current title/file after media reads and LLM waits so a
+    // concurrent Arr sync or rescan cannot leave verification on an orphan.
+    const currentTitle = this.state.titles[job.titleId] || title;
+    const currentFile = Object.values(currentTitle.files || {}).find((entry) => entry.path === job.filePath);
+    if (!currentFile) return { skip: true, reason: 'File is no longer part of the library' };
+    const currentProfile = this.settings.getLanguageProfile();
+    if (!currentProfile.verifyTargetSubtitles) {
+      return { skip: true, reason: 'Target subtitle verification is disabled' };
+    }
+    const currentSignature = typeof this.library.targetVerificationSignature === 'function'
+      ? this.library.targetVerificationSignature(currentFile, currentProfile)
+      : signature;
+    if (currentSignature !== signature) {
+      this.library.scheduleTargetVerification(currentTitle, currentFile, { kick: true });
+      return { skip: true, reason: 'Target subtitle changed during language verification' };
+    }
+
+    const checkedAt = new Date().toISOString();
+    const verification = {
+      signature,
+      targetLang: expectedCode,
+      targetName: expected.name,
+      mode: useLlm ? 'llm' : 'app',
+      status,
+      checkedAt,
+      summary: null,
+      tracks: trackResults,
+      tokensUsed,
+    };
+    verification.summary = verificationSummary(status, targetLang, trackResults);
+    currentFile.targetVerification = verification;
+    currentTitle.updatedAt = checkedAt;
+    this.persistNow();
+    this.queue.setProgress(job, {
+      phase: 'done',
+      percent: 100,
+      done: trackResults.length,
+      total: trackResults.length,
+      message: verification.summary,
+      backendName: useLlm ? backendName : null,
+    });
+    return { verification };
+  }
+
   async runTranslateJob(job, resolved, controller) {
     const title = this.state.titles[job.titleId];
     if (!title) return { skip: true, reason: 'Title no longer exists' };
@@ -856,20 +1118,31 @@ class Worker {
       await this.library.reprobeFile(file);
       if (!file.exists) return { skip: true, reason: 'Media file is missing on disk' };
     }
-    const preflight = await this.recheckFileOutput({ file, targetLang, job });
-    if (preflight.present) {
-      this.markFileTargetPresent(file, title);
-      this.persistNow();
-      if (job.recovery) {
-        this.triggerBazarrScan(title);
-        return { outputPath: preflight.outputPath, recovered: true };
+    if (job.replaceMismatch) {
+      const verification = file.targetVerification;
+      if (!verification || verification.status !== 'mismatch'
+        || languageProfileKey(verification.targetLang) !== languageProfileKey(targetLang)) {
+        return { skip: true, reason: 'Target subtitle language mismatch is no longer reported' };
       }
-      return { skip: true, reason: 'Target-language subtitle is already present' };
+    } else {
+      const preflight = await this.recheckFileOutput({ file, targetLang, job });
+      if (preflight.present) {
+        this.markFileTargetPresent(file, title);
+        if (typeof this.library?.scheduleTargetVerification === 'function') {
+          this.library.scheduleTargetVerification(title, file);
+        }
+        this.persistNow();
+        if (job.recovery) {
+          this.triggerBazarrScan(title);
+          return { outputPath: preflight.outputPath, recovered: true };
+        }
+        return { skip: true, reason: 'Target-language subtitle is already present' };
+      }
     }
 
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
     let track = job.trackId ? tracks.find((entry) => entry.id === job.trackId && entry.translatable) : null;
-    if (!track && !job.manual) {
+    if (!track && !job.manual && !job.replaceMismatch) {
       const choice = selectSourceTrack(tracks, profile);
       if (choice.action === 'translate') track = choice.track;
     }
@@ -1057,11 +1330,25 @@ class Worker {
     let attemptTrack = track;
     for (;;) {
       attemptedTrackIds.add(attemptTrack.id);
-      const sourceCode = attemptTrack.language?.code ? toSourceCode(attemptTrack.language.code) : null;
+      const sourceOverride = job.sourceLangOverride && attemptTrack.id === job.trackId
+        ? toSourceCode(job.sourceLangOverride)
+        : null;
+      const sourceCode = sourceOverride
+        || (attemptTrack.language?.code ? toSourceCode(attemptTrack.language.code) : null);
+      const translationTrack = sourceOverride
+        ? {
+          ...attemptTrack,
+          language: {
+            ...(attemptTrack.language || {}),
+            code: sourceOverride,
+            name: languageName(sourceOverride),
+          },
+        }
+        : attemptTrack;
       translateError = null;
       try {
         result = await runTranslation({
-          jobs: [{ track: attemptTrack, sourceLang: sourceCode }],
+          jobs: [{ track: translationTrack, sourceLang: sourceCode }],
           targetLang,
           contextProfile,
           fileContextProfiles: null,
@@ -1099,17 +1386,21 @@ class Worker {
       if (job.manual || !/track has no readable subtitle lines/i.test(failure)) break;
 
       const remaining = tracks.filter((entry) => !attemptedTrackIds.has(entry.id));
-      const choice = selectSourceTrack(remaining, profile);
+      const choice = selectSourceTrack(remaining, profile, {
+        ignoreTargetSubtitle: job.replaceMismatch === true,
+      });
       if (choice.action !== 'translate' || !choice.track) break;
       attemptTrack = choice.track;
       track = attemptTrack;
       job.trackId = track.id;
       job.trackLabel = trackLabel(track);
+      job.sourceLangOverride = null;
       this.queue.save();
     }
 
     const resultItems = Array.isArray(result?.results) ? result.results : [];
     if (resultItems.length > 0) {
+      job.sourceLanguage = resultItems[0].sourceLanguage || job.sourceLanguage || null;
       // An Arr sync or webhook may have replaced the title/file objects while
       // the job was running; commit the output to the current state objects so
       // tracks, target detection, and timestamps are not lost on an orphan.
@@ -1120,7 +1411,7 @@ class Worker {
       const normalizedOutput = normalizePath(outputPath);
       // Never mark a job done on a suspicious output file: a truncated/empty
       // sidecar is removed so the next attempt can redo cleanly.
-      if (normalizedOutput === expectedOutputPath) {
+      if (normalizedOutput === expectedOutputPath || job.replaceMismatch) {
         const validation = validateSubtitleOutput(outputPath);
         if (!validation.ok) {
           try {
@@ -1134,7 +1425,9 @@ class Worker {
       }
       // If a target-language sidecar appeared while we were translating, the
       // pipeline picked a suffixed name; drop our duplicate and treat as done.
-      if (normalizedOutput !== expectedOutputPath) {
+      // A mismatch repair intentionally writes a unique sidecar while the
+      // mismatched file still exists, so it is exempt until quarantine below.
+      if (!job.replaceMismatch && normalizedOutput !== expectedOutputPath) {
         try {
           fs.rmSync(outputPath, { force: true });
         } catch {
@@ -1142,14 +1435,27 @@ class Worker {
         }
         await this.library.reprobeFile(file);
         this.markFileTargetPresent(file, currentTitle);
+        if (typeof this.library?.scheduleTargetVerification === 'function') {
+          this.library.scheduleTargetVerification(currentTitle, file);
+        }
         this.persistNow();
         return { skip: true, reason: 'Target-language subtitle is already present' };
       }
+      const repairWarnings = job.replaceMismatch
+        ? this.quarantineMismatchedTargetSidecars(file, outputPath)
+        : [];
+      if (job.replaceMismatch) delete file.targetVerification;
       await this.library.reprobeFile(file);
       this.markFileTargetPresent(file, currentTitle);
+      if (typeof this.library?.scheduleTargetVerification === 'function') {
+        this.library.scheduleTargetVerification(currentTitle, file);
+      }
       const warningMessages = Array.isArray(result.warnings)
         ? [...new Set(result.warnings.map((warning) => String(warning?.message ?? warning ?? '').trim()).filter(Boolean))]
         : [];
+      for (const warning of repairWarnings) {
+        if (!warningMessages.includes(warning)) warningMessages.push(warning);
+      }
       if (languageFallbackWarning) {
         warningMessages.unshift(languageFallbackWarning);
       }

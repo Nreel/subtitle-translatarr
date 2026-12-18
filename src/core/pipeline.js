@@ -19,6 +19,8 @@ const { embedStream, verifyMux, embedPlan } = require('./ffmpeg');
 const { sidecarPath } = require('./naming');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, iso3ForCode, languageName, resolveSourceLanguage } = require('./lang');
+const { normalizeDetectedLanguage } = require('./language-check');
+const { trackLabel } = require('./util');
 const subtitle = require('./subtitle');
 
 /**
@@ -201,6 +203,7 @@ async function runTranslation(options) {
     if (signal?.aborted) break;
 
     const tagSourceLang = job.sourceLang ? toSourceCode(job.sourceLang) : null;
+    const appDetected = normalizeDetectedLanguage(loaded.guess);
     let llmGuess = null;
     let languageConfirmTag = null;
     let languageConfirmAttempted = false;
@@ -241,10 +244,15 @@ async function runTranslation(options) {
           throw wrapped;
         }
         if (signal?.aborted) break;
-        if (detected && typeof detected === 'object' && detected.code) {
-          llmGuess = {
+        const normalizedLlm = detected && typeof detected === 'object'
+          ? normalizeDetectedLanguage({
             code: detected.code,
             name: detected.name || languageName(detected.code),
+          })
+          : null;
+        if (normalizedLlm) {
+          llmGuess = {
+            ...normalizedLlm,
             confidence: 'llm',
           };
           if (Number.isFinite(detected.tokens)) tokensUsed += detected.tokens;
@@ -255,6 +263,37 @@ async function runTranslation(options) {
     const sourceLang = resolveSourceLanguage(sourceLangMode, tagSourceLang, llmGuess ?? loaded.guess);
     const targetName = languageName(targetLang);
     const sourceName = sourceLang ? languageName(sourceLang) : null;
+    const normalizedLlm = normalizeDetectedLanguage(llmGuess);
+    const detectionEnabled = sourceLangMode === 'guess'
+      || languageConfirmAttempted
+      || (!tagSourceLang && Boolean(appDetected));
+    const detectedLanguage = normalizedLlm
+      ? { ...normalizedLlm, by: 'llm' }
+      : (detectionEnabled && appDetected ? { ...appDetected, by: 'app' } : null);
+    let sentBy = null;
+    if (sourceLang) {
+      if (normalizedLlm && toSourceCode(normalizedLlm.code) === sourceLang) sentBy = 'llm';
+      else if (appDetected && toSourceCode(appDetected.code) === sourceLang) sentBy = 'app';
+      else if (tagSourceLang && toSourceCode(tagSourceLang) === sourceLang) sentBy = 'track-tag';
+    }
+    const trackCode = track.language?.code ? toSourceCode(track.language.code) : null;
+    const sourceLanguage = {
+      trackId: track.id,
+      trackLabel: trackLabel(track),
+      trackLanguage: {
+        code: trackCode,
+        name: trackCode ? languageName(trackCode) : null,
+        tag: track.language?.tag ?? track.languageTag ?? null,
+      },
+      mode: sourceLangMode,
+      detectionEnabled,
+      appDetected: appDetected ? { ...appDetected } : null,
+      llmAttempted: languageConfirmAttempted,
+      llmDetected: normalizedLlm ? { ...normalizedLlm } : null,
+      llmFailed: languageConfirmAttempted && !normalizedLlm,
+      detected: detectedLanguage ? { ...detectedLanguage } : null,
+      sent: sourceLang ? { code: sourceLang, name: sourceName, by: sentBy } : null,
+    };
     if (languageConfirmAttempted) {
       if (llmGuess) {
         emit({
@@ -469,6 +508,7 @@ async function runTranslation(options) {
         label,
         mode: outputMode,
         target,
+        sourceLanguage,
         note: writeFormat !== format
           ? embedContainer?.subtitleCodec
             ? `embedded as .srt (this container only carries mov_text)`

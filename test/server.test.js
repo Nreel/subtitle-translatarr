@@ -338,6 +338,56 @@ test('queue clear and requeue routes honor library monitor mode and current prof
   }
 });
 
+test('queue mismatches route queues verified target-language mismatches', async () => {
+  const ctx = await startTestServer();
+  try {
+    const session = await login(ctx.base);
+    const call = authed(ctx.base, session.cookie);
+    const put = await call('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        languageProfile: { targetLang: 'ru', sourceLanguages: ['en'], preferDialogue: true, verifyTargetSubtitles: true },
+        library: { monitorMode: 'none' },
+        queue: { autoContext: false },
+      }),
+    });
+    assert.equal(put.status, 200);
+    const now = new Date().toISOString();
+    ctx.app.state.titles['sonarr:910'] = {
+      id: 'sonarr:910', source: 'sonarr', kind: 'series', title: 'Mismatch Show', monitored: true,
+      path: '/media/mismatch', contexts: {}, updatedAt: now,
+      files: {
+        f1: {
+          id: 'f1', path: '/media/mismatch/e1.mkv', exists: true, scanned: true, hasTargetSub: true,
+          monitored: true, manualTrackId: null, selectedTrackId: null, selectedSource: null, selectionReason: null,
+          tracks: [
+            { id: 'en', translatable: true, language: { code: 'EN' }, source: 'embedded', format: 'srt' },
+            { id: 'ru', translatable: true, language: { code: 'RU' }, source: 'sidecar', format: 'srt', path: '/media/mismatch/e1.ru.srt' },
+          ],
+          targetVerification: {
+            targetLang: 'RU',
+            mode: 'app',
+            status: 'mismatch',
+            summary: 'Target subtitle language mismatch: expected Russian (RU), detected English (EN) by app detection',
+            tracks: [{ trackId: 'ru', status: 'mismatch', detected: { code: 'EN', name: 'English', by: 'app' }, detectedBy: 'app' }],
+          },
+        },
+      },
+    };
+    const response = await call('/api/queue/mismatches', { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    assert.equal(result.queued, 1);
+    assert.equal(result.mismatches, 1);
+    const job = ctx.app.state.queue.find((entry) => entry.type === 'translate');
+    assert.ok(job && job.replaceMismatch === true);
+    assert.equal(job.trackId, 'en');
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('clear history route requires session and clears history/events while keeping active queue', async () => {
   const ctx = await startTestServer();
   try {

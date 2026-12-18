@@ -195,7 +195,9 @@ function buildTitleView({ state, settings, queue, titleId }) {
     ?? null;
   const files = Object.values(title.files || {}).map((file) => {
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
-    const activeJob = queue.findActiveForFile(file.path);
+    const activeJob = typeof queue.findActiveJobForFile === 'function'
+      ? queue.findActiveJobForFile(file.path)
+      : queue.findActiveForFile(file.path);
     const targetTracks = tracks
       .map((track) => ({
         track,
@@ -226,6 +228,9 @@ function buildTitleView({ state, settings, queue, titleId }) {
       selectedTrackId: file.selectedTrackId ?? null,
       selectedSource: file.selectedSource ?? null,
       selectionReason: file.selectionReason ?? null,
+      targetVerification: profile.verifyTargetSubtitles && file.targetVerification
+        ? file.targetVerification
+        : null,
       tracks: tracks.map((track) => trackView(track)),
       activeJobId: activeJob?.id ?? null,
       lastScannedAt: file.lastScannedAt ?? null,
@@ -270,16 +275,16 @@ function jobSeasonNumber(title, job) {
 
 function jobTargetFor(job, state) {
   if (!job || !job.titleId) return null;
-  if (job.type !== 'translate' && job.type !== 'context') return null;
+  if (job.type !== 'translate' && job.type !== 'context' && job.type !== 'verify') return null;
   const title = state.titles?.[job.titleId] ?? null;
   if (!title) return null;
   const seasonNumber = jobSeasonNumber(title, job);
   const seasonKey = seasonKeyFor(seasonNumber);
-  const file = job.type === 'translate'
+  const file = job.type === 'translate' || job.type === 'verify'
     ? Object.values(title.files || {}).find((entry) => entry && entry.path === job.filePath)
     : null;
   const params = [`season=${encodeURIComponent(seasonKey)}`];
-  if (job.type === 'translate') {
+  if (job.type === 'translate' || job.type === 'verify') {
     params.push('focus=file');
     if (file?.id) params.push(`file=${encodeURIComponent(file.id)}`);
     else if (job.filePath) params.push(`filePath=${encodeURIComponent(job.filePath)}`);
@@ -300,7 +305,7 @@ function enrichJobView(job, state, settings) {
   if (!job || !job.titleId) return job;
   const title = state.titles?.[job.titleId] ?? null;
   const target = jobTargetFor(job, state);
-  if (job.type !== 'translate') return { ...job, target };
+  if (job.type !== 'translate' && job.type !== 'verify') return { ...job, target };
   const seasonNumber = jobSeasonNumber(title, job);
   const seasonKey = seasonKeyFor(seasonNumber);
   const seasonLabel = job.seasonLabel || seasonLabelFor(seasonNumber, title?.kind || job.kind);
@@ -309,6 +314,15 @@ function enrichJobView(job, state, settings) {
     ? record.profile
     : null;
   const targetLang = settings.getLanguageProfile().targetLang ?? null;
+  if (job.type === 'verify') {
+    return {
+      ...job,
+      seasonNumber,
+      seasonLabel,
+      fileId: target?.fileId ?? null,
+      target,
+    };
+  }
   return {
     ...job,
     seasonNumber,

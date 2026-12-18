@@ -230,17 +230,25 @@ function buildLanguageEntries(entries) {
       id: 'language.sourceLangMode',
       section: 'language',
       label: 'How the app sends source language to LLM',
-      description: 'Choose language tag (track metadata/sidecar filename, no LLM language guessing) or guess from subtitle text; guessing unlocks the Guess using LLM confirmation option. The other source is used as fallback when the chosen one is unavailable.',
-      keywords: ['source', 'source language', 'how', 'sends', 'language', 'llm', 'tag', 'guess', 'guessed', 'detection', 'detect', 'prompt', 'fallback', 'metadata', 'sidecar', 'unlock'],
+      description: 'Choose language tag (track metadata/sidecar filename, no LLM language guessing) or guess from subtitle text; guessing unlocks Use LLM for language checks for source confirmation and target verification. The other source is used as fallback when the chosen one is unavailable.',
+      keywords: ['source', 'source language', 'how', 'sends', 'language', 'llm', 'tag', 'guess', 'guessed', 'detection', 'detect', 'prompt', 'fallback', 'metadata', 'sidecar', 'unlock', 'verify'],
       selector: idSelector('lp-source-lang-mode'),
     }),
     makeEntry({
       id: 'language.untaggedSubtitleMode',
       section: 'language',
       label: "What action should be performed when a track's subtitle language is not tagged (undefined)",
-      description: 'When a subtitle track has no usable language tag: guess using app detection only (no LLM when source language is sent by tag) or skip as no source-language subtitle track. Guess using LLM is unlocked when source language is guessed from subtitle text.',
+      description: 'When a subtitle track has no usable language tag: guess using app detection only (no LLM language checks when source language is sent by tag) or skip as no source-language subtitle track. Use LLM for language checks is unlocked when source language is guessed from subtitle text.',
       keywords: ['untagged', 'undefined', 'und', 'unknown', 'not tagged', 'language', 'not detected', 'detect', 'guess', 'guess using llm', 'skip', 'fallback', 'source track', 'sidecar', 'embedded'],
       selector: idSelector('lp-untagged-subtitle-mode'),
+    }),
+    makeEntry({
+      id: 'language.verifyTargetSubtitles',
+      section: 'language',
+      label: 'Check existing target-language subtitles',
+      description: 'Off by default. Runs language-check jobs for target subtitles already present (sidecars and embedded tracks) to verify the text is actually in the target language. Uses app-level detection by default, or the LLM when Use LLM for language checks is enabled; app detection cross-checks LLM answers. Results appear in Queue history, the status bar, and episode cards; mismatched targets can be queued for translation.',
+      keywords: ['verify', 'verification', 'target', 'target language', 'check', 'language check', 'subtitle', 'existing', 'mismatch', 'wrong language', 'detection', 'llm', 'queue mismatches', 'replace'],
+      selector: idSelector('lp-verify-target-subtitles'),
     }),
   );
   const profile = state.settingsDraft && state.settingsDraft.languageProfile;
@@ -249,9 +257,9 @@ function buildLanguageEntries(entries) {
       makeEntry({
         id: 'language.sourceLangLlmConfirm',
         section: 'language',
-        label: 'Guess using LLM — confirm the guessed source language before translation',
-        description: 'Unlocked when How the app sends source language to LLM is guess. Off by default. Sends sampled subtitle lines to the LLM right before each translation job to identify the track language; falls back to the app guess when the reply is unusable.',
-        keywords: ['llm', 'guess using llm', 'language', 'guess', 'confirm', 'detect', 'detection', 'source language', 'subtitle', 'track', 'before translation', 'fallback'],
+        label: 'Use LLM for language checks — confirm source language before translation and verify target subtitles',
+        description: 'Unlocked when How the app sends source language to LLM is guess. Off by default. Uses the LLM to confirm the source language before translation and to identify existing target subtitles when target verification is enabled; app detection cross-checks verification answers. Falls back to the app guess when a source confirmation reply is unusable.',
+        keywords: ['llm', 'guess using llm', 'language', 'guess', 'confirm', 'detect', 'detection', 'source language', 'target verification', 'verify', 'target subtitles', 'subtitle', 'track', 'before translation', 'fallback'],
         selector: idSelector('lp-source-lang-llm-confirm'),
       }),
       makeEntry({

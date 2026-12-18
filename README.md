@@ -142,9 +142,22 @@ sudo chown -R 1000:1000 /path/to/media
   streams by stream order then sidecar files alphabetically; manual selection overrides.
   Forced and commentary tracks are treated as non-dialogue; SDH/HI is detected from
   embedded dispositions, titles, or sidecar filename suffixes and shown as badges.
+- **How the app sends source language to LLM** — `Language tag` (track metadata/sidecar
+  filename) or `Guess from subtitle text` (app language detection on the subtitle lines).
+  Guess mode also unlocks **Use LLM for language checks — confirm source language before
+  translation and verify target subtitles** (off by default). Translation history rows show
+  the picked source track, any detected language and whether the app or LLM detected it,
+  and the language sent to the LLM.
+- **Check existing target-language subtitles** — off by default. When enabled, language-check
+  jobs verify target subtitles already present (sidecars and embedded tracks) against their
+  text. Default identification is app-level detection; when **Use LLM for language checks**
+  is enabled, the LLM identifies the language and app detection cross-checks its answer.
+  Results appear in Queue history, the status bar, and on the episode card; mismatch/ambiguous/
+  unknown results are surfaced as errors/notices.
 - **Output format** — `.ass` (default) or `.srt`. Output is always written as a sidecar
   file next to the video; existing target-language subtitles in any format are detected and
-  skip translation.
+  skip translation. Mismatched target sidecars replaced via **Queue language mismatches** are
+  moved aside to `.mismatch-<timestamp>.bak` files (never overwritten).
 - Saving a changed language profile records an in-app notification and shows an inline
   **Requeue items** prompt so existing work can be requeued for the new target language and
   profile.
@@ -207,6 +220,13 @@ Automatic translation queueing has no separate toggle: it follows the **Library 
   no-source files are skipped and reported. Manual bulk queueing works in any monitor
   mode (including `none`) and its jobs survive monitor-mode pruning until cancelled, a
   target subtitle arrives, or the file/title is deleted.
+- **Queue language mismatches** — **Queue language mismatches** on the Queue page (and
+  **Queue mismatch translation** on an episode card whose verification status is
+  `mismatch`) queues translations for scanned files whose verified target subtitle is
+  actually in another language. When the mismatched track was mislabeled as the target,
+  its detected language is used as the translation source. Existing mismatched target
+  sidecars are moved aside to `.mismatch-*.bak` after a successful replacement instead of
+  being overwritten.
 - **Dynamic queue management** — waiting/running jobs are pruned when Sonarr/Radarr
   delete titles or files, rename files, when monitored flags/monitor mode change, or when
   Bazarr reports a target-language subtitle arrived; a full Sonarr/Radarr sync also

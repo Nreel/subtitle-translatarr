@@ -248,7 +248,8 @@ Placeholders are expanded per request:
   `{{source}}`; in `tag` mode this is app-level detection only and no LLM confirmation
   runs. `untaggedSubtitleMode: "skip"` leaves untagged tracks unselected so automatic
   work stops with `No source-language subtitle track available`.
-  With `guess` mode and `languageProfile.sourceLangLlmConfirm` (**Guess using LLM**)
+  With `guess` mode and `languageProfile.sourceLangLlmConfirm` (**Use LLM for language
+  checks — confirm source language before translation and verify target subtitles**)
   enabled (off by default; unlocked only in `guess` mode and normalized to `false` in
   `tag` mode), each translation job runs one LLM language-confirmation request
   immediately before translating a track: up to 10 dialogue lines (max 800 chars) from
@@ -257,13 +258,17 @@ Placeholders are expanded per request:
   and a user JSON payload `{ track_tag, lines }`. The model must reply with JSON
   `{"language":"...","language_name":"..."}`; supported codes/names override the app
   guess for all translation batches, while an invalid/unusable reply falls back to the
-  app guess. The default is off; scans, queueing and context generation never make this
-  call. The prompt editor lives under **Settings → Language profile**, appears only for
-  `guess` mode, and includes placeholder/JSON-contract guidance plus **Reset to default**.
-  The stage reports progress (`phase: "language"`) and queue events
-  `language-confirm-started`, `language-confirm-done`, and `language-confirm-failed`
-  (`ok: false` with `error`) so it is visible in the active queue/status bar and Queue
-  history; unusable-reply fallbacks also add a warning to the completed job.
+  app guess. The same setting enables LLM identification for target-subtitle
+  verification (see section 13). The prompt editor lives under **Settings → Language
+  profile**, appears only for `guess` mode, and includes placeholder/JSON-contract
+  guidance plus **Reset to default**. The stage reports progress (`phase: "language"`)
+  and queue events `language-confirm-started`, `language-confirm-done`, and
+  `language-confirm-failed` (`ok: false` with `error`) so it is visible in the active
+  queue/status bar and Queue history; unusable-reply fallbacks also add a warning to the
+  completed job. Completed translation jobs store `sourceLanguage` provenance (picked
+  track/label, track language/tag, app detection, LLM attempt/result/fallback, final
+  `sent` language and whether `app`, `llm`, or `track-tag` chose it) and Queue history
+  renders it as a **Source track: …** line.
 - `{{target}}` — target language name, or `the target language` when unknown.
 - `{{context}}` — formatted translation brief/characters/glossary/no-translate/style/notes
   block from the file's season profile, preceded by
@@ -444,10 +449,14 @@ After a track's batches complete:
 1. Rebuild subtitle events with original times.
 2. Serialize to configured format (`ass` or `srt`).
 3. Atomically write sidecar beside the video with unique target name.
-4. Reprobe file, mark `hasTargetSub=true`, clear selection.
+4. Reprobe file, mark `hasTargetSub=true`, clear selection. If target verification is
+   enabled, schedule a language-check job for the resulting target tracks (the
+   `mismatch`-repair path first moves mismatched target sidecars to
+   `.mismatch-<timestamp>.bak` files, never overwriting them).
 5. Trigger Bazarr `scan-disk` for the title if Bazarr API connection is configured
    (best-effort/coalesced; failures do not undo translation).
-6. Job finishes `done` with `outputPath`; history/queue updated.
+6. Job finishes `done` with `outputPath` and `sourceLanguage` provenance; history/queue
+   updated.
 
 ## 12. Performance tuning
 
@@ -469,3 +478,47 @@ After a track's batches complete:
 - The app serializes LLM requests (one request per backend at a time) by design; running
   more than one job/model in parallel requires a backend that handles concurrency and a
   code change.
+
+## 13. Target subtitle language verification
+
+`languageProfile.verifyTargetSubtitles` (UI: **Check existing target-language
+subtitles**, off by default) adds a third queue job type, `verify` (language check):
+
+- **What it checks**: every target-language subtitle track already present for a scanned
+  file, including sidecars and embedded tracks matched by the current language profile.
+  It extracts a sample (sidecar text or streamed embedded preview) and compares the actual
+  content language against the configured target language, not just the metadata tag.
+- **Identification mode**: app-level `detectLanguage` across the full supported language
+  list (`LM_TARGETS`) by default. When `languageProfile.sourceLangLlmConfirm` (**Use LLM
+  for language checks**) is enabled, the LLM identifies the language from up to 10 lines
+  and the result is cross-checked against app detection: an LLM reply naming the target
+  while app detection points at another supported language becomes `ambiguous` instead of
+  `verified`. Supported codes are normalized; extended-script languages are covered by
+  app detection too.
+- **Statuses/results**: per track `verified`, `mismatch`, `ambiguous`, or `unknown` (with
+  `appDetected`, `llmDetected`, `detectedBy`, track label/tag, `error`); the file stores
+  `targetVerification` with the overall status, summary, mode, target language, timestamp,
+  and a signature of target language/mode/media mtime+size/target tracks+sidecar mtimes so
+  unchanged inputs are not re-checked.
+- **Triggers**: enabling the setting (profile reconciliation), startup reconciliation,
+  webhook scans/upserts/rescans, Bazarr `rescan-path` target arrival, background/force
+  file scans, title rescans, Arr sync, translation completion/recovery, and target
+  language, LLM-mode, media, or target-track changes. Disabling verification or removing
+  all target subtitles cancels/removes pending checks. Each file has at most one active
+  language-check job; app-only checks run without requiring a backend, while LLM-mode
+  checks wait for/requeue on backend availability like other LLM work.
+- **Reporting**: Queue history job details (verification badge + summary) with its own
+  **Language check jobs** filter category, episode card verification badge + summary and
+  a **Queue mismatch translation** button for mismatches, and queue events
+  `verify-verified` / `verify-mismatch` / `verify-ambiguous` / `verify-unknown` (the
+  non-verified events carry `ok: false` + error and appear as status-bar notices and in
+  History → Errors). The job target links to the episode card.
+- **Mismatch repair queueing**: `POST /api/queue/mismatches` (Queue page **Queue
+  language mismatches**; optional `{titleId, fileId}`) queues `translate` jobs marked
+  `replaceMismatch` for files whose current-target verification status is `mismatch`.
+  Mismatched target tracks are treated as their detected language when selecting a source
+  track (including a mislabeled target track whose actual text is a configured source
+  language, via `sourceLangOverride`). After a successful replacement, mismatched target
+  sidecars are renamed to `.mismatch-<timestamp>[-n].bak` (embedded tracks are never
+  modified; a correct sidecar is written alongside), the file is reprobed, and a fresh
+  verification is scheduled.

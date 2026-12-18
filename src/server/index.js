@@ -382,6 +382,22 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/queue/mismatches') {
+      const body = await readJsonBody(req);
+      if (body.titleId !== undefined && body.titleId !== null && typeof body.titleId !== 'string') {
+        throw httpError(400, 'titleId must be a string');
+      }
+      if (body.fileId !== undefined && body.fileId !== null && typeof body.fileId !== 'string') {
+        throw httpError(400, 'fileId must be a string');
+      }
+      const result = app.queueMismatchedTranslations({
+        titleId: typeof body.titleId === 'string' ? body.titleId : null,
+        fileId: typeof body.fileId === 'string' ? body.fileId : null,
+      });
+      sendJson(res, 200, result);
+      return true;
+    }
+
     if (method === 'POST' && pathname === '/api/queue/clear') {
       sendJson(res, 200, app.clearQueue());
       return true;

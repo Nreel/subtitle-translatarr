@@ -38,6 +38,7 @@ function normalizeLanguageProfile(profile) {
     untaggedSubtitleMode,
     sourceLangLlmConfirm,
     sourceLangLlmPrompt,
+    verifyTargetSubtitles: raw.verifyTargetSubtitles === true,
   };
 }
 
@@ -54,22 +55,24 @@ function defaultSourceLangPrompt() {
 }
 
 const SOURCE_LANG_MODE_INFO = 'Choose how the app picks the source language sent to the LLM for translation prompts and context generation. '
-  + 'Language tag uses the selected subtitle track metadata or sidecar filename and never runs LLM language guessing/confirmation. '
-  + 'Guess from subtitle text uses app language detection on the subtitle lines, even when the tag says otherwise, and unlocks "Guess using LLM" below to optionally confirm the language with the LLM before each translation job. '
+  + 'Language tag uses the selected subtitle track metadata or sidecar filename and never runs LLM language guessing or LLM language checks. '
+  + 'Guess from subtitle text uses app language detection on the subtitle lines, even when the tag says otherwise, and unlocks "Use LLM for language checks" below to confirm the source language before each translation job and to verify existing target subtitles when target verification is enabled. '
   + 'If the chosen source is unavailable (missing tag or inconclusive guess), the other is used as a fallback.';
 const UNTAGGED_SUBTITLE_INFO = 'Controls subtitle tracks whose language is not tagged (undefined in metadata and no language token in the sidecar filename). '
-  + 'Guess using app detection only runs app language detection on the subtitle lines; the detected language is used for track selection, target-subtitle detection and translation. When "How the app sends source language to LLM" is Language tag, this is app-level guessing only and no LLM confirmation is called. '
-  + 'When that setting is Guess from subtitle text, "Guess using LLM" below is unlocked and can confirm the language immediately before translation. '
+  + 'Guess using app detection only runs app language detection on the subtitle lines; the detected language is used for track selection, target-subtitle detection and translation. When "How the app sends source language to LLM" is Language tag, this is app-level guessing only and no LLM language checks are called. '
+  + 'When that setting is Guess from subtitle text, "Use LLM for language checks" below is unlocked and can confirm the language immediately before translation and verify existing target subtitles when enabled. '
   + 'Skip treats untagged tracks as no source-language subtitle track: automatic translation/context work stops and the file reports "No source-language subtitle track available". '
   + 'Manual track selection on a title page still overrides this setting.';
-const SOURCE_LANG_LLM_INFO = 'Unlocked only when How the app sends source language to LLM is Guess from subtitle text. Off by default. When enabled, the app samples a few dialogue lines from the selected track and asks the LLM to identify the actual language once per translation job, immediately before translating. The confirmed language is sent to the translation prompt instead of the app guess. If the LLM reply is unusable or not a supported language, the app falls back to its own guess. Scans, queueing and context generation do not call the LLM for this.';
-const SOURCE_LANG_PROMPT_HELP = 'System prompt for the language-confirmation request. Placeholders: {{tag}} = track metadata/filename tag (or unknown), {{languages}} = supported language codes and names. Keep the JSON-only reply instruction and the "language" field.';
+const SOURCE_LANG_LLM_INFO = 'Unlocked only when How the app sends source language to LLM is Guess from subtitle text. Off by default. When enabled, the app uses the LLM for language identification: it confirms the guessed source language once per translation job immediately before translating (falling back to the app guess when the reply is unusable), and target-subtitle verification uses the LLM instead of app-level detection when that verification feature is enabled. For verification, the LLM answer is checked against the expected target language and against app-level detection. Scans, queueing and context generation do not call the LLM for source confirmation.';
+const SOURCE_LANG_PROMPT_HELP = 'System prompt for LLM language checks (source-language confirmation before translation and target-subtitle language verification). Placeholders: {{tag}} = track metadata/filename tag (or unknown), {{languages}} = supported language codes and names. Keep the JSON-only reply instruction and the "language" field.';
 const SOURCE_LANG_PROMPT_INFO = [
-  'This prompt is sent as the system message before translation starts, only when How the app sends source language to LLM is Guess from subtitle text and "Guess using LLM" is enabled. It runs once per translated track, not during scans or queueing.',
+  'This prompt is sent as the system message for source-language confirmation before translation and for target-subtitle verification, only when How the app sends source language to LLM is Guess from subtitle text and "Use LLM for language checks" is enabled. Source confirmation runs once per translated track; verification runs once per target track when target verification is enabled. Scans and queueing never call the LLM.',
   'The user message JSON is { "track_tag": "<track metadata/filename tag or null>", "lines": ["sampled subtitle line", ...] } (up to 10 short dialogue lines). The app validates the reply against its supported language list.',
   'The expected reply is ONLY a JSON object: {"language":"<language code or name>","language_name":"<English language name>"}. The app accepts common language codes (en, eng, ja) or names (English, Japanese). Keep the JSON-only contract and the "language" field.',
-  'If the reply is missing, malformed, or not a supported language, the app falls back to its own subtitle-text guess. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive.',
+  'If the reply is missing, malformed, or not a supported language, source translation falls back to the app subtitle-text guess, and verification falls back to app-level detection. Verification also cross-checks the LLM answer against app detection across the supported language list. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive.',
 ];
+
+const VERIFY_TARGET_INFO = 'Off by default. When enabled, a language-check job verifies target-language subtitle tracks already present for scanned files (sidecars and embedded tracks) against the text content, not just the tag. Default identification is app-level language detection; when "Use LLM for language checks" is enabled (available in Guess from subtitle text mode) the LLM identifies the language and app detection cross-checks the answer. Results appear in Queue history, the status bar, and on the episode card. Mismatched target files can then be queued for translation from the Queue page or episode card; existing mismatched sidecars are moved aside to .bak files, never overwritten.';
 
 export function renderLanguageSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -97,14 +100,14 @@ export function renderLanguageSettings(host, sctx) {
 
   const sourceLangModeSelect = makeSelect([
     { value: 'tag', label: 'Language tag — track metadata / sidecar filename (no LLM language guessing)' },
-    { value: 'guess', label: 'Guess from subtitle text — app language detection (unlocks Guess using LLM)' },
+    { value: 'guess', label: 'Guess from subtitle text — app language detection (unlocks Use LLM for language checks)' },
   ], lp.sourceLangMode === 'guess' ? 'guess' : 'tag', {
     id: 'lp-source-lang-mode', class: 'input',
   });
 
   const UNTAGGED_GUESS_LABELS = {
-    tag: 'Guess using app detection only (no LLM) — queue and translate',
-    guess: 'Guess from subtitle text — app detection (Guess using LLM can be enabled below)',
+    tag: 'Guess using app detection only (no LLM language checks) — queue and translate',
+    guess: 'Guess from subtitle text — app detection (Use LLM for language checks can be enabled below)',
   };
   const untaggedSubtitleModeSelect = makeSelect([
     { value: 'guess', label: UNTAGGED_GUESS_LABELS.tag },
@@ -116,9 +119,19 @@ export function renderLanguageSettings(host, sctx) {
 
   const sourceLangLlmConfirmBox = checkboxWrap(
     'lp-source-lang-llm-confirm',
-    'Guess using LLM — confirm the guessed source language before translation',
+    'Use LLM for language checks — confirm source language before translation and verify target subtitles',
     Boolean(lp.sourceLangLlmConfirm),
   );
+  const verifyTargetSubtitlesBox = checkboxWrap(
+    'lp-verify-target-subtitles',
+    'Check existing target-language subtitles — verify their text is actually in the target language',
+    Boolean(lp.verifyTargetSubtitles),
+  );
+  const verifyTargetSubtitlesField = h('div', { class: 'field', id: 'lp-verify-target-subtitles-block' },
+    h('div', { class: 'field-label-row' },
+      verifyTargetSubtitlesBox.label,
+      infoBadge(VERIFY_TARGET_INFO)),
+    h('span', { class: 'hint' }, 'Off by default. Verification runs for target subtitles already present (sidecars and embedded tracks). Uses app-level language detection by default; if Use LLM for language checks is enabled, the LLM is used and cross-checked with app detection. Results appear in Queue history, the status bar, and the episode card.'));
   const sourceLangLlmPromptInput = h('textarea', {
     id: 'lp-source-lang-llm-prompt', class: 'input system-prompt-input',
     'data-field': 'sourceLangLlmPrompt', rows: 8, maxlength: 12000, spellcheck: 'false',
@@ -135,10 +148,10 @@ export function renderLanguageSettings(host, sctx) {
     h('div', { class: 'field-label-row' },
       sourceLangLlmConfirmBox.label,
       infoBadge(SOURCE_LANG_LLM_INFO)),
-    h('span', { class: 'hint' }, 'Unlocked only when How the app sends source language to LLM is Guess from subtitle text. Runs once per translated track immediately before translation; no extra LLM call during scans, queueing or context generation. Off by default.'),
+    h('span', { class: 'hint' }, 'Unlocked only when How the app sends source language to LLM is Guess from subtitle text. Off by default. Used for source confirmation before each translated track and for target-subtitle verification when that feature is enabled; no extra LLM call during scans or queueing.'),
     h('div', { class: 'system-prompt-block' },
       h('div', { class: 'system-prompt-head' },
-        h('label', { for: sourceLangLlmPromptInput.id }, 'Language confirmation prompt'),
+        h('label', { for: sourceLangLlmPromptInput.id }, 'Language check prompt (source confirmation and target verification)'),
         resetSourceLangPromptBtn),
       h('p', { class: 'hint system-prompt-help' }, SOURCE_LANG_PROMPT_HELP),
       sourceLangLlmPromptInput,
@@ -260,6 +273,7 @@ export function renderLanguageSettings(host, sctx) {
     sourceLangModeSelect,
     untaggedSubtitleModeSelect,
     sourceLangLlmConfirmBox,
+    verifyTargetSubtitlesBox,
     sourceLangLlmPromptInput,
     formatSelect,
     previewLinesInput,
@@ -330,6 +344,7 @@ export function renderLanguageSettings(host, sctx) {
       fieldWrap("What action should be performed when a track's subtitle language is not tagged (undefined)", untaggedSubtitleModeSelect, {
         info: UNTAGGED_SUBTITLE_INFO,
       }),
+      verifyTargetSubtitlesField,
       sourceLangLlmField,
       h('div', { class: 'settings-save-row' },
         saveButton('Save language profile', () => saveLanguageSettings(sctx))))));
@@ -356,6 +371,7 @@ export function collectLanguageProfile() {
   draft.languageProfile.untaggedSubtitleMode = untaggedSubtitleMode;
   draft.languageProfile.sourceLangLlmConfirm = sourceLangMode === 'guess'
     && Boolean(lang.sourceLangLlmConfirmBox.input.checked);
+  draft.languageProfile.verifyTargetSubtitles = Boolean(lang.verifyTargetSubtitlesBox.input.checked);
   const rawSourceLangPrompt = lang.sourceLangLlmPromptInput.value;
   draft.languageProfile.sourceLangLlmPrompt = normalizePromptForCompare(rawSourceLangPrompt)
     === normalizePromptForCompare(defaultSourceLangPrompt())
@@ -390,6 +406,7 @@ async function saveLanguageSettings(sctx) {
     untaggedSubtitleMode: lp.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess',
     sourceLangLlmConfirm: sourceLangMode === 'guess' && Boolean(lp.sourceLangLlmConfirm),
     sourceLangLlmPrompt: typeof lp.sourceLangLlmPrompt === 'string' ? lp.sourceLangLlmPrompt : '',
+    verifyTargetSubtitles: Boolean(lp.verifyTargetSubtitles),
   };
   const previousProfile = normalizeLanguageProfile(state.settingsServer?.languageProfile);
   const changed = JSON.stringify(previousProfile) !== JSON.stringify(normalizeLanguageProfile(nextProfile));

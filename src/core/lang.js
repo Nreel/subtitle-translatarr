@@ -169,19 +169,45 @@ const TAG_TO_CODE = {
 };
 
 // `code` is the direct mapping; `lmCode` is the extended mapping.
+// Scripts shared by multiple languages list `candidates`; `extendedCandidates`
+// are codes that only exist in extended mode (e.g. Urdu within Arabic script).
+const URDU_DISTINCTIVE = /[\u0679\u0686\u0688\u0691\u0698\u06a9\u06af\u06ba\u06be\u06c1\u06cc\u06d2]/;
+
 const SCRIPTS = [
   { test: /[\u3040-\u30ff]/, code: 'JA', name: 'Japanese' },
   { test: /[\uac00-\ud7af]/, code: 'KO', name: 'Korean' },
   { test: /[\u3400-\u4dbf\u4e00-\u9fff]/, code: 'ZH', name: 'Chinese' },
-  { test: /[\u0400-\u04ff]/, code: 'RU', name: 'Russian (Cyrillic)' },
+  {
+    test: /[\u0400-\u04ff]/,
+    code: 'RU',
+    name: 'Russian (Cyrillic)',
+    candidates: ['RU', 'UK', 'BG', 'SR', 'MK'],
+    candidateConfidence: 'medium',
+    fallbackConfidence: 'low',
+  },
   { test: /[\u0370-\u03ff]/, code: 'EL', name: 'Greek' },
-  { test: /[\u0600-\u06ff]/, code: 'AR', name: 'Arabic' },
+  {
+    test: /[\u0600-\u06ff]/,
+    code: 'AR',
+    name: 'Arabic',
+    candidates: ['AR', 'UR'],
+    extendedCandidates: ['UR'],
+    candidateConfidence: 'high',
+    fallbackConfidence: 'high',
+  },
   { test: /[\u0590-\u05ff]/, code: 'HE', name: 'Hebrew' },
   { test: /[\u0e00-\u0e7f]/, code: null, lmCode: 'TH', name: 'Thai' },
   { test: /[\u0e80-\u0eff]/, code: null, lmCode: 'LA', name: 'Lao' },
   { test: /[\u1000-\u109f]/, code: null, lmCode: 'MY', name: 'Burmese' },
   { test: /[\u1780-\u17ff]/, code: null, lmCode: 'KM', name: 'Khmer' },
-  { test: /[\u0900-\u097f]/, code: null, lmCode: 'HI', name: 'Hindi (Devanagari)' },
+  {
+    test: /[\u0900-\u097f]/,
+    code: null,
+    lmCode: 'HI',
+    name: 'Hindi (Devanagari)',
+    candidates: ['HI', 'NE'],
+  },
+  { test: /[\u0980-\u09ff]/, code: null, lmCode: 'BN', name: 'Bengali' },
   { test: /[\u0a80-\u0aff]/, code: null, lmCode: 'GU', name: 'Gujarati' },
   { test: /[\u0b80-\u0bff]/, code: null, lmCode: 'TA', name: 'Tamil' },
   { test: /[\u0c00-\u0c7f]/, code: null, lmCode: 'TE', name: 'Telugu' },
@@ -198,7 +224,7 @@ const WORDS = {
   NL: ['het', 'niet', 'met', 'voor', 'maar'],
   PL: ['jest', 'nie', 'się', 'tego', 'że'],
   CS: ['jsem', 'pro', 'ale', 'jak'],
-  SK: ['som', 'že', 'pro', 'ale'],
+  SK: ['som', 'że', 'pro', 'ale'],
   SL: ['bi', 'ki', 'tem', 'se', 'z'],
   RO: ['nu', 'pentru', 'că', 'dar', 'cu'],
   HU: ['az', 'nem', 'van', 'hogy', 'ez'],
@@ -211,6 +237,29 @@ const WORDS = {
   RU: ['это', 'как', 'но', 'для', 'тебя'],
   UK: ['як', 'але', 'для', 'цьому', 'так'],
   BG: ['и', 'не', 'много', 'това', 'имам'],
+  AF: ['ek', 'het', 'baie', 'goed', 'hulle', 'dit', 'sê', 'hierdie'],
+  BS: ['šta', 'hoću', 'baš', 'ovdje', 'nema', 'gdje'],
+  CA: ['això', 'també', 'però', 'molt', 'aquí', 'amb', 'és'],
+  EU: ['eta', 'dira', 'baina', 'nire', 'hau', 'oso', 'ondo', 'zer'],
+  GA: ['agus', 'tá', 'níl', 'bhfuil', 'mé', 'anois', 'seo', 'leis'],
+  GL: ['non', 'moi', 'unha', 'tamén', 'iso', 'aquí', 'con', 'dos'],
+  HR: ['tko', 'što', 'želim', 'uvijek', 'gledati', 'nije', 'sada'],
+  IS: ['ég', 'ekki', 'þetta', 'hér', 'að', 'með', 'fyrir', 'það'],
+  MT: ['jien', 'inti', 'huwa', 'hija', 'tajjeb', 'ħafna', 'biex', 'għax', 'għand'],
+  NN: ['eg', 'ikkje', 'kva', 'korleis', 'frå', 'vere', 'mykje', 'nokon'],
+  SR: ['је', 'није', 'што', 'сам', 'али', 'ово', 'врло', 'хвала', 'молим'],
+  MK: ['дека', 'ова', 'ќе', 'сум', 'многу', 'добро', 'како'],
+  SQ: ['është', 'nuk', 'dhe', 'çfarë', 'unë', 'shumë', 'mirë', 'këtu', 'për'],
+  VI: ['không', 'của', 'và', 'là', 'có', 'tôi', 'bạn', 'được', 'này', 'đó', 'một', 'những', 'cho', 'với', 'rất', 'ở'],
+  TL: ['ang', 'mga', 'ako', 'ikaw', 'siya', 'hindi', 'ito', 'kung', 'naman', 'mahal'],
+  SW: ['mimi', 'wewe', 'yeye', 'hii', 'kwa', 'sana', 'asante', 'karibu', 'habari', 'hapana', 'ndiyo'],
+  ID: ['yang', 'tidak', 'ini', 'itu', 'untuk', 'dengan', 'saya', 'kamu', 'sudah', 'belum', 'dari', 'apa'],
+  LT: ['yra', 'kad', 'tai', 'labai', 'gerai', 'čia', 'aš', 'su'],
+  LV: ['ir', 'kas', 'tā', 'ļoti', 'labi', 'šeit', 'es', 'nav'],
+  AR: ['مرحبا', 'كيف', 'هذا', 'هذه', 'الذي', 'التي', 'على', 'إلى', 'نعم', 'شكرا', 'أنا', 'أنت', 'كان', 'ليس'],
+  UR: ['یہ', 'کیا', 'ہے', 'ہیں', 'میں', 'کے', 'کی', 'کا', 'نہیں', 'اور', 'کو', 'سے', 'نے', 'آپ', 'بہت', 'اچھا', 'کیوں'],
+  HI: ['है', 'हैं', 'और', 'नहीं', 'मैं', 'यह', 'कि', 'के', 'से', 'पर', 'भी', 'क्या', 'था', 'थी'],
+  NE: ['छ', 'छन्', 'गर्न', 'नेपाली', 'मा', 'पनि', 'लाई', 'भयो', 'हामी', 'तिमी', 'यो', 'त्यो', 'राम्रो', 'धेरै'],
 };
 
 function escapeWord(word) {
@@ -261,14 +310,43 @@ function detectLanguage(lines) {
 
   for (const entry of SCRIPTS) {
     if (!entry.test.test(text)) continue;
-    if (entry.code === null) return { code: null, lmCode: entry.lmCode ?? null, name: entry.name, confidence: 'high' };
-    if (entry.code !== 'RU') return { code: entry.code, name: entry.name, confidence: 'high' };
-    const scores = scoreWords(text, ['RU', 'UK', 'BG']);
-    const best = scores[0];
-    if (best && best.score >= 2) {
-      return { code: best.code, name: languageName(best.code), confidence: 'medium' };
+    if (entry.candidates) {
+      const scores = scoreWords(text, entry.candidates);
+      const best = scores[0];
+      const second = scores[1] ?? { score: 0 };
+      if (entry.code === null) {
+        if (best && best.code !== entry.lmCode && best.score >= 2 && best.score > second.score) {
+          return {
+            code: null,
+            lmCode: best.code,
+            name: languageName(best.code),
+            confidence: best.score - second.score >= 2 ? 'high' : 'medium',
+          };
+        }
+        return { code: null, lmCode: entry.lmCode ?? null, name: entry.name, confidence: 'high' };
+      }
+      if (best && entry.extendedCandidates?.includes(best.code)) {
+        const distinctive = entry.extendedCandidates.includes('UR') && URDU_DISTINCTIVE.test(text);
+        if (best.score >= 2 || (best.score >= 1 && distinctive)) {
+          return {
+            code: null,
+            lmCode: best.code,
+            name: languageName(best.code),
+            confidence: best.score >= 2 ? 'high' : 'medium',
+          };
+        }
+      }
+      if (best && best.score >= 2) {
+        return {
+          code: best.code,
+          name: languageName(best.code),
+          confidence: entry.candidateConfidence ?? 'medium',
+        };
+      }
+      return { code: entry.code, name: entry.name, confidence: entry.fallbackConfidence ?? 'low' };
     }
-    return { code: 'RU', name: 'Russian (Cyrillic)', confidence: 'low' };
+    if (entry.code === null) return { code: null, lmCode: entry.lmCode ?? null, name: entry.name, confidence: 'high' };
+    return { code: entry.code, name: entry.name, confidence: 'high' };
   }
 
   const scores = scoreWords(text, Object.keys(WORDS));

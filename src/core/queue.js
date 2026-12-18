@@ -27,7 +27,9 @@ class Queue {
   }
 
   jobDescription(job) {
-    const type = job?.type === 'context' ? 'context' : 'translation';
+    const type = job?.type === 'context'
+      ? 'context'
+      : (job?.type === 'verify' ? 'verification' : 'translation');
     const title = job?.titleName || job?.titleId || 'Unknown title';
     const episode = job?.episodeLabel
       ? ` — ${job.episodeLabel}`
@@ -71,7 +73,9 @@ class Queue {
   createJob(fields) {
     const at = this.iso();
     const job = {
-      id: this.nextId(fields.type === 'context' ? 'ctx' : 'tr'),
+      id: this.nextId(
+        fields.type === 'context' ? 'ctx' : (fields.type === 'verify' ? 'vf' : 'tr'),
+      ),
       type: fields.type,
       titleId: fields.titleId,
       titleName: fields.titleName ?? '',
@@ -83,6 +87,8 @@ class Queue {
         ?? seasonLabelFor(normalizeSeasonNumber(fields.seasonNumber), fields.kind ?? 'series'),
       trackId: fields.trackId ?? null,
       trackLabel: fields.trackLabel ?? null,
+      sourceLangOverride: fields.sourceLangOverride ?? null,
+      replaceMismatch: Boolean(fields.replaceMismatch),
       manual: Boolean(fields.manual),
       userQueued: Boolean(fields.userQueued),
       state: 'queued',
@@ -110,6 +116,18 @@ class Queue {
     );
     if (matches.length === 0) return null;
     return matches.find((job) => !job.cancelRequested) ?? matches[0];
+  }
+
+  findActiveVerifyForFile(filePath) {
+    const matches = this.state.queue.filter(
+      (job) => job.type === 'verify' && job.filePath === filePath,
+    );
+    if (matches.length === 0) return null;
+    return matches.find((job) => !job.cancelRequested) ?? matches[0];
+  }
+
+  findActiveJobForFile(filePath) {
+    return this.findActiveForFile(filePath) ?? this.findActiveVerifyForFile(filePath);
   }
 
   findActiveContexts(titleId) {
@@ -142,6 +160,8 @@ class Queue {
     seasonNumber = null,
     trackId,
     trackLabel = null,
+    sourceLangOverride = null,
+    replaceMismatch = false,
     manual = false,
     userQueued = false,
   }) {
@@ -157,6 +177,14 @@ class Queue {
         }
         if (userQueued && !existing.userQueued) {
           existing.userQueued = true;
+          changed = true;
+        }
+        if (replaceMismatch && !existing.replaceMismatch) {
+          existing.replaceMismatch = true;
+          changed = true;
+        }
+        if (sourceLangOverride && !existing.sourceLangOverride) {
+          existing.sourceLangOverride = sourceLangOverride;
           changed = true;
         }
         if (changed) this.save();
@@ -197,6 +225,8 @@ class Queue {
         }
         existing.trackId = trackId;
         existing.trackLabel = trackLabel;
+        existing.sourceLangOverride = sourceLangOverride ?? existing.sourceLangOverride ?? null;
+        existing.replaceMismatch = Boolean(existing.replaceMismatch || replaceMismatch);
         existing.manual = Boolean(existing.manual || manual);
         existing.userQueued = Boolean(existing.userQueued || userQueued);
         existing.episodeLabel = episodeLabel ?? existing.episodeLabel;
@@ -221,8 +251,40 @@ class Queue {
       seasonLabel: resolvedSeasonLabel,
       trackId,
       trackLabel,
+      sourceLangOverride,
+      replaceMismatch,
       manual,
       userQueued: Boolean(userQueued || existing?.userQueued),
+    });
+    this.state.queue.push(job);
+    this.save();
+    this.emitQueueEvent(job, 'queued', { summary: `Queued ${this.jobDescription(job)}` });
+    return { job, created: true };
+  }
+
+  enqueueVerify({
+    titleId,
+    titleName,
+    kind,
+    filePath,
+    episodeLabel = null,
+    seasonNumber = null,
+    trackLabel = null,
+  }) {
+    const existing = this.findActiveVerifyForFile(filePath);
+    if (existing) return { job: existing, created: false };
+    const normalizedSeason = normalizeSeasonNumber(seasonNumber);
+    const job = this.createJob({
+      type: 'verify',
+      titleId,
+      titleName,
+      kind,
+      filePath,
+      episodeLabel,
+      seasonNumber: normalizedSeason,
+      seasonLabel: seasonLabelFor(normalizedSeason, kind),
+      trackLabel,
+      message: 'Queued for target subtitle language verification',
     });
     this.state.queue.push(job);
     this.save();
@@ -451,12 +513,25 @@ class Queue {
     return changed;
   }
 
-  removeForFile(filePath, { reason = 'File is no longer available', keepManual = false } = {}) {
+  removeForFile(filePath, {
+    reason = 'File is no longer available',
+    keepManual = false,
+    includeVerify = true,
+  } = {}) {
     return this.removeMatching(
-      (job) => job.type === 'translate'
+      (job) => (job.type === 'translate' || (includeVerify && job.type === 'verify'))
         && job.filePath === filePath
         && !job.cancelRequested
-        && !(keepManual && (job.manual || job.userQueued)),
+        && !(keepManual && job.type === 'translate' && (job.manual || job.userQueued)),
+      { reason },
+    );
+  }
+
+  removeVerifyForFile(filePath, { reason = 'Target subtitle verification is no longer needed' } = {}) {
+    return this.removeMatching(
+      (job) => job.type === 'verify'
+        && job.filePath === filePath
+        && !job.cancelRequested,
       { reason },
     );
   }
@@ -485,7 +560,15 @@ class Queue {
     );
   }
 
-  finish(id, { state, error = null, reason = null, outputPath = null, progress = null, warnings = null } = {}) {
+  finish(id, {
+    state,
+    error = null,
+    reason = null,
+    outputPath = null,
+    progress = null,
+    warnings = null,
+    verification = null,
+  } = {}) {
     const index = this.state.queue.findIndex((job) => job.id === id);
     if (index < 0) return null;
     const job = this.state.queue[index];
@@ -502,6 +585,7 @@ class Queue {
       else delete job.warnings;
     }
     if (outputPath !== null && outputPath !== undefined) job.outputPath = outputPath;
+    if (verification !== null && verification !== undefined) job.verification = verification;
     if (progress) job.progress = { ...job.progress, ...progress };
     job.progress = {
       ...(job.progress ?? this.defaultProgress()),
@@ -521,10 +605,21 @@ class Queue {
         + warningList.slice(0, 3).join('; ')
         + (warningList.length > 3 ? ` (+${warningList.length - 3} more)` : '')
       : '';
-    this.emitQueueEvent(job, state, {
-      summary: `${verb} ${this.jobDescription(job)}${detail ? ` — ${detail}` : ''}${warningDetail}`,
-      ok: state !== 'failed',
-      error: state === 'failed' ? error : null,
+    let eventType = state;
+    let eventSummary = `${verb} ${this.jobDescription(job)}${detail ? ` — ${detail}` : ''}${warningDetail}`;
+    let eventOk = state !== 'failed';
+    let eventError = state === 'failed' ? error : null;
+    if (job.type === 'verify' && job.verification && state === 'done') {
+      const status = job.verification.status || 'unknown';
+      eventType = `verify-${status}`;
+      eventOk = status === 'verified';
+      eventSummary = `${job.verification.summary || `Target subtitle language ${status}`} — ${this.jobDescription(job)}`;
+      eventError = eventOk ? null : (job.verification.summary || null);
+    }
+    this.emitQueueEvent(job, eventType, {
+      summary: eventSummary,
+      ok: eventOk,
+      error: eventError,
     });
     return job;
   }
@@ -579,6 +674,7 @@ class Queue {
       seasonLabel: job.seasonLabel ?? null,
       filePath: job.filePath ?? null,
       trackLabel: job.trackLabel ?? null,
+      replaceMismatch: Boolean(job.replaceMismatch),
       manual: Boolean(job.manual),
       userQueued: Boolean(job.userQueued),
       progress: {
@@ -594,6 +690,8 @@ class Queue {
       error: job.error ?? null,
       reason: job.reason ?? null,
       warnings: Array.isArray(job.warnings) ? job.warnings.slice(0, 20) : [],
+      sourceLanguage: job.sourceLanguage ?? null,
+      verification: job.verification ?? null,
       createdAt: job.createdAt ?? null,
       startedAt: job.startedAt ?? null,
       finishedAt: job.finishedAt ?? null,

@@ -610,13 +610,18 @@ function buildEventStatusTask(event) {
   }
   const type = String(event.eventType || '').trim();
   const languageConfirm = type.startsWith('language-confirm-');
+  const languageCheck = type.startsWith('verify-');
   return {
     key: `event:${event.id}`,
     kind: 'event',
     category,
-    dotClass: !ok ? 'bad' : (['done', 'queued', 'started', 'updated', 'requeued', 'language-confirm-started', 'language-confirm-done'].includes(type) ? 'ok' : 'warn'),
+    dotClass: !ok
+      ? 'bad'
+      : (languageCheck
+        ? (type === 'verify-verified' ? 'ok' : 'warn')
+        : (['done', 'queued', 'started', 'updated', 'requeued', 'language-confirm-started', 'language-confirm-done'].includes(type) ? 'ok' : 'warn')),
     warning: !ok,
-    stateText: languageConfirm ? 'Language' : 'Queue',
+    stateText: languageCheck ? 'Language check' : (languageConfirm ? 'Language' : 'Queue'),
     stateRunning: false,
     taskText: event.summary || `Queue ${type || 'changed'}`,
     modelText: '',
@@ -659,7 +664,9 @@ function buildStatusTasks(overview) {
       category: 'jobs',
       dotClass: redoingRecovery ? 'warn' : 'ok',
       warning: redoingRecovery,
-      stateText: redoingRecovery ? 'Redoing' : (job.type === 'context' ? 'Context' : 'Translation'),
+      stateText: redoingRecovery
+        ? 'Redoing'
+        : (job.type === 'context' ? 'Context' : (job.type === 'verify' ? 'Language check' : 'Translation')),
       stateRunning: true,
       taskText: `${job.titleName || 'Untitled'}${job.episodeLabel ? ` — ${job.episodeLabel}` : ''}`,
       modelText: backend ? `model ${backend.model || backend.name || 'auto'}` : '',
@@ -684,7 +691,7 @@ function buildStatusTasks(overview) {
       message: 'App restarted — rechecking the last completed step',
     };
     const label = [scope.titleName, scope.episodeLabel].filter(Boolean).join(' — ')
-      || (scope.jobType === 'context' ? 'Context job' : 'Translation job');
+      || (scope.jobType === 'context' ? 'Context job' : (scope.jobType === 'verify' ? 'Language check job' : 'Translation job'));
     if (scope.stage === 'recovered') {
       tasks.push({
         key: 'recovery',

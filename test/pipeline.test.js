@@ -944,16 +944,31 @@ test('sourceLangMode chooses between track tag and app-detected language', async
     assert.ok(mock.requests.length > 0);
     const request = mock.requests[0];
     await mock.close();
-    return request;
+    return { request, result };
   }
 
-  const tagRequest = await run('tag');
-  assert.equal(tagRequest.sourceLang, 'JA');
-  assert.equal(tagRequest.sourceName, 'Japanese');
+  const tagRun = await run('tag');
+  assert.equal(tagRun.request.sourceLang, 'JA');
+  assert.equal(tagRun.request.sourceName, 'Japanese');
+  const tagMeta = tagRun.result.results[0].sourceLanguage;
+  assert.equal(tagMeta.mode, 'tag');
+  assert.equal(tagMeta.detectionEnabled, false);
+  assert.equal(tagMeta.detected, null, 'tag mode does not report content detection');
+  assert.equal(tagMeta.sent.code, 'JA');
+  assert.equal(tagMeta.sent.by, 'track-tag');
+  assert.equal(tagMeta.trackLanguage.code, 'JA');
+  assert.match(tagMeta.trackLabel, /JA — video\.ass/);
 
-  const guessRequest = await run('guess');
-  assert.equal(guessRequest.sourceLang, 'EN');
-  assert.equal(guessRequest.sourceName, 'English');
+  const guessRun = await run('guess');
+  assert.equal(guessRun.request.sourceLang, 'EN');
+  assert.equal(guessRun.request.sourceName, 'English');
+  const guessMeta = guessRun.result.results[0].sourceLanguage;
+  assert.equal(guessMeta.mode, 'guess');
+  assert.equal(guessMeta.detectionEnabled, true);
+  assert.equal(guessMeta.detected.code, 'EN');
+  assert.equal(guessMeta.detected.by, 'app');
+  assert.equal(guessMeta.sent.code, 'EN');
+  assert.equal(guessMeta.sent.by, 'app');
 });
 
 test('sourceLangLlmConfirm asks the LLM right before translation and falls back to the app guess', async () => {
@@ -1031,6 +1046,18 @@ test('sourceLangLlmConfirm asks the LLM right before translation and falls back 
   assert.equal(doneEvent.tag, 'jpn');
   assert.equal(doneEvent.code, 'DE');
   assert.equal(doneEvent.name, 'German');
+  const llmMeta = result.results[0].sourceLanguage;
+  assert.equal(llmMeta.detectionEnabled, true);
+  assert.equal(llmMeta.trackLanguage.code, 'JA');
+  assert.equal(llmMeta.trackLanguage.tag, 'jpn');
+  assert.equal(llmMeta.appDetected.code, 'EN');
+  assert.equal(llmMeta.llmAttempted, true);
+  assert.equal(llmMeta.llmDetected.code, 'DE');
+  assert.equal(llmMeta.detected.code, 'DE');
+  assert.equal(llmMeta.detected.by, 'llm');
+  assert.equal(llmMeta.sent.code, 'DE');
+  assert.equal(llmMeta.sent.by, 'llm');
+  assert.equal(llmMeta.llmFailed, false);
 
   async function runQuietly(options) {
     const calls = [];
@@ -1064,17 +1091,21 @@ test('sourceLangLlmConfirm asks the LLM right before translation and falls back 
       emit: (event) => localEvents.push(event),
     });
     assert.equal(runResult.errors.length, 0, JSON.stringify(runResult.errors));
-    return { calls, requests, events: localEvents };
+    return { calls, requests, events: localEvents, result: runResult };
   }
 
   const off = await runQuietly({ out: 'off', confirm: false, detected: { code: 'DE', name: 'German' } });
   assert.equal(off.calls.length, 0, 'off by default; no extra LLM call');
   assert.equal(off.requests[0].sourceLang, 'EN', 'app language guess is still used');
   assert.equal(off.events.some((event) => String(event.type).startsWith('language:')), false);
+  assert.equal(off.result.results[0].sourceLanguage.detected.by, 'app');
+  assert.equal(off.result.results[0].sourceLanguage.sent.by, 'app');
 
   const tagOnly = await runQuietly({ out: 'tag', mode: 'tag', confirm: true, detected: { code: 'DE', name: 'German' } });
   assert.equal(tagOnly.calls.length, 0, 'confirmation only applies to guessed source language mode');
   assert.equal(tagOnly.requests[0].sourceLang, 'JA', 'tag mode still uses the track tag');
+  assert.equal(tagOnly.result.results[0].sourceLanguage.detected, null);
+  assert.equal(tagOnly.result.results[0].sourceLanguage.sent.by, 'track-tag');
 
   const fallback = await runQuietly({ out: 'fallback', confirm: true, detected: null });
   assert.equal(fallback.calls.length, 1);
@@ -1084,6 +1115,11 @@ test('sourceLangLlmConfirm asks the LLM right before translation and falls back 
   assert.ok(fallbackEvent, 'unusable LLM reply emits a fallback event');
   assert.equal(fallbackEvent.code, 'EN');
   assert.equal(fallbackEvent.name, 'English');
+  const fallbackMeta = fallback.result.results[0].sourceLanguage;
+  assert.equal(fallbackMeta.llmAttempted, true);
+  assert.equal(fallbackMeta.llmFailed, true);
+  assert.equal(fallbackMeta.detected.by, 'app');
+  assert.equal(fallbackMeta.sent.by, 'app');
 
   const errorEvents = [];
   const backendError = new Error('backend exploded');

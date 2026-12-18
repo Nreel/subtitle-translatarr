@@ -347,7 +347,7 @@ function sortByOrder(tracks) {
 }
 
 /** Pure source-track selection for a language profile. */
-function selectSourceTrack(tracks, profile = {}) {
+function selectSourceTrack(tracks, profile = {}, options = {}) {
   const list = Array.isArray(tracks) ? tracks : [];
   const targetLang = String(profile?.targetLang ?? '').trim();
   const targetKey = languageProfileKey(targetLang);
@@ -356,7 +356,8 @@ function selectSourceTrack(tracks, profile = {}) {
   }
   const sourceLangMode = profile?.sourceLangMode === 'guess' ? 'guess' : 'tag';
   const untaggedSubtitleMode = profile?.untaggedSubtitleMode === 'skip' ? 'skip' : 'guess';
-  if (hasTargetSubtitle(list, targetLang, { sourceLangMode, untaggedSubtitleMode })) {
+  if (options?.ignoreTargetSubtitle !== true
+    && hasTargetSubtitle(list, targetLang, { sourceLangMode, untaggedSubtitleMode })) {
     return { action: 'skip', reason: 'target-subtitle-present', targetPresent: true, track: null, sourceLang: null };
   }
 
