@@ -32,7 +32,11 @@ the current language profile) and
 When `languageProfile.verifyTargetSubtitles` is enabled, webhook scans/upserts, rescan
 paths (including Bazarr target-subtitle arrival), Arr sync/evaluation, background scans,
 translation completion/recovery, and profile changes queue a `verify` language-check job
-for scanned files with target subtitle tracks. Its `verify-verified` / `verify-mismatch` /
+for eligible scanned files with target subtitle tracks. Eligibility defaults to
+`languageProfile.verifyTargetScope: "monitored"` (only titles/files monitored in
+Sonarr/Radarr, missing flags count as monitored); set it to `all` to check unmonitored
+episodes too. Monitor-state syncs prune queued verification for files that become
+unmonitored under `monitored` scope and schedule newly monitored files. Its `verify-verified` / `verify-mismatch` /
 `verify-ambiguous` / `verify-unknown` queue events link to the job/episode and report in
 Queue history and the status bar; the file view carries the latest `targetVerification`.
 Events may carry an optional `variant` (e.g. `info`) and `target: { href }` link. Outbound integration notifications such as Bazarr `scan-disk`

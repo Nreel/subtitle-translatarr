@@ -250,6 +250,14 @@ function buildLanguageEntries(entries) {
       keywords: ['verify', 'verification', 'target', 'target language', 'check', 'language check', 'subtitle', 'existing', 'mismatch', 'wrong language', 'detection', 'llm', 'queue mismatches', 'replace'],
       selector: idSelector('lp-verify-target-subtitles'),
     }),
+    makeEntry({
+      id: 'language.verifyTargetScope',
+      section: 'language',
+      label: 'Target verification scope',
+      description: 'Choose whether language-check jobs verify only episodes monitored in Sonarr/Radarr (default; missing flags count as monitored) or all episodes including unmonitored ones.',
+      keywords: ['verify', 'verification', 'scope', 'target', 'monitored', 'unmonitored', 'all episodes', 'sonarr', 'radarr', 'check', 'language check'],
+      selector: idSelector('lp-verify-target-scope'),
+    }),
   );
   const profile = state.settingsDraft && state.settingsDraft.languageProfile;
   if (profile && profile.sourceLangMode === 'guess') {

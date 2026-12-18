@@ -20,7 +20,10 @@ A job (`src/core/queue.js`) is one of three types:
   reconciles them as well.
 - `verify` — language-check job for existing target-language subtitle tracks of one file
   (see [Target subtitle language verification](translation-pipeline.md#13-target-subtitle-language-verification)).
-  Off by default (`languageProfile.verifyTargetSubtitles`). App-level detection runs
+  Off by default (`languageProfile.verifyTargetSubtitles`); eligible files follow
+  `languageProfile.verifyTargetScope` (`monitored` default: Sonarr/Radarr monitored
+  flags, missing counts as monitored; `all`: every scanned file including unmonitored).
+  App-level detection runs
   without a backend; when `sourceLangLlmConfirm` is enabled the job resolves a backend,
   sends one language request per target track, and cross-checks against app detection.
   Results are stored on the file as `targetVerification` and on the job as `verification`

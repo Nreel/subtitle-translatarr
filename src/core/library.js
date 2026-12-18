@@ -96,6 +96,17 @@ class Library {
     return this.settings.getLanguageProfile().untaggedSubtitleMode !== 'skip';
   }
 
+  /** Sonarr/Radarr monitored flags (missing flags count as monitored). */
+  isFileMonitoredInArr(title, file) {
+    return title?.monitored !== false && file?.monitored !== false;
+  }
+
+  /** Whether the verification scope includes this file (monitored flags vs all episodes). */
+  isFileEligibleForVerification(title, file, profile = this.settings.getLanguageProfile()) {
+    if (profile?.verifyTargetScope === 'all') return true;
+    return this.isFileMonitoredInArr(title, file);
+  }
+
   /** Tracks that currently count as the configured target language. */
   targetTracksForFile(file, profile = this.settings.getLanguageProfile()) {
     if (!file || !profile?.targetLang) return [];
@@ -164,8 +175,12 @@ class Library {
     if (!title || !file || !file.path) return null;
     const profile = this.settings.getLanguageProfile();
     const removed = (reason) => {
+      if (activeVerifyJobs && !activeVerifyJobs.has(file.path)) return 0;
       const count = this.queue.removeVerifyForFile(file.path, { reason, persist, notify });
-      if (count > 0 && typeof onChange === 'function') onChange();
+      if (count > 0) {
+        if (activeVerifyJobs) activeVerifyJobs.delete(file.path);
+        if (typeof onChange === 'function') onChange();
+      }
       return count;
     };
     if (!profile.verifyTargetSubtitles) {
@@ -174,6 +189,10 @@ class Library {
     }
     if (!profile.targetLang || !file.exists || file.scanned === false) {
       removed('Target subtitle is not available for verification');
+      return null;
+    }
+    if (!this.isFileEligibleForVerification(title, file, profile)) {
+      removed('File is outside the target verification scope');
       return null;
     }
     const targetTracks = this.targetTracksForFile(file, profile);
@@ -927,18 +946,36 @@ class Library {
     let verifyChanged = false;
     const markVerifyChanged = () => { verifyChanged = true; };
     const markVerifyRemoved = (count) => { if (count > 0) verifyChanged = true; };
-    const activeVerifyJobs = verifyEnabledForTitle
-      ? new Map(
-        this.queue.state.queue
-          .filter((job) => job.type === 'verify' && !job.cancelRequested)
-          .map((job) => [job.filePath, job]),
-      )
-      : null;
+    let activeVerifyJobs = null;
     if (!verifyEnabledForTitle) {
       markVerifyRemoved(this.queue.removeMatching(
         (job) => job.type === 'verify' && job.titleId === title.id && !job.cancelRequested,
         { reason: 'Target subtitle verification is disabled', persist: false, notify: false },
       ));
+    } else {
+      if (profile.verifyTargetScope !== 'all') {
+        const eligiblePaths = new Set(
+          Object.values(title.files || {})
+            .filter((entry) => entry && entry.path && this.isFileEligibleForVerification(title, entry, profile))
+            .map((entry) => entry.path),
+        );
+        markVerifyRemoved(this.queue.removeMatching(
+          (job) => job.type === 'verify'
+            && job.titleId === title.id
+            && !job.cancelRequested
+            && !eligiblePaths.has(job.filePath),
+          {
+            reason: 'File is outside the target verification scope',
+            persist: false,
+            notify: false,
+          },
+        ));
+      }
+      activeVerifyJobs = new Map(
+        this.queue.state.queue
+          .filter((job) => job.type === 'verify' && !job.cancelRequested)
+          .map((job) => [job.filePath, job]),
+      );
     }
     const allowAutoQueue = (file) => autoQueue
       && (!autoQueuePaths || autoQueuePaths.has(file.path))

@@ -39,6 +39,7 @@ function normalizeLanguageProfile(profile) {
     sourceLangLlmConfirm,
     sourceLangLlmPrompt,
     verifyTargetSubtitles: raw.verifyTargetSubtitles === true,
+    verifyTargetScope: raw.verifyTargetScope === 'all' ? 'all' : 'monitored',
   };
 }
 
@@ -72,7 +73,7 @@ const SOURCE_LANG_PROMPT_INFO = [
   'If the reply is missing, malformed, or not a supported language, source translation falls back to the app subtitle-text guess, and verification falls back to app-level detection. Verification also cross-checks the LLM answer against app detection across the supported language list. Reset restores the built-in prompt; an empty or unchanged value also uses the built-in default. Placeholders are case-insensitive.',
 ];
 
-const VERIFY_TARGET_INFO = 'Off by default. When enabled, a language-check job verifies target-language subtitle tracks already present for scanned files (sidecars and embedded tracks) against the text content, not just the tag. Default identification is app-level language detection; when "Use LLM for language checks" is enabled (available in Guess from subtitle text mode) the LLM identifies the language and app detection cross-checks the answer. Results appear in Queue history, the status bar, and on the episode card. Mismatched target files can then be queued for translation from the Queue page or episode card; existing mismatched sidecars are moved aside to .bak files, never overwritten.';
+const VERIFY_TARGET_INFO = 'Off by default. When enabled, a language-check job verifies target-language subtitle tracks already present for scanned files (sidecars and embedded tracks) against the text content, not just the tag. Default identification is app-level language detection; when "Use LLM for language checks" is enabled (available in Guess from subtitle text mode) the LLM identifies the language and app detection cross-checks the answer. Results appear in Queue history, the status bar, and on the episode card. Mismatched target files can then be queued for translation from the Queue page or episode card; existing mismatched sidecars are moved aside to .bak files, never overwritten. Target verification scope chooses whether only titles/files monitored in Sonarr/Radarr are checked (missing monitored flags count as monitored) or all episodes regardless of monitored flags.';
 
 export function renderLanguageSettings(host, sctx) {
   const refs = state.settingsRefs;
@@ -132,6 +133,15 @@ export function renderLanguageSettings(host, sctx) {
       verifyTargetSubtitlesBox.label,
       infoBadge(VERIFY_TARGET_INFO)),
     h('span', { class: 'hint' }, 'Off by default. Verification runs for target subtitles already present (sidecars and embedded tracks). Uses app-level language detection by default; if Use LLM for language checks is enabled, the LLM is used and cross-checked with app detection. Results appear in Queue history, the status bar, and the episode card.'));
+  const verifyTargetScopeSelect = makeSelect([
+    { value: 'monitored', label: 'Only monitored episodes — titles/files monitored in Sonarr/Radarr' },
+    { value: 'all', label: 'All episodes — every scanned file, including unmonitored' },
+  ], lp.verifyTargetScope === 'all' ? 'all' : 'monitored', {
+    id: 'lp-verify-target-scope', class: 'input',
+  });
+  const verifyTargetScopeField = fieldWrap('Target verification scope', verifyTargetScopeSelect, {
+    hint: 'Used when Check existing target-language subtitles is enabled. Only monitored checks titles/files whose Sonarr/Radarr monitored flag is not false (missing flags count as monitored); All episodes ignores monitored flags. Unmonitored files lose queued verification jobs when switching to Only monitored, and newly monitored files are checked on evaluation/sync.',
+  });
   const sourceLangLlmPromptInput = h('textarea', {
     id: 'lp-source-lang-llm-prompt', class: 'input system-prompt-input',
     'data-field': 'sourceLangLlmPrompt', rows: 8, maxlength: 12000, spellcheck: 'false',
@@ -274,6 +284,7 @@ export function renderLanguageSettings(host, sctx) {
     untaggedSubtitleModeSelect,
     sourceLangLlmConfirmBox,
     verifyTargetSubtitlesBox,
+    verifyTargetScopeSelect,
     sourceLangLlmPromptInput,
     formatSelect,
     previewLinesInput,
@@ -345,6 +356,7 @@ export function renderLanguageSettings(host, sctx) {
         info: UNTAGGED_SUBTITLE_INFO,
       }),
       verifyTargetSubtitlesField,
+      verifyTargetScopeField,
       sourceLangLlmField,
       h('div', { class: 'settings-save-row' },
         saveButton('Save language profile', () => saveLanguageSettings(sctx))))));
@@ -372,6 +384,7 @@ export function collectLanguageProfile() {
   draft.languageProfile.sourceLangLlmConfirm = sourceLangMode === 'guess'
     && Boolean(lang.sourceLangLlmConfirmBox.input.checked);
   draft.languageProfile.verifyTargetSubtitles = Boolean(lang.verifyTargetSubtitlesBox.input.checked);
+  draft.languageProfile.verifyTargetScope = lang.verifyTargetScopeSelect.value === 'all' ? 'all' : 'monitored';
   const rawSourceLangPrompt = lang.sourceLangLlmPromptInput.value;
   draft.languageProfile.sourceLangLlmPrompt = normalizePromptForCompare(rawSourceLangPrompt)
     === normalizePromptForCompare(defaultSourceLangPrompt())
@@ -407,6 +420,7 @@ async function saveLanguageSettings(sctx) {
     sourceLangLlmConfirm: sourceLangMode === 'guess' && Boolean(lp.sourceLangLlmConfirm),
     sourceLangLlmPrompt: typeof lp.sourceLangLlmPrompt === 'string' ? lp.sourceLangLlmPrompt : '',
     verifyTargetSubtitles: Boolean(lp.verifyTargetSubtitles),
+    verifyTargetScope: lp.verifyTargetScope === 'all' ? 'all' : 'monitored',
   };
   const previousProfile = normalizeLanguageProfile(state.settingsServer?.languageProfile);
   const changed = JSON.stringify(previousProfile) !== JSON.stringify(normalizeLanguageProfile(nextProfile));

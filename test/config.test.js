@@ -34,6 +34,7 @@ test('first load seeds credentials, tokens and defaults', () => {
   assert.equal(snapshot.languageProfile.sourceLangLlmConfirm, false);
   assert.equal(snapshot.languageProfile.sourceLangLlmPrompt, '');
   assert.equal(snapshot.languageProfile.verifyTargetSubtitles, false);
+  assert.equal(snapshot.languageProfile.verifyTargetScope, 'monitored');
   assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{tag\}\}/);
   assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{languages\}\}/);
   assert.equal('autoTranslate' in snapshot.queue, false);
@@ -174,6 +175,13 @@ test('language profile target subtitle verification defaults off and round-trips
   assert.equal(store.snapshot().languageProfile.verifyTargetSubtitles, true);
   store.save({ languageProfile: { verifyTargetSubtitles: 'yes' } });
   assert.equal(store.getLanguageProfile().verifyTargetSubtitles, false);
+  assert.equal(store.getLanguageProfile().verifyTargetScope, 'monitored');
+
+  store.save({ languageProfile: { verifyTargetScope: 'all' } });
+  assert.equal(store.getLanguageProfile().verifyTargetScope, 'all');
+  assert.equal(store.snapshot().languageProfile.verifyTargetScope, 'all');
+  store.save({ languageProfile: { verifyTargetScope: 'garbage' } });
+  assert.equal(store.getLanguageProfile().verifyTargetScope, 'monitored');
 });
 
 test('backends preserve stored apiKey when omitted and clear when explicit', () => {

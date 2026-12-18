@@ -63,7 +63,7 @@ export function saveButton(label, action) {
 export function ensureDraftShape() {
   const draft = state.settingsDraft;
   if (!draft) return null;
-  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: true, trackPreference: 'standard', sourceLangMode: 'tag', untaggedSubtitleMode: 'guess', sourceLangLlmConfirm: false, sourceLangLlmPrompt: '', verifyTargetSubtitles: false };
+  if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: true, trackPreference: 'standard', sourceLangMode: 'tag', untaggedSubtitleMode: 'guess', sourceLangLlmConfirm: false, sourceLangLlmPrompt: '', verifyTargetSubtitles: false, verifyTargetScope: 'monitored' };
   if (!Array.isArray(draft.languageProfile.sourceLanguages)) draft.languageProfile.sourceLanguages = [];
   if (!draft.languageProfile.trackPreference) {
     draft.languageProfile.trackPreference = draft.languageProfile.preferDialogue === false ? 'first' : 'standard';
@@ -77,6 +77,9 @@ export function ensureDraftShape() {
   if (typeof draft.languageProfile.sourceLangLlmConfirm !== 'boolean') draft.languageProfile.sourceLangLlmConfirm = false;
   if (typeof draft.languageProfile.sourceLangLlmPrompt !== 'string') draft.languageProfile.sourceLangLlmPrompt = '';
   if (typeof draft.languageProfile.verifyTargetSubtitles !== 'boolean') draft.languageProfile.verifyTargetSubtitles = false;
+  if (!['monitored', 'all'].includes(draft.languageProfile.verifyTargetScope)) {
+    draft.languageProfile.verifyTargetScope = 'monitored';
+  }
   if (!draft.output) draft.output = { format: 'ass' };
   if (!draft.preview || typeof draft.preview !== 'object') draft.preview = { lines: 100 };
   if (!Number.isFinite(Number(draft.preview.lines))) draft.preview.lines = 100;

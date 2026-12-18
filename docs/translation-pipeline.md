@@ -484,8 +484,13 @@ After a track's batches complete:
 `languageProfile.verifyTargetSubtitles` (UI: **Check existing target-language
 subtitles**, off by default) adds a third queue job type, `verify` (language check):
 
-- **What it checks**: every target-language subtitle track already present for a scanned
-  file, including sidecars and embedded tracks matched by the current language profile.
+- **What it checks**: target-language subtitle tracks already present for eligible scanned
+  files, including sidecars and embedded tracks matched by the current language profile.
+  Eligibility follows `languageProfile.verifyTargetScope` (default `monitored`): only
+  titles/files whose Sonarr/Radarr monitored flag is not `false` (missing flags count as
+  monitored; independent of `library.monitorMode`), or `all` for every scanned file
+  including unmonitored ones. Switching to `monitored` cancels/removes queued language
+  checks for unmonitored files; newly monitored files are scheduled on evaluation/sync.
   It extracts a sample (sidecar text or streamed embedded preview) and compares the actual
   content language against the configured target language, not just the metadata tag.
 - **Identification mode**: app-level `detectLanguage` across the full supported language

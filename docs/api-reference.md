@@ -88,8 +88,11 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 Saving a changed language profile (`languageProfile.targetLang`, `sourceLanguages`,
 `preferDialogue`, `trackPreference`, `sourceLangMode`, `untaggedSubtitleMode`,
-`sourceLangLlmConfirm`, `sourceLangLlmPrompt`, `verifyTargetSubtitles`) persists it,
-reconciles titles (including scheduling/removing target-subtitle verification jobs), records a
+`sourceLangLlmConfirm`, `sourceLangLlmPrompt`, `verifyTargetSubtitles`,
+`verifyTargetScope`) persists it, reconciles titles (including scheduling/removing
+target-subtitle verification jobs according to `verifyTargetScope`: `monitored` default
+uses Sonarr/Radarr monitored flags with missing counted as monitored; `all` checks every
+scanned file), records a
 `language-profile-changed` notification event, and keeps existing auto-context behavior
 (target-language change or auto context enabled). Saving `library.monitorMode` reconciles
 all titles, pruning automatic translation jobs for now-ineligible files while preserving
@@ -212,7 +215,7 @@ Processing continues asynchronously and is recorded in `state.events`.
       "health": { "ok": true, "error": null, "checkedAt": "...", "cooldownUntil": null, "lastUsedAt": null } }
   ],
   "tools": { "ffmpeg": true, "ffprobe": true, "version": "..." },
-  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "", "verifyTargetSubtitles": false },
+  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "", "verifyTargetSubtitles": false, "verifyTargetScope": "monitored" },
   "activeJobs": [ /* job views */ ],
   "history": [ /* latest 50 job views */ ],
   "titles": [ /* title summaries with counts/poster */ ],

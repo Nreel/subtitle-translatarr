@@ -934,6 +934,10 @@ class Worker {
     if (!file.exists || file.scanned === false) {
       return { skip: true, reason: 'Target subtitle is not available for verification' };
     }
+    if (typeof this.library?.isFileEligibleForVerification === 'function'
+      && !this.library.isFileEligibleForVerification(title, file, profile)) {
+      return { skip: true, reason: 'File is outside the target verification scope' };
+    }
     if (!this.library || typeof this.library.targetTracksForFile !== 'function') {
       return { skip: true, reason: 'Target verification unavailable' };
     }
@@ -1069,6 +1073,10 @@ class Worker {
     const currentProfile = this.settings.getLanguageProfile();
     if (!currentProfile.verifyTargetSubtitles) {
       return { skip: true, reason: 'Target subtitle verification is disabled' };
+    }
+    if (typeof this.library.isFileEligibleForVerification === 'function'
+      && !this.library.isFileEligibleForVerification(currentTitle, currentFile, currentProfile)) {
+      return { skip: true, reason: 'File is outside the target verification scope' };
     }
     const currentSignature = typeof this.library.targetVerificationSignature === 'function'
       ? this.library.targetVerificationSignature(currentFile, currentProfile)

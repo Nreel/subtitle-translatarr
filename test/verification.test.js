@@ -195,6 +195,99 @@ test('target subtitle verification runs from scans, reports in history/status/ti
   }
 });
 
+test('target verification scope checks only monitored episodes or all episodes', async () => {
+  const dir = tempDir('translatarr-verify-scope-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools,
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  app.worker.closed = true;
+  const now = new Date().toISOString();
+  const makeFile = (id, monitored) => ({
+    id,
+    path: '/media/scope/' + id + '.mkv',
+    relativePath: id + '.mkv',
+    seasonNumber: 1,
+    episodeNumber: 1,
+    episodeLabel: 'S01E01',
+    monitored,
+    exists: true,
+    scanned: true,
+    hasTargetSub: true,
+    manualTrackId: null,
+    selectedTrackId: null,
+    selectedSource: null,
+    selectionReason: 'target-subtitle-present',
+    tracks: [
+      { id: id + '-en', translatable: true, source: 'embedded', format: 'ass', language: { code: 'EN' }, order: 0 },
+      { id: id + '-ru', translatable: true, source: 'embedded', format: 'ass', language: { code: 'RU' }, order: 1 },
+    ],
+  });
+  app.state.titles['sonarr:scope-a'] = {
+    id: 'sonarr:scope-a', source: 'sonarr', kind: 'series', title: 'Scope A', monitored: true,
+    path: '/media/scope', contexts: {}, updatedAt: now,
+    files: { f1: makeFile('f1', true), f2: makeFile('f2', false) },
+  };
+  app.state.titles['sonarr:scope-b'] = {
+    id: 'sonarr:scope-b', source: 'sonarr', kind: 'series', title: 'Scope B', monitored: false,
+    path: '/media/scope-b', contexts: {}, updatedAt: now,
+    files: { f3: makeFile('f3', true) },
+  };
+  const verifyPaths = () => app.state.queue
+    .filter((job) => job.type === 'verify')
+    .map((job) => job.filePath.split('/').pop())
+    .sort();
+  try {
+    await app.updateSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        verifyTargetSubtitles: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false },
+    });
+    assert.deepEqual(verifyPaths(), ['f1.mkv'], 'default scope checks only Sonarr/Radarr-monitored title/file');
+
+    await app.updateSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        verifyTargetSubtitles: true,
+        verifyTargetScope: 'all',
+      },
+    });
+    assert.deepEqual(verifyPaths(), ['f1.mkv', 'f2.mkv', 'f3.mkv'], 'all scope checks unmonitored title/file too');
+
+    await app.updateSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        verifyTargetSubtitles: true,
+        verifyTargetScope: 'monitored',
+      },
+    });
+    assert.deepEqual(verifyPaths(), ['f1.mkv'], 'switching back removes queued checks for unmonitored episodes');
+    const skippedReasons = app.state.history
+      .filter((job) => job.type === 'verify' && job.state === 'skipped')
+      .map((job) => job.reason);
+    assert.ok(skippedReasons.some((reason) => /outside the target verification scope/.test(reason)));
+
+    // Newly monitored file is picked up on evaluation.
+    app.state.titles['sonarr:scope-a'].files.f2.monitored = true;
+    app.library.evaluateTitle(app.state.titles['sonarr:scope-a'], { kick: false });
+    assert.deepEqual(verifyPaths(), ['f1.mkv', 'f2.mkv']);
+  } finally {
+    app.persistNow();
+  }
+});
+
 test('verified target subtitle reports success and removal of queued verification when disabled', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-verify-ok-');
   const { video } = await makeVideoFixtures(dir);

@@ -106,6 +106,15 @@ credentials; use **Settings → Account** or reset the data directory.
   mismatches can be queued from **Queue → Queue language mismatches** or the episode
   card's **Queue mismatch translation** button; existing mismatched sidecars are moved
   aside to `.mismatch-<timestamp>.bak` after a successful replacement, never overwritten.
+- **Target verification scope** (`languageProfile.verifyTargetScope`, default
+  `monitored`) — when target verification is enabled, chooses which episodes are checked:
+  `monitored` (UI: **Only monitored episodes**) checks only titles/files whose
+  Sonarr/Radarr monitored flag is not `false` (missing monitored flags count as
+  monitored; independent of `library.monitorMode`); `all` (UI: **All episodes**) checks
+  every scanned file with target subtitles including unmonitored ones. Switching to
+  `monitored` removes queued/running verification jobs for files outside scope; newly
+  monitored files are scheduled on evaluation/sync. Invalid values normalize to
+  `monitored`.
 - **Language check prompt** (`languageProfile.sourceLangLlmPrompt`, default empty) —
   editable system-prompt template for the LLM language checks (source confirmation and
   target verification), capped at 12,000 chars (CRLF normalized, trimmed; empty uses the
@@ -407,7 +416,8 @@ Defaults (normalized on load/save):
     "untaggedSubtitleMode": "guess",
     "sourceLangLlmConfirm": false,
     "sourceLangLlmPrompt": "",
-    "verifyTargetSubtitles": false
+    "verifyTargetSubtitles": false,
+    "verifyTargetScope": "monitored"
   },
   "output": { "format": "ass" },
   "preview": { "lines": 100 },
@@ -464,7 +474,8 @@ Normalization rules include:
   `sourceLangLlmConfirm` defaults to `false` (only `true` enables; normalized to
   `false` in `tag` mode); `sourceLangLlmPrompt` is CRLF-normalized, trimmed, capped at
   12,000 chars and defaults to empty; `verifyTargetSubtitles` defaults to `false` (only
-  `true` enables).
+  `true` enables); `verifyTargetScope` accepts `monitored` (default) or `all`, with any
+  other value normalizing to `monitored`.
 - Output format allowed `ass` or `srt`; preview lines clamped 0–100,000; status bar
   notification duration clamped 1–300 seconds (default 10); `statusBar.show` categories
   (`jobs`, `scans`, `status`, `webhooks`, `integrations`, `queue`, `notifications`) are

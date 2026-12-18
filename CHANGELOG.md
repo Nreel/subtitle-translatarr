@@ -2,6 +2,18 @@
 
 Versions follow semver.
 
+## 2.11.2
+
+- **Target verification scope** — new `languageProfile.verifyTargetScope` setting (UI:
+  **Target verification scope** under Language profile) controls which episodes get
+  target-subtitle language checks: `monitored` (**Only monitored episodes**, default)
+  checks only titles/files whose Sonarr/Radarr monitored flag is not `false` (missing
+  flags count as monitored; independent of `library.monitorMode`), while `all` (**All
+  episodes**) checks every scanned file including unmonitored ones. Switching to
+  `monitored` prunes queued/running verification jobs for unmonitored files in one pass;
+  newly monitored files are scheduled on evaluation/sync; queued verification rechecks
+  scope before and after checking. Added config/trigger tests and settings search/UI.
+
 ## 2.11.1
 
 - **Fix settings save hang on large libraries** — enabling or disabling target-subtitle

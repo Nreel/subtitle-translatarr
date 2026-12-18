@@ -152,8 +152,11 @@ sudo chown -R 1000:1000 /path/to/media
   jobs verify target subtitles already present (sidecars and embedded tracks) against their
   text. Default identification is app-level detection; when **Use LLM for language checks**
   is enabled, the LLM identifies the language and app detection cross-checks its answer.
-  Results appear in Queue history, the status bar, and on the episode card; mismatch/ambiguous/
-  unknown results are surfaced as errors/notices.
+  **Target verification scope** defaults to **Only monitored episodes** (titles/files
+  monitored in Sonarr/Radarr; missing flags count as monitored) and can be changed to
+  **All episodes** to include unmonitored titles/files. Results appear in Queue history,
+  the status bar, and on the episode card; mismatch/ambiguous/unknown results are surfaced
+  as errors/notices.
 - **Output format** — `.ass` (default) or `.srt`. Output is always written as a sidecar
   file next to the video; existing target-language subtitles in any format are detected and
   skip translation. Mismatched target sidecars replaced via **Queue language mismatches** are

@@ -42,6 +42,7 @@ const DEFAULTS = {
     sourceLangLlmConfirm: false,
     sourceLangLlmPrompt: '',
     verifyTargetSubtitles: false,
+    verifyTargetScope: 'monitored',
   },
   output: { format: 'ass' },
   preview: { lines: 100 },
@@ -172,6 +173,7 @@ function normalizeLanguageProfile(value) {
     sourceLangLlmConfirm: sourceLangMode === 'guess' && source.sourceLangLlmConfirm === true,
     sourceLangLlmPrompt,
     verifyTargetSubtitles: source.verifyTargetSubtitles === true,
+    verifyTargetScope: source.verifyTargetScope === 'all' ? 'all' : 'monitored',
   };
 }
 
