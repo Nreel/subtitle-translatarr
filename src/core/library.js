@@ -154,27 +154,40 @@ class Library {
    * enabled and the current target tracks have not been checked for the
    * current profile/media fingerprint yet.
    */
-  scheduleTargetVerification(title, file, { kick = false } = {}) {
+  scheduleTargetVerification(title, file, {
+    kick = false,
+    persist = true,
+    notify = true,
+    onChange = null,
+    activeVerifyJobs = null,
+  } = {}) {
     if (!title || !file || !file.path) return null;
     const profile = this.settings.getLanguageProfile();
+    const removed = (reason) => {
+      const count = this.queue.removeVerifyForFile(file.path, { reason, persist, notify });
+      if (count > 0 && typeof onChange === 'function') onChange();
+      return count;
+    };
     if (!profile.verifyTargetSubtitles) {
-      this.queue.removeVerifyForFile(file.path, { reason: 'Target subtitle verification is disabled' });
+      removed('Target subtitle verification is disabled');
       return null;
     }
     if (!profile.targetLang || !file.exists || file.scanned === false) {
-      this.queue.removeVerifyForFile(file.path, { reason: 'Target subtitle is not available for verification' });
+      removed('Target subtitle is not available for verification');
       return null;
     }
     const targetTracks = this.targetTracksForFile(file, profile);
     if (targetTracks.length === 0) {
-      this.queue.removeVerifyForFile(file.path, { reason: 'No target-language subtitle track to verify' });
+      removed('No target-language subtitle track to verify');
       return null;
     }
     const signature = this.targetVerificationSignature(file, profile);
     if (file.targetVerification && file.targetVerification.signature === signature) {
       return null;
     }
-    const existing = this.queue.findActiveVerifyForFile(file.path);
+    const existing = activeVerifyJobs
+      ? (activeVerifyJobs.get(file.path) || null)
+      : this.queue.findActiveVerifyForFile(file.path);
     if (existing) return existing;
     const result = this.queue.enqueueVerify({
       titleId: title.id,
@@ -183,7 +196,12 @@ class Library {
       filePath: file.path,
       episodeLabel: file.episodeLabel || null,
       seasonNumber: this.seasonNumberForFile(title, file),
+      persist,
+      notify,
+      skipExistingCheck: Boolean(activeVerifyJobs),
     });
+    if (result.created && activeVerifyJobs) activeVerifyJobs.set(file.path, result.job);
+    if (result.created && typeof onChange === 'function') onChange();
     if (kick) this.kick();
     return result.job;
   }
@@ -905,6 +923,23 @@ class Library {
     const profile = this.settings.getLanguageProfile();
     const queueSettings = this.settings.getQueueSettings();
     const now = new Date().toISOString();
+    const verifyEnabledForTitle = profile.verifyTargetSubtitles === true;
+    let verifyChanged = false;
+    const markVerifyChanged = () => { verifyChanged = true; };
+    const markVerifyRemoved = (count) => { if (count > 0) verifyChanged = true; };
+    const activeVerifyJobs = verifyEnabledForTitle
+      ? new Map(
+        this.queue.state.queue
+          .filter((job) => job.type === 'verify' && !job.cancelRequested)
+          .map((job) => [job.filePath, job]),
+      )
+      : null;
+    if (!verifyEnabledForTitle) {
+      markVerifyRemoved(this.queue.removeMatching(
+        (job) => job.type === 'verify' && job.titleId === title.id && !job.cancelRequested,
+        { reason: 'Target subtitle verification is disabled', persist: false, notify: false },
+      ));
+    }
     const allowAutoQueue = (file) => autoQueue
       && (!autoQueuePaths || autoQueuePaths.has(file.path))
       && this.isFileMonitored(title, file);
@@ -943,14 +978,24 @@ class Library {
           activity.unscanned = true;
         } else {
           activity.unmonitored = true;
-          this.queue.removeForFile(file.path, { reason: 'File is not monitored', keepManual: true });
+          this.queue.removeForFile(file.path, {
+            reason: 'File is not monitored',
+            keepManual: true,
+            includeVerify: false,
+          });
         }
         file.hasTargetSub = false;
         file.selectedTrackId = null;
         file.selectedSource = null;
         file.selectionReason = file.exists ? 'not-scanned' : 'file-missing';
         delete file.targetVerification;
-        this.queue.removeVerifyForFile(file.path, { reason: 'File has not been scanned yet' });
+        if (verifyEnabledForTitle) {
+          markVerifyRemoved(this.queue.removeVerifyForFile(file.path, {
+            reason: 'File has not been scanned yet',
+            persist: false,
+            notify: false,
+          }));
+        }
         continue;
       }
       if (!file.exists) {
@@ -960,7 +1005,17 @@ class Library {
         file.selectedSource = null;
         file.selectionReason = 'file-missing';
         delete file.targetVerification;
-        this.queue.removeForFile(file.path, { reason: 'Media file is missing on disk' });
+        this.queue.removeForFile(file.path, {
+          reason: 'Media file is missing on disk',
+          includeVerify: false,
+        });
+        if (verifyEnabledForTitle) {
+          markVerifyRemoved(this.queue.removeVerifyForFile(file.path, {
+            reason: 'Media file is missing on disk',
+            persist: false,
+            notify: false,
+          }));
+        }
         continue;
       }
       const tracks = Array.isArray(file.tracks) ? file.tracks : [];
@@ -991,19 +1046,33 @@ class Library {
             includeVerify: false,
           });
         }
-        if (profile.verifyTargetSubtitles) {
+        if (verifyEnabledForTitle) {
           if (preserveMismatchRepair) {
-            this.queue.removeVerifyForFile(file.path, { reason: 'Mismatch translation is queued' });
+            markVerifyRemoved(this.queue.removeVerifyForFile(file.path, {
+              reason: 'Mismatch translation is queued',
+              persist: false,
+              notify: false,
+            }));
+            if (activeVerifyJobs) activeVerifyJobs.delete(file.path);
           } else {
-            this.scheduleTargetVerification(title, file);
+            this.scheduleTargetVerification(title, file, {
+              persist: false,
+              notify: false,
+              onChange: markVerifyChanged,
+              activeVerifyJobs,
+            });
           }
-        } else {
-          this.queue.removeVerifyForFile(file.path, { reason: 'Target subtitle verification is disabled' });
         }
         continue;
       }
       delete file.targetVerification;
-      this.queue.removeVerifyForFile(file.path, { reason: 'Target-language subtitle is no longer present' });
+      if (verifyEnabledForTitle) {
+        markVerifyRemoved(this.queue.removeVerifyForFile(file.path, {
+          reason: 'Target-language subtitle is no longer present',
+          persist: false,
+          notify: false,
+        }));
+      }
 
       const manualTrack = file.manualTrackId
         ? tracks.find((track) => track.id === file.manualTrackId && track.translatable)
@@ -1033,13 +1102,17 @@ class Library {
         const removalReason = reason === 'no-source-track'
           ? 'No source-language subtitle track available'
           : (reason === 'no-target-language' ? 'No target language configured' : 'No subtitle track to translate');
-        this.queue.removeForFile(file.path, { reason: removalReason });
+        this.queue.removeForFile(file.path, { reason: removalReason, includeVerify: false });
         continue;
       }
 
       if (!this.isFileMonitored(title, file)) {
         activity.unmonitored = true;
-        this.queue.removeForFile(file.path, { reason: 'File is not monitored', keepManual: true });
+        this.queue.removeForFile(file.path, {
+          reason: 'File is not monitored',
+          keepManual: true,
+          includeVerify: false,
+        });
         continue;
       }
 
@@ -1055,7 +1128,10 @@ class Library {
               this.queue.save();
             }
           } else if (active.state === 'running' && !active.manual && !active.userQueued) {
-            this.queue.removeForFile(file.path, { reason: 'Track selection changed' });
+            this.queue.removeForFile(file.path, {
+              reason: 'Track selection changed',
+              includeVerify: false,
+            });
             if (allowAutoQueue(file)) {
               this.queue.enqueueTranslate({
                 titleId: title.id,
@@ -1127,6 +1203,7 @@ class Library {
       }
     }
 
+    if (verifyChanged) this.queue.save();
     title.updatedAt = now;
     if (kick) this.kick();
   }

@@ -270,9 +270,14 @@ class Queue {
     episodeLabel = null,
     seasonNumber = null,
     trackLabel = null,
+    persist = true,
+    notify = true,
+    skipExistingCheck = false,
   }) {
-    const existing = this.findActiveVerifyForFile(filePath);
-    if (existing) return { job: existing, created: false };
+    if (!skipExistingCheck) {
+      const existing = this.findActiveVerifyForFile(filePath);
+      if (existing) return { job: existing, created: false };
+    }
     const normalizedSeason = normalizeSeasonNumber(seasonNumber);
     const job = this.createJob({
       type: 'verify',
@@ -287,8 +292,8 @@ class Queue {
       message: 'Queued for target subtitle language verification',
     });
     this.state.queue.push(job);
-    this.save();
-    this.emitQueueEvent(job, 'queued', { summary: `Queued ${this.jobDescription(job)}` });
+    if (persist) this.save();
+    if (notify) this.emitQueueEvent(job, 'queued', { summary: `Queued ${this.jobDescription(job)}` });
     return { job, created: true };
   }
 
@@ -460,7 +465,12 @@ class Queue {
     return job;
   }
 
-  removeMatching(predicate, { reason = 'Removed', state = 'skipped' } = {}) {
+  removeMatching(predicate, {
+    reason = 'Removed',
+    state = 'skipped',
+    persist = true,
+    notify = true,
+  } = {}) {
     let changed = 0;
     const pendingEvents = [];
     for (const job of [...this.state.queue]) {
@@ -506,9 +516,11 @@ class Queue {
       });
       changed += 1;
     }
-    if (changed > 0) this.save();
-    for (const entry of pendingEvents) {
-      this.emitQueueEvent(entry.job, entry.eventType, { summary: entry.summary });
+    if (changed > 0 && persist) this.save();
+    if (notify) {
+      for (const entry of pendingEvents) {
+        this.emitQueueEvent(entry.job, entry.eventType, { summary: entry.summary });
+      }
     }
     return changed;
   }
@@ -517,22 +529,28 @@ class Queue {
     reason = 'File is no longer available',
     keepManual = false,
     includeVerify = true,
+    persist = true,
+    notify = true,
   } = {}) {
     return this.removeMatching(
       (job) => (job.type === 'translate' || (includeVerify && job.type === 'verify'))
         && job.filePath === filePath
         && !job.cancelRequested
         && !(keepManual && job.type === 'translate' && (job.manual || job.userQueued)),
-      { reason },
+      { reason, persist, notify },
     );
   }
 
-  removeVerifyForFile(filePath, { reason = 'Target subtitle verification is no longer needed' } = {}) {
+  removeVerifyForFile(filePath, {
+    reason = 'Target subtitle verification is no longer needed',
+    persist = true,
+    notify = true,
+  } = {}) {
     return this.removeMatching(
       (job) => job.type === 'verify'
         && job.filePath === filePath
         && !job.cancelRequested,
-      { reason },
+      { reason, persist, notify },
     );
   }
 

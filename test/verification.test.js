@@ -290,6 +290,92 @@ test('target verification uses LLM mode and app detection catches an LLM answer 
   }
 });
 
+test('enabling verification for a large library batches state writes and events', async () => {
+  const dir = tempDir('translatarr-verify-bulk-');
+  const app = new App({
+    dataDir: path.join(dir, 'data'),
+    env: { AUTH_USERNAME: 'admin', AUTH_PASSWORD: 'secret' },
+    tools,
+    fetchImpl: localOnlyFetch,
+    logger: silentLogger,
+  });
+  app.worker.closed = true;
+  const now = new Date().toISOString();
+  const files = {};
+  for (let index = 1; index <= 120; index += 1) {
+    const id = 'f' + index;
+    files[id] = {
+      id,
+      path: '/media/bulk/E' + String(index).padStart(3, '0') + '.mkv',
+      relativePath: 'E' + String(index).padStart(3, '0') + '.mkv',
+      seasonNumber: 1,
+      episodeNumber: index,
+      episodeTitle: 'Episode ' + index,
+      episodeLabel: 'S01E' + String(index).padStart(2, '0'),
+      exists: true,
+      scanned: true,
+      hasTargetSub: true,
+      manualTrackId: null,
+      selectedTrackId: null,
+      selectedSource: null,
+      selectionReason: 'target-subtitle-present',
+      tracks: [
+        { id: id + '-en', translatable: true, source: 'embedded', format: 'ass', language: { code: 'EN' }, order: 0 },
+        { id: id + '-ru', translatable: true, source: 'embedded', format: 'ass', language: { code: 'RU' }, order: 1 },
+      ],
+    };
+  }
+  app.state.titles['sonarr:bulk'] = {
+    id: 'sonarr:bulk',
+    source: 'sonarr',
+    kind: 'series',
+    title: 'Bulk Show',
+    monitored: true,
+    path: '/media/bulk',
+    contexts: {},
+    files,
+    updatedAt: now,
+  };
+  let saveCalls = 0;
+  const originalSave = app.stateStore.save.bind(app.stateStore);
+  app.stateStore.save = () => {
+    saveCalls += 1;
+    return originalSave();
+  };
+  try {
+    await app.updateSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        verifyTargetSubtitles: true,
+      },
+      library: { monitorMode: 'none' },
+      queue: { autoContext: false },
+    });
+    assert.equal(app.state.queue.filter((job) => job.type === 'verify').length, 120);
+    assert.equal(saveCalls, 1, 'bulk enable persists once');
+    assert.equal(app.state.events.filter((event) => event.kind === 'queue' && /verification/i.test(event.summary || '')).length, 0, 'no per-file queued-verification event flood');
+    assert.equal(app.state.events.filter((event) => event.eventType === 'language-profile-changed').length, 1);
+
+    saveCalls = 0;
+    app.state.events = [];
+    await app.updateSettings({
+      languageProfile: {
+        targetLang: 'RU',
+        sourceLanguages: ['EN'],
+        preferDialogue: true,
+        verifyTargetSubtitles: false,
+      },
+    });
+    assert.equal(app.state.queue.filter((job) => job.type === 'verify').length, 0);
+    assert.equal(saveCalls, 1, 'bulk disable persists once');
+    assert.equal(app.state.events.filter((event) => event.kind === 'queue' && /verification/i.test(event.summary || '')).length, 0, 'no per-file skipped-verification event flood');
+  } finally {
+    app.persistNow();
+  }
+});
+
 test('mismatch queueing translates mismatched target files and moves the bad sidecar aside', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-mismatch-queue-');
   const { video } = await makeVideoFixtures(dir);

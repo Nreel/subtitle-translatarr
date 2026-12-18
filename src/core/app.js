@@ -79,6 +79,8 @@ class App {
     this.pool = new BackendPool(poolOptions);
 
     this.saveTimer = null;
+    this.persistDeferDepth = 0;
+    this.persistDeferredDirty = false;
     this.backendHealthTimer = null;
     this.backendHealthNextAt = null;
     this.backendHealthRunning = false;
@@ -369,7 +371,24 @@ class App {
   // Persistence and lifecycle
   // ---------------------------------------------------------------------------
 
+  /** Collapse many state changes (bulk verification scheduling, sync, scans) into one atomic write. */
+  beginDeferredPersist() {
+    this.persistDeferDepth += 1;
+  }
+
+  endDeferredPersist() {
+    this.persistDeferDepth = Math.max(0, this.persistDeferDepth - 1);
+    if (this.persistDeferDepth === 0 && this.persistDeferredDirty) {
+      this.persistDeferredDirty = false;
+      this.persistNow();
+    }
+  }
+
   persistNow() {
+    if (this.persistDeferDepth > 0) {
+      this.persistDeferredDirty = true;
+      return;
+    }
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -382,6 +401,10 @@ class App {
   }
 
   persistSoon() {
+    if (this.persistDeferDepth > 0) {
+      this.persistDeferredDirty = true;
+      return;
+    }
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -405,11 +428,16 @@ class App {
     this.restartBackendHealthMonitor(true);
     this.cleanupStaleTempFiles();
     const queueSettings = this.settings.getQueueSettings();
-    for (const title of Object.values(this.state.titles)) {
-      this.library.evaluateTitle(title, {
-        kick: false,
-        autoContextQueue: queueSettings.autoContext,
-      });
+    this.beginDeferredPersist();
+    try {
+      for (const title of Object.values(this.state.titles)) {
+        this.library.evaluateTitle(title, {
+          kick: false,
+          autoContextQueue: queueSettings.autoContext,
+        });
+      }
+    } finally {
+      this.endDeferredPersist();
     }
     this.persistNow();
     this.worker.kick();
@@ -508,7 +536,16 @@ class App {
   }
 
   /** Fast-probe metadata-imported files so every title lists subtitle tracks. */
-  async scanUnscannedFiles({ concurrency = 1, force = false, signal = null } = {}) {
+  async scanUnscannedFiles(options = {}) {
+    this.beginDeferredPersist();
+    try {
+      return await this.scanUnscannedFilesInner(options);
+    } finally {
+      this.endDeferredPersist();
+    }
+  }
+
+  async scanUnscannedFilesInner({ concurrency = 1, force = false, signal = null } = {}) {
     const tasks = [];
     for (const title of Object.values(this.state.titles)) {
       for (const file of Object.values(title.files || {})) {
@@ -795,7 +832,16 @@ class App {
     }
   }
 
-  async performSyncArr({ sources = null, silent = false } = {}) {
+  async performSyncArr(options = {}) {
+    this.beginDeferredPersist();
+    try {
+      return await this.performSyncArrInner(options);
+    } finally {
+      this.endDeferredPersist();
+    }
+  }
+
+  async performSyncArrInner({ sources = null, silent = false } = {}) {
     const requested = Array.isArray(sources) && sources.length > 0
       ? sources.filter((source) => source === 'sonarr' || source === 'radarr')
       : ['sonarr', 'radarr'];
@@ -1221,17 +1267,22 @@ class App {
       || (isPlainObject(patch.queue) && patch.queue.backendCheckSeconds !== undefined)) {
       this.restartBackendHealthMonitor(Object.prototype.hasOwnProperty.call(patch, 'backends'));
     }
-    this.reconcileAll({ autoContextQueue });
-    if (profileChanged) {
-      this.recordEvent({
-        kind: 'notification',
-        source: 'app',
-        eventType: 'language-profile-changed',
-        summary: 'Language profile changed — use "Requeue items" on the Queue page to requeue work for the current library monitor mode and language profile.',
-        ok: true,
-        variant: 'info',
-        target: { href: '#/queue' },
-      });
+    this.beginDeferredPersist();
+    try {
+      this.reconcileAll({ autoContextQueue });
+      if (profileChanged) {
+        this.recordEvent({
+          kind: 'notification',
+          source: 'app',
+          eventType: 'language-profile-changed',
+          summary: 'Language profile changed — use "Requeue items" on the Queue page to requeue work for the current library monitor mode and language profile.',
+          ok: true,
+          variant: 'info',
+          target: { href: '#/queue' },
+        });
+      }
+    } finally {
+      this.endDeferredPersist();
     }
     this.worker.kick();
     return this.settingsView();
@@ -1322,11 +1373,21 @@ class App {
       ? options.titleId.trim()
       : null;
     const monitoredOnly = Boolean(options && options.monitoredOnly === true);
-    return this.library.queueMissingTranslations({ titleId, monitoredOnly });
+    this.beginDeferredPersist();
+    try {
+      return this.library.queueMissingTranslations({ titleId, monitoredOnly });
+    } finally {
+      this.endDeferredPersist();
+    }
   }
 
   queueSelectedTranslations(titleId, files) {
-    return this.library.queueSelectedTranslations(titleId, files);
+    this.beginDeferredPersist();
+    try {
+      return this.library.queueSelectedTranslations(titleId, files);
+    } finally {
+      this.endDeferredPersist();
+    }
   }
 
   queueMismatchedTranslations(options = {}) {
@@ -1337,7 +1398,12 @@ class App {
       ? options.fileId.trim()
       : null;
     const monitoredOnly = Boolean(options && options.monitoredOnly === true);
-    return this.library.queueMismatchedTranslations({ titleId, fileId, monitoredOnly });
+    this.beginDeferredPersist();
+    try {
+      return this.library.queueMismatchedTranslations({ titleId, fileId, monitoredOnly });
+    } finally {
+      this.endDeferredPersist();
+    }
   }
 
   saveContext(titleId, profile, seasonNumber) {

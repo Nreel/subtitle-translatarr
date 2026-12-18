@@ -2,6 +2,20 @@
 
 Versions follow semver.
 
+## 2.11.1
+
+- **Fix settings save hang on large libraries** — enabling or disabling target-subtitle
+  verification (or saving changes that reconcile a large library) could block the HTTP
+  settings save for a long time: every queued verification job synchronously rewrote the
+  full `state.json`, and each file emitted its own queue event. Verification scheduling
+  and removal now batch persistence, suppress per-file queued/skipped event floods, use
+  an active-verify lookup map, and remove all verification jobs for a title in one pass
+  when disabled. App-level persistence is deferred (one atomic state write) across
+  `updateSettings`/reconciliation, startup reconciliation, background scans, Arr sync,
+  and bulk queue actions. Enabling verification across 870 files now completes in tens of
+  milliseconds with one state write instead of hanging the UI. Added a bulk-scheduling
+  regression test.
+
 ## 2.11.0
 
 - **Translation history source-language provenance** — completed translation jobs store
