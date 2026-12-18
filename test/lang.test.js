@@ -143,6 +143,18 @@ test('Georgian script is not mistaken for Burmese', () => {
   assert.equal(lang.detectLanguage(['မြန်မာစာ']).lmCode, 'MY');
 });
 
+test('Russian dialogue is not misdetected as Bulgarian by shared function words', () => {
+  const russian = lang.detectLanguage([
+    'Я не знаю, и не понимаю, много всего тут, но это странно.',
+    'Я не знаю, что это значит, но я хочу понять: для тебя это важно, и я буду рядом.',
+  ]);
+  assert.equal(russian.code, 'RU');
+  assert.equal(russian.name, 'Russian');
+  const bulgarian = lang.detectLanguage(['това много имам', 'няма какво да кажа тук']);
+  assert.equal(bulgarian.code, 'BG');
+  assert.equal(bulgarian.name, 'Bulgarian');
+});
+
 test('word counting handles adjacent repeated words', () => {
   assert.equal(lang.detectLanguage(['nie nie']).confidence, 'high');
 });

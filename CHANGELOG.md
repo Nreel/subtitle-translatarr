@@ -2,6 +2,17 @@
 
 Versions follow semver.
 
+## 2.11.3
+
+- **Fix Russian subtitles misdetected as Bulgarian** — the app-level Cyrillic
+  disambiguator used shared Russian/Bulgarian function words (`и`, `не`, `много`) in
+  the Bulgarian word list, so Russian target subtitles could be detected as Bulgarian.
+  With LLM language checks enabled, that triggered a false `ambiguous` verification
+  result when the LLM correctly reported Russian. Replaced Bulgarian/Ukrainian lists
+  with distinctive words and expanded the Russian word list so Russian dialogue scores
+  as Russian while Bulgarian, Ukrainian, Serbian and Macedonian samples remain detected.
+  Added a regression test for the shared-word Russian dialogue case.
+
 ## 2.11.2
 
 - **Target verification scope** — new `languageProfile.verifyTargetScope` setting (UI:
