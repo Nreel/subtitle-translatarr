@@ -4981,6 +4981,28 @@ test('Japanese speech retries independently, preserves English ASS cues and can 
     assert.ok(mock.requests.length);
     assert.ok(mock.requests.every(r => !r.lastUser.includes('ここで待って')));
     assert.equal(checks, 2);
+
+    // A cached retranslation and a cold episode share the same passes.
+    await app.updateSettings({ languageProfile: { japaneseSpeech: true } });
+    const second = await makeVideoFixtures(path.join(dir, 'second'), tools, 'jpn');
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
+      videoPath: second.video, seriesId: 2, tvdbId: 102, episodeFileId: 11,
+    }));
+    const other = 'sonarr:102';
+    assert.ok(await app.waitFor(() => app.titleView(other).files[0]?.selectedTrackId, { timeoutMs: 15000 }));
+    const cold = app.titleView(other).files[0];
+    const a = app.queueTranslation(title, file.id, file.selectedTrackId, { replaceTarget: true }).jobId;
+    const b = app.queueTranslation(other, cold.id, cold.selectedTrackId).jobId;
+    for (const id of [a, b]) {
+      const result = await waitForJob(app, j => j.id === id);
+      assert.equal(result.state, 'done', result.error);
+    }
+    assert.equal(voices, 2);
+    assert.equal(uploads, 2);
+    assert.equal(checks, 3);
+    const passes = app.state.events.filter(e => [a, b].includes(e.jobId)
+      && ['speakers-audio-started', 'speakers-speech-started'].includes(e.eventType));
+    assert.deepEqual(passes.map(e => e.jobId).reverse(), [a, b, a, b]);
   } finally {
     await app.stop();
     server.close();

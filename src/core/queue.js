@@ -230,6 +230,7 @@ class Queue {
           return { job: existing, created: false };
         }
         existing.trackId = trackId;
+        delete existing.audioRetryAt;
         existing.trackLabel = trackLabel;
         existing.sourceLangOverride = sourceLangOverride ?? existing.sourceLangOverride ?? null;
         existing.replaceMismatch = Boolean(existing.replaceMismatch || replaceMismatch);
@@ -411,6 +412,12 @@ class Queue {
 
   requeue(job, { message = 'Waiting for a translation backend', backendName = null, nextStage = false } = {}) {
     if (job.state !== 'running') return job;
+    // A slow failed group can outlast the retry interval. Give other
+    // episodes their turn before retrying the same unavailable input.
+    if (job.audioRetryAt) {
+      const index = this.state.queue.indexOf(job);
+      if (index >= 0) this.state.queue.push(...this.state.queue.splice(index, 1));
+    }
     job.state = 'queued';
     job.startedAt = null;
     job.cancelRequested = false;

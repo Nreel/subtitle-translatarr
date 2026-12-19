@@ -12,6 +12,7 @@ how to leave GPU memory for voice analysis, and results from Russian subtitle te
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
 [Japanese speech recognition](docs/inference-server.md#japanese-transcription-preview) is an optional queue step in this checkout. Keep existing subtitle timings and see both sources in Active jobs.
 Repeat translations [reuse saved speaker timings](docs/audio-analysis.md#saved-voice-timings), even when the audio service is offline.
+With audio enabled, [automatic grouping](docs/queue-and-backends.md#automatic-audio-groups) starts a single episode immediately and processes backlogs in groups of up to four.
 
 ## What it does
 

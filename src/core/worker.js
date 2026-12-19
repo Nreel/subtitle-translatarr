@@ -123,6 +123,7 @@ class Worker {
     this.library = library;
     this.audioCache = audioCache;
     this.speech = new WeakMap();
+    this.audioGroup = new Set();
     this.notifyBazarr = notifyBazarr;
 
     this.runningJobs = new Map();
@@ -256,6 +257,51 @@ class Worker {
     }
   }
 
+  // Membership lasts through translation, not just through the audio passes.
+  // Keep job references private to this worker. Restart rebuilds from the
+  // durable queue and each stage independently checks its disk cache.
+  pickStage(profile, isWaiting) {
+    const audio = profile.audioSpeakers || profile.japaneseSpeech;
+    const eligible = item => item.type === 'translate' && item.state === 'queued'
+      && !item.cancelRequested && item.filePath && !isWaiting(item);
+    const queued = this.state.queue;
+    const next = waiting => this.queue.pickNext({
+      isWaiting: waiting,
+      isTitleBlocked: titleId => this.queue.hasActiveContext(titleId),
+    });
+    if (!audio) this.audioGroup.clear();
+    if (audio) {
+      const hadGroup = this.audioGroup.size > 0;
+      for (const item of this.audioGroup) {
+        if (!eligible(item) || item.audioRetryAt || !queued.includes(item)) this.audioGroup.delete(item);
+      }
+      if (!this.audioGroup.size) {
+        // Even when every member failed or was removed, don't let a stream
+        // of new audio requests keep older context/verification jobs waiting.
+        if (hadGroup) {
+          const first = next(isWaiting);
+          if (first && first.type !== 'translate') return { job: first };
+        }
+        for (const item of queued) {
+          if (!eligible(item)) continue;
+          delete item.audioRetryAt;
+          this.audioGroup.add(item);
+          if (this.audioGroup.size === 4) break;
+        }
+      }
+    }
+    const candidates = audio ? [...this.audioGroup] : queued;
+    const labels = candidates.find(item => eligible(item) && item.trackId && (audio || !item.recovery)
+      && (profile.audioSpeakers || profile.identifySpeakers || item.identifySpeakers)
+      && (item.preparedTrack !== item.trackId || (profile.audioSpeakers && item.audioMap?.trackId !== item.trackId)));
+    if (labels) return { job: labels, prepare: true };
+    if (profile.japaneseSpeech) {
+      const speech = candidates.find(item => item.trackId && this.speech.get(item)?.trackId !== item.trackId);
+      if (speech) return { job: speech, prepare: true, speech: true };
+    }
+    return { job: next(item => isWaiting(item) || (audio && !this.audioGroup.has(item))) };
+  }
+
   async pump() {
     if (this.closed || this.pumping) return;
     this.pumping = true;
@@ -267,17 +313,7 @@ class Worker {
         const profile = this.settings.getLanguageProfile();
         const isWaiting = (item) => (profile.audioSpeakers || profile.japaneseSpeech) && profile.audioOffline === 'wait'
           && item.audioRetryAt > Date.now();
-        const needsLabels = (item) =>
-          (profile.audioSpeakers || profile.identifySpeakers || item.identifySpeakers) &&
-          (item.preparedTrack !== item.trackId || (profile.audioSpeakers && item.audioMap?.trackId !== item.trackId));
-        const prepare = this.state.queue.find((item) =>
-          item.type === 'translate' && item.state === 'queued' && !item.recovery && !item.cancelRequested
-          && item.trackId && !isWaiting(item) && (needsLabels(item) ||
-            (profile.japaneseSpeech && this.speech.get(item)?.trackId !== item.trackId)));
-        const job = prepare || this.queue.pickNext({
-          isWaiting,
-          isTitleBlocked: (titleId) => this.queue.hasActiveContext(titleId),
-        });
+        const { job, prepare, speech } = this.pickStage(profile, isWaiting);
         if (!job) {
           if (this.state.queue.some(isWaiting)) this.scheduleRetry();
           break;
@@ -309,6 +345,8 @@ class Worker {
         if (this.closed) break;
         if (recovered) continue;
         if (hadRecovery) {
+          // Recheck interrupted output once, before the first preparation pass.
+          if (prepare) delete job.recovery;
           this.setRecoveryState({
             jobId: job.id,
             stage: 'redoing',
@@ -329,9 +367,10 @@ class Worker {
             resolved = { ok: false, errors: [{ backendId: null, name: 'Backend', error: errorText(error) }] };
           }
         } else {
-          resolved = { ok: true, prepare: Boolean(prepare), speech: prepare && !needsLabels(job), backend: { id: null, name: 'App detection' }, client: null };
+          resolved = { ok: true, prepare: Boolean(prepare), speech, backend: { id: null, name: 'App detection' }, client: null };
         }
         if (this.closed) break;
+        if (job.state !== 'queued' || job.cancelRequested || !this.state.queue.includes(job)) continue;
         if (verifyNeedsBackend && (!resolved || !resolved.ok)) {
           const errors = Array.isArray(resolved?.errors) ? resolved.errors : [];
           const enabled = this.settings.getBackends().filter((backend) => backend.enabled !== false);
@@ -1338,10 +1377,12 @@ class Worker {
       (match === stream ? '' : ' without a subtitle language match'), 'pyannote');
     try {
       const { subtitle: source } = await this.loader.loadTrack(track, { signal });
+      const connection = this.settings.getAudioConnection();
+      const mediaKey = await this.audioCache?.key(file.path, stream.index, connection.url).catch(() => null);
       const voices = await analyzeAudio({ track, stream, file, tools: this.tools, events: source.events,
-        signal, progress, cache: this.audioCache, ...this.settings.getAudioConnection() });
+        signal, progress, cache: this.audioCache, ...connection });
       const count = Object.keys(voices).length;
-      job.audioMap = { trackId: track.id, voices,
+      job.audioMap = { trackId: track.id, voices, mediaKey, index: stream.index,
         key: speakerKey(track.id, subtitle.toUnits(source), [], source.events) };
       this.speakerProgress(job, 'audio-done', 'Matched voices to ' + count + ' of ' + source.events.length + ' cues', 'pyannote');
     } catch (error) {
@@ -1456,8 +1497,9 @@ class Worker {
       return this.prepareSpeakers(job, signal);
     }
     const speech = profile.japaneseSpeech ? this.speech.get(job) : null;
-    if (speech?.mediaKey && speech.mediaKey !== await this.audioCache.key(
-      file.path, speech.index, this.settings.getAudioConnection().url)) {
+    for (const evidence of [job.audioMap, speech]) {
+      if (!evidence?.mediaKey || evidence.mediaKey === await this.audioCache.key(
+        file.path, evidence.index, this.settings.getAudioConnection().url)) continue;
       this.speech.delete(job);
       delete job.audioMap;
       delete job.speakerMap;

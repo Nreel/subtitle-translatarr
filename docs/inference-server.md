@@ -4,7 +4,9 @@ This optional Python companion runs pyannote Community-1 and serves a browser da
 on the same port. It groups voices. The Node application still owns media, subtitle
 timings, character matching, translation and the durable queue. PolyStrata stays
 under your control. [Japanese transcription](#japanese-transcription-preview) is an optional translation step.
-Automatic translation from speech and automatic PolyStrata switching are still planned.
+The Node queue [groups requests](queue-and-backends.md#automatic-audio-groups)
+to allow reuse of a warm speech model. It never sends load or unload commands
+to PolyStrata. Speech without subtitle timings and automatic PolyStrata switching are still planned.
 
 ## Windows setup and upgrades
 

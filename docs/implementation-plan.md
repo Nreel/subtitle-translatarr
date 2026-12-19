@@ -96,10 +96,23 @@ before editing. This is a development record. Only checked items are complete.
   No automatic model switching tested. Gemma ready afterward. Temporary
   inputs and output deleted. No live full queue or full episode test, no
   changes to Ubuntu deployment, installed companion or release.
-- [ ] 6. **Next task** — Add automatic grouping. Test one episode, two compatible episodes,
-  mixed cache hits, arrivals during work, priority, starvation, removal,
-  restart and one failed member. Confirm serialized execution.
-- [ ] 7. Evaluate scene-level review and audio-only creation separately.
+- [x] 6. [Automatic audio groups](queue-and-backends.md#automatic-audio-groups)
+  on top of c90d427. The single worker snapshots up to four eligible episodes
+  in FIFO order when either audio option is on. It prepares voices across the
+  group, then speech, then drains translations with context blockers intact.
+  The cap includes cache hits to bound memory and time before translation.
+  Only misses need inference. Audio retries yield to existing work. New arrivals
+  wait for the next group, including while the translation backend is offline.
+  541 Node tests passed with no skips, 15 companion tests passed, diff clean.
+  Worker tests covered one and two episodes, bounded backlog, late arrivals,
+  FIFO priority, context and verification, slow retries, removal, track and media
+  changes, interrupted state reload, isolated failure and peak concurrency one.
+  FFmpeg integration with mock endpoints verified one cached and one cold file
+  used one new upload per audio model. No live GPU timing, deployment, installed
+  service changes, push or release. Automatic PolyStrata management still needs
+  a separate opt-in reservation and recovery implementation before relying on
+  shared VRAM. Grouping alone cannot ensure the models fit.
+- [ ] 7. **Next task** — Evaluate scene-level review and audio-only creation separately.
   Require evidence of improvement before changing translation defaults.
 - [ ] 8. Verify clean installation, upgrade, rollback, GPU Compose setup,
   independent packaging and user documentation. Release only on request.

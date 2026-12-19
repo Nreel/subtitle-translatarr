@@ -577,6 +577,9 @@ before extraction and realigns hits to the current cues without uploading audio.
 The Russian agreement check handles explicit singular “ты” using the listener's
 gender, leaving plural or polite “вы” untouched.
 
+With either audio option enabled, the worker [prepares up to four episodes](queue-and-backends.md#automatic-audio-groups)
+in sequence before translation. Subtitle batches and dialogue history stay local to each file.
+
 With [Japanese speech](audio-analysis.md#japanese-speech-for-translation)
 enabled, eligible lines carry `japanese` in addition to the original `text`.
 A multi-line cue shares one transcript and uses `cuePart` such as `1/2`.

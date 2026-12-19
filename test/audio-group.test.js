@@ -1,0 +1,178 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setImmediate: tick } = require('node:timers/promises');
+const { Worker } = require('../src/core/worker');
+const { Queue } = require('../src/core/queue');
+const { StateStore, emptyState } = require('../src/core/state');
+
+function setup(t, state = emptyState()) {
+  const profile = { audioSpeakers: true, japaneseSpeech: true, audioOffline: 'wait', targetLang: 'RU' };
+  const queue = new Queue({ state, nextId: () => String(state.seq++) });
+  const worker = new Worker({
+    queue, state, settings: { getLanguageProfile: () => profile, getQueueSettings: () => ({ backendCheckSeconds: 60 }) },
+    pool: { resolve: async () => ({ ok: true, backend: {}, client: {} }) },
+  });
+  t.after(() => worker.stopAll());
+  const add = id => queue.enqueueTranslate({ titleId: id, filePath: '/' + id, trackId: 'en' }).job;
+  const log = [];
+  let active = 0, peak = 0;
+  const stage = (name, fn) => async job => {
+    log.push(name + job.titleId);
+    peak = Math.max(peak, ++active);
+    worker.kick();
+    try {
+      await tick();
+      return await fn(job);
+    } finally { active--; }
+  };
+  worker.prepareSpeakers = stage('v', job => {
+    job.preparedTrack = job.trackId;
+    job.audioMap = { trackId: job.trackId };
+    return { nextStep: 'speech' };
+  });
+  worker.prepareSpeech = stage('s', job => {
+    worker.speech.set(job, { trackId: job.trackId });
+    return { nextStep: 'translation' };
+  });
+  worker.runTranslateJob = stage('t', () => ({}));
+  worker.runContextJob = stage('c', () => ({}));
+  worker.runVerifyJob = stage('check', () => ({}));
+  async function drain() {
+    await worker.pump();
+    for (let n = 0; n < 500 && (state.queue.length || worker.runningJobs.size); n++) await tick();
+    assert.equal(state.queue.length, 0, log.join(' '));
+    assert.equal(peak, 1);
+    return log.join(' ');
+  }
+  return { profile, state, worker, queue, add, drain, log };
+}
+
+test('one episode starts immediately, two run in passes, text-only preserves FIFO', async t => {
+  const { add, drain, profile } = setup(t);
+  add('A');
+  assert.equal(await drain(), 'vA sA tA');
+  add('B'); add('C');
+  assert.equal(await drain(), 'vA sA tA vB vC sB sC tB tC');
+  profile.audioSpeakers = profile.japaneseSpeech = false;
+  add('D'); add('E');
+  assert.match(await drain(), /tC tD tE$/);
+});
+
+test('bounded membership ignores arrivals, preserves FIFO and honors context blockers', async t => {
+  const { add, drain, worker, queue } = setup(t);
+  for (const id of 'ABCDE') add(id);
+  queue.enqueueContext({ titleId: 'B' });
+  queue.enqueueVerify({ titleId: 'X', filePath: '/X' });
+  const voices = worker.prepareSpeakers;
+  worker.prepareSpeakers = async job => {
+    if (job.titleId === 'A') add('F');
+    return voices(job);
+  };
+  assert.equal(await drain(), 'vA vB vC vD sA sB sC sD tA tC tD cB tB vE vF sE sF tE checkX tF');
+});
+
+test('a late arrival cannot extend even a partly filled group', async t => {
+  const { add, worker, drain } = setup(t);
+  add('A');
+  const speech = worker.prepareSpeech;
+  worker.prepareSpeech = async job => {
+    if (job.titleId === 'A') add('B');
+    return speech(job);
+  };
+  assert.equal(await drain(), 'vA sA tA vB sB tB');
+});
+
+test('prune, track change and failed speech stay local to their jobs', async t => {
+  const { add, worker, drain, queue, state } = setup(t);
+  add('A'); add('B'); add('C'); add('D');
+  const speech = worker.prepareSpeech;
+  worker.prepareSpeech = async job => {
+    const result = await speech(job);
+    if (job.titleId === 'A') {
+      queue.removeForFile('/B', { reason: 'Target arrived' });
+      queue.enqueueTranslate({ titleId: 'C', filePath: '/C', trackId: 'ja', manual: true });
+      throw new Error('Invalid input');
+    }
+    return result;
+  };
+  assert.equal(await drain(), 'vA vB vC vD sA vC sC sD tC tD');
+  assert.equal(state.history.find(j => j.titleId === 'A').state, 'failed');
+  assert.equal(state.history.find(j => j.titleId === 'C').trackId, 'ja');
+});
+
+test('slow retries cannot monopolize a group or starve verification', async t => {
+  const { add, worker, drain, queue } = setup(t);
+  for (const id of 'ABCD') add(id);
+  queue.enqueueVerify({ titleId: 'X', filePath: '/X' });
+  add('E');
+  const voices = worker.prepareSpeakers;
+  const tried = new Set();
+  worker.prepareSpeakers = async job => {
+    if (job.titleId !== 'E' && !tried.has(job)) {
+      tried.add(job);
+      job.audioRetryAt = Date.now() - 1;
+      return { nextStep: 'Retry' };
+    }
+    return voices(job);
+  };
+  assert.equal(await drain(), 'checkX vE vA vB vC sE sA sB sC tE tA tB tC vD sD tD');
+});
+
+test('restart recovers an interrupted member once and regroups with partially prepared work', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'group-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new StateStore({ path: path.join(dir, 'state.json') });
+  const first = setup(t, store.state);
+  const a = first.add('A');
+  const b = first.add('B');
+  a.preparedTrack = a.trackId;
+  a.audioMap = { trackId: a.trackId };
+  first.queue.start(b);
+  store.save();
+  const { worker, drain, state } = setup(t, store.load());
+  assert.ok(state.queue[1].recovery);
+  let checks = 0;
+  worker.recoverInterruptedJob = async job => {
+    if (job.recovery) checks++;
+    return false;
+  };
+  assert.equal(await drain(), 'vB sA sB tA tB');
+  assert.equal(checks, 1);
+});
+
+test('removing a member during backend selection prevents dispatch', async t => {
+  const { add, worker, queue, drain } = setup(t);
+  const a = add('A');
+  add('B');
+  const resolve = worker.pool.resolve;
+  worker.pool.resolve = async () => {
+    queue.cancel(a.id);
+    return resolve();
+  };
+  assert.equal(await drain(), 'vA vB sA sB tB');
+  assert.equal(a.state, 'cancelled');
+});
+
+test('replaced media invalidates voice-only preparation before translation', async t => {
+  const { add, state, worker, profile } = setup(t);
+  profile.japaneseSpeech = false;
+  const job = add('A');
+  job.audioMap = { trackId: job.trackId, mediaKey: 'original', index: 2 };
+  job.speakerMap = { rows: {} };
+  state.titles.A = { kind: 'movie', files: { a: { path: job.filePath, exists: true,
+    tracks: [{ id: job.trackId, translatable: true }] } } };
+  worker.recheckFileOutput = async () => ({ present: false });
+  worker.settings.getOutputSettings = () => ({});
+  worker.settings.getAudioConnection = () => ({ url: 'http://example.invalid' });
+  worker.audioCache = { key: async () => 'replacement' };
+  const result = await Worker.prototype.runTranslateJob.call(worker, job,
+    { backend: {}, client: {} }, new AbortController());
+  assert.match(result.nextStep, /Audio changed/);
+  assert.equal(job.audioMap, undefined);
+  assert.equal(job.speakerMap, undefined);
+});

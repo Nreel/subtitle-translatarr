@@ -4,6 +4,12 @@ Keep your translation model running. A separate [pyannote Community-1](https://h
 service groups voices on a PC. CPU mode leaves video memory available to the LLM.
 Voice matching is off by default. Speech recognition has its own switch.
 
+With either option enabled, one episode starts immediately. For a backlog,
+the app [groups up to four episodes](queue-and-backends.md#automatic-audio-groups).
+It checks voices across the group, then Japanese speech, then translates
+each episode. Disabled steps are skipped. New downloads wait for the next
+group. Leave enough GPU memory available for each step.
+
 ## Japanese speech for translation
 
 1. Install the [Inference Server with Qwen3-ASR-1.7B](inference-server.md#japanese-transcription-preview).

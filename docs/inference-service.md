@@ -3,7 +3,8 @@
 **Design and roadmap.** The [companion dashboard and API](inference-server.md) are implemented.
 [Manual PolyStrata switching](inference-server.md#check-polystrata-standby) has passed a live test.
 [Japanese transcription and caching](inference-server.md#japanese-transcription-preview)
-are available in the queue when enabled. Automatic switching and grouping are planned. For the working 2.13.0 setup, use the
+are available in the queue when enabled. The Node worker [groups audio work](queue-and-backends.md#automatic-audio-groups)
+automatically. Automatic PolyStrata switching remains planned. For the working 2.13.0 setup, use the
 [audio guide](audio-analysis.md). Track implementation in the [handoff](implementation-plan.md).
 
 ## Ownership
@@ -98,9 +99,10 @@ and failures in history. Allow local management only when safe.
 
 ## Scheduling and translation
 
-Automatic is the default **within the optional new workflow**. Preserve the
-existing defaults for users without audio. Count eligible uncached episodes
-on the same device with compatible model versions and settings.
+Grouping is automatic when either audio step is enabled. Text-only users
+keep the existing defaults. With one shared service and profile, the worker
+admits up to four episodes before checking their caches at each step.
+Only uncached work reaches the models.
 
 - One episode runs through all required stages in order.
 - Two or more share a bounded group. Run diarization across the group, then

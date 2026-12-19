@@ -64,6 +64,32 @@ Scheduling rules:
   from monitor-mode pruning until cancelled, a target subtitle appears, or the
   file/title is deleted.
 
+### Automatic audio groups
+
+Enabling either audio option activates grouping. A single episode starts
+without waiting for another download. At the start of a group the worker
+takes up to four eligible translations in queue order. All use the app's one
+audio connection and current language profile. The cap bounds both the wait
+before translation and the number of transcripts held for later use.
+
+For episodes A and B with both options enabled, the usual order is
+voice matching A, voice matching B, Japanese transcription A, Japanese
+transcription B, translation A, translation B. Each audio step checks its
+own cache before contacting the PC. Cached episodes count toward the four
+places, but only missing results need model requests. Calls are sequential.
+Season context can still run before translation, and a blocked episode can
+yield to another ready member. Verification retains its place in queue order.
+
+New arrivals wait for the next group. That includes arrivals while the
+current group waits for a translation backend. A removed or failed job
+leaves the group. An audio job waiting to retry moves behind existing work
+and becomes eligible again after its delay. Text fallback stays in the group.
+The worker checks the selected track between passes and checks saved media
+fingerprints before using the results. After a restart it rebuilds groups from
+the saved jobs, checks for completed output and reuses valid cached audio.
+The group has no separate job or progress events. Follow each episode in
+**Queue → Active jobs**.
+
 ### When settings changes take effect
 
 - A **currently running job** finishes with the backend/client and settings it started
