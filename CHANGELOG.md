@@ -4,6 +4,9 @@ Versions follow semver.
 
 ## 2.13.0
 
+- Check translation backends every 60 seconds and refresh Arr connections and
+  libraries every 120 seconds by default. Saved intervals are preserved.
+- Widen the desktop layout and give history messages more room on large screens.
 - Add optional audio-assisted speaker identification with a separate pyannote
   service. Choose matching subtitles, set fallback behavior and check the
   service from Audio analysis settings. The header shows audio status and CPU

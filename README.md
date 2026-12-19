@@ -53,7 +53,7 @@ how to leave GPU memory for voice analysis, and results from Russian subtitle te
   via per-season tabs before or after translation.
 - **Source availability monitoring** — Settings → Metadata and Settings → Connections can
   test metadata providers and Sonarr/Radarr/Bazarr API connections on demand or on a safe
-  configurable interval (default 5 min, anti-spam guards) and show Available/Alive badges,
+  configurable interval (2 minutes for Arr, 5 minutes for metadata by default) and show Available/Alive badges,
   latency, last check and errors.
 - **Single-user login** — password-protected web UI with credentials hashed using scrypt.
 
@@ -204,7 +204,7 @@ sudo chown -R 1000:1000 /path/to/media
   JSON explain each setting on hover or keyboard focus.
 - **Backend online check interval (seconds)** — in **Settings → Backends**, how often to
   re-test backends while queued jobs wait for one to come online and for idle backend
-  health checks (5–300 seconds; default **300 seconds**; setting key
+  health checks (5–300 seconds; default **60 seconds**; setting key
   `queue.backendCheckSeconds`). New work is tried immediately when queued.
 - When all backends are unreachable, jobs remain queued and are retried later rather than
   dropped.

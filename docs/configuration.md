@@ -235,10 +235,10 @@ through `languageProfile`.
 
 **Backend online check interval** (UI: **Settings → Backends → Backend online check
 interval (seconds)**, setting key `queue.backendCheckSeconds`) — 5–300 seconds, default
-**300 seconds**. Used both for background idle backend availability probes and for
+**60 seconds**. Used both for background idle backend availability probes and for
 re-probing when all backends are unavailable and jobs are waiting; waiting jobs resume
 automatically when a backend comes online. New queued jobs are tried immediately.
-Legacy `retrySeconds` values migrate on load (clamped 5–300, fallback 300). The setting
+Legacy `retrySeconds` values migrate on load (clamped 5–300, fallback 60). The setting
 key stays under `queue` in `settings.json` even though it is edited on the Backends tab.
 
 ### Queue
@@ -394,7 +394,7 @@ Test limited to once per 5 s per provider.
      never overlaps startup/manual sync; each source sync that changes monitored state
      or gains/removes titles/files records a `monitor-sync` integration event (unchanged
      polls record nothing).
-  Default `300` seconds (5 min); values clamp to `60–86400`; `0` disables **both**
+  Default `120` seconds (2 min); values clamp to `60–86400`; `0` disables **both**
   availability probes and periodic sync. Changing the interval restarts both schedules.
   Startup sync, manual **Pull from Sonarr/Radarr**, and the periodic refresh all behave
   identically; without an API connection only webhooks update monitored flags.
@@ -449,7 +449,7 @@ Defaults (normalized on load/save):
   "queue": {
     "autoContext": true,
     "concurrency": 1,
-    "backendCheckSeconds": 300
+    "backendCheckSeconds": 60
   },
   "context": {
     "temperature": 0.2,
@@ -464,7 +464,7 @@ Defaults (normalized on load/save):
   "backends": [],
   "metadata": { "providers": ["anilist"], "credentials": {}, "checkIntervalSeconds": 300 },
   "arr": {
-    "checkIntervalSeconds": 300,
+    "checkIntervalSeconds": 120,
     "pathMappings": [],
     "tokens": { "sonarr": null, "radarr": null, "bazarr": null },
     "sonarr": { "url": null, "apiKey": "" },
@@ -496,8 +496,8 @@ Normalization rules include:
   normalize to `monitored`.
 - Queue concurrency always 1; backend check interval clamped 5–300 seconds.
 - Check intervals (`metadata.checkIntervalSeconds` and `arr.checkIntervalSeconds`,
-  UI **Arr sync & availability check interval (seconds)**) default to 300 seconds;
-  positive values clamp to 60–86400 seconds; `0` disables background checks. For
+  UI **Arr sync & availability check interval (seconds)**) default to 300 and 120 seconds respectively.
+  Positive values clamp to 60–86400 seconds; `0` disables background checks. For
   `arr.checkIntervalSeconds`, `0` disables both Arr availability probes and the periodic
   full Sonarr/Radarr library sync (new titles, monitored/unmonitored state, file
   updates/deletions, prune/queue eligible work).

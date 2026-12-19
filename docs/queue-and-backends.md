@@ -186,8 +186,8 @@ priority order:
 Setting: **Settings → Backends → Backend online check interval (seconds)**,
 `queue.backendCheckSeconds` (the settings key remains under `queue`):
 
-- Default **300 seconds**, allowed 5–300 seconds; legacy `queue.retrySeconds` migrates on
-  load (clamped 5–300, fallback 300).
+- Default **60 seconds**, allowed 5–300 seconds; legacy `queue.retrySeconds` migrates on
+  load (clamped 5–300, fallback 60).
 - While jobs are waiting, the timer invalidates pool health and re-runs resolution at this
   interval. New jobs trigger an immediate attempt when queued.
 - While idle, enabled backends are also probed sequentially on this interval (single-flight

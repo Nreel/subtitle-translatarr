@@ -486,7 +486,7 @@ export function renderBackendsSettings(host, sctx) {
   refs.section = 'backends';
   const backendCheckInput = h('input', {
     type: 'number', id: 'backends-backend-check', class: 'input', min: 5, max: 300, step: 1,
-    value: draft.queue?.backendCheckSeconds ?? 300, required: true,
+    value: draft.queue?.backendCheckSeconds ?? 60, required: true,
   });
   const cardsHost = h('div', { class: 'backend-cards', id: 'backend-cards' });
   const addBtn = h('button', { type: 'button', class: 'btn', id: 'add-backend-btn' }, 'Add backend');
@@ -508,7 +508,7 @@ export function renderBackendsSettings(host, sctx) {
       h('h3', null, 'Backend availability'),
       h('div', { class: 'form-grid' },
         fieldWrap('Backend online check interval (seconds)', backendCheckInput, {
-          hint: 'How often backends are checked again while queued jobs are waiting for one to come online, and when idle (5–300 seconds; default 300). New jobs are tried right away.',
+          hint: 'How often backends are checked again while queued jobs are waiting for one to come online, and when idle (5–300 seconds, default 60). New jobs are tried right away.',
         }))),
     cardsHost,
     h('div', { class: 'form-actions' }, addBtn),
@@ -787,7 +787,7 @@ export function collectBackends() {
   if (refs.backends.backendCheckInput) {
     const parsed = parseOptionalInt(refs.backends.backendCheckInput.value);
     draft.queue.backendCheckSeconds = parsed === null
-      ? 300
+      ? 60
       : Math.max(5, Math.min(300, parsed));
   }
   const cards = refs.backends.cardsHost.querySelectorAll('.backend-card[data-uid]');

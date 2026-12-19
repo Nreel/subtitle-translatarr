@@ -1,6 +1,7 @@
 /* Subtitle Translator web UI — light/dark via prefers-color-scheme. */
 
 :root {
+  --app-width: clamp(1240px, 96%, 2240px);
   color-scheme: light;
   --bg: #f3f5fa;
   --surface: #ffffff;
@@ -177,7 +178,7 @@ a:focus-visible {
 }
 
 .header-inner {
-  max-width: 1240px;
+  max-width: var(--app-width);
   margin: 0 auto;
   padding: 10px 24px;
   display: flex;
@@ -292,7 +293,7 @@ a:focus-visible {
 /* Banners */
 
 .banners {
-  max-width: 1240px;
+  max-width: var(--app-width);
   margin: 0 auto;
   padding: 14px 24px 0;
   display: grid;
@@ -341,7 +342,7 @@ a:focus-visible {
 /* Layout */
 
 .view {
-  max-width: 1240px;
+  max-width: var(--app-width);
   margin: 0 auto;
   padding: 24px;
   outline: none;
@@ -349,6 +350,7 @@ a:focus-visible {
 
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 

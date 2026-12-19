@@ -39,7 +39,7 @@ test('first load seeds credentials, tokens and defaults', () => {
   assert.match(snapshot.promptDefaults.sourceLangLlmPrompt, /\{\{languages\}\}/);
   assert.equal('autoTranslate' in snapshot.queue, false);
   assert.equal(snapshot.queue.autoContext, true);
-  assert.equal(snapshot.queue.backendCheckSeconds, 300);
+  assert.equal(snapshot.queue.backendCheckSeconds, 60);
   assert.deepEqual(snapshot.library, { monitorMode: 'monitored' });
   assert.deepEqual(snapshot.statusBar.show, {
     jobs: true,
@@ -277,7 +277,7 @@ test('queue, output and context settings clamp and sanitize', () => {
   assert.equal(store.getQueueSettings().backendCheckSeconds, 5);
   assert.equal(store.getQueueSettings().retrySeconds, undefined);
   store.save({ queue: { backendCheckSeconds: 'invalid' } });
-  assert.equal(store.getQueueSettings().backendCheckSeconds, 300);
+  assert.equal(store.getQueueSettings().backendCheckSeconds, 60);
   assert.equal(store.getQueueSettings().autoContext, false);
   assert.equal(store.getContextSettings().temperature, 1);
   assert.equal(new SettingsStore({ path: path.join(require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'st-cfg-')), 'settings.json'), env: {} }).load().context.temperature, 0.2);
@@ -520,11 +520,18 @@ test('Bazarr API connection is stored separately from the Bazarr webhook token',
   assert.equal(store.getArrConnection('bazarr').apiKey, '', 'explicit empty key clears');
 });
 
-test('availability check intervals default to 300s, clamp safely and allow disabling', () => {
+test('availability check intervals use separate defaults, clamp safely and allow disabling', () => {
   const { store, path: settingsPath } = tmpStore();
   let snapshot = store.snapshot();
   assert.equal(snapshot.metadata.checkIntervalSeconds, 300);
-  assert.equal(snapshot.arr.checkIntervalSeconds, 300);
+  assert.equal(snapshot.arr.checkIntervalSeconds, 120);
+  store.save({ arr: { checkIntervalSeconds: 'invalid' } });
+  assert.equal(store.getArrCheckIntervalSeconds(), 120);
+  store.save({ arr: { checkIntervalSeconds: 300 }, queue: { backendCheckSeconds: 300 } });
+  const saved = new SettingsStore({ path: settingsPath });
+  saved.load();
+  assert.equal(saved.getArrCheckIntervalSeconds(), 300);
+  assert.equal(saved.getQueueSettings().backendCheckSeconds, 300);
 
   store.save({ metadata: { checkIntervalSeconds: 5 } });
   assert.equal(store.snapshot().metadata.checkIntervalSeconds, 60);

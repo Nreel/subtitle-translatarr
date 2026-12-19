@@ -56,7 +56,7 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 - `metadata.availableProviders` describes known providers/credential fields and
   configured flags; credentials are not returned.
 - `metadata.checkIntervalSeconds` and `arr.checkIntervalSeconds` are the background
-  availability check intervals (default `300`, `0` disables, `60–86400`).
+  availability check intervals (defaults `300` and `120` seconds respectively, `0` disables, `60–86400`).
   `arr.checkIntervalSeconds` (UI: **Arr sync & availability check interval (seconds)**)
   also drives the periodic full Sonarr/Radarr library sync when a Sonarr/Radarr URL +
   API key is configured. That sync pulls newly added titles, monitored/unmonitored
@@ -110,7 +110,7 @@ manual and `userQueued` bulk jobs, and recalculating auto context for eligible f
       "enabled": true,
       "contextMode": "system",
       "maxLines": 8,
-      "backendCheckSeconds": 300,
+      "backendCheckSeconds": 60,
       "temperature": 1,
       "topP": 0.95,
       "topK": 64,

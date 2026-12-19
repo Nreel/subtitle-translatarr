@@ -152,7 +152,7 @@ Configure Sonarr/Radarr in **Settings → Connections** (URL + API key). On star
 of those are configured, the app runs a silent library sync; **Pull from Sonarr/Radarr**
 triggers the same via `POST /api/arr/sync` (optionally `{ "source": "sonarr" | "radarr" }`).
 The app also runs a silent periodic full-library sync on `arr.checkIntervalSeconds`
-(default 300 s, `0` disables, minimum 60 s, clamped 60–86400) whenever a Sonarr/Radarr
+(default 120 s, `0` disables, minimum 60 s, clamped 60–86400) whenever a Sonarr/Radarr
 URL + API key is configured. Startup sync, manual Pull, and periodic sync all react
 identically; periodic runs are single-flight and never overlap an in-flight sync.
 
@@ -217,7 +217,7 @@ All three API connections (Sonarr, Radarr, Bazarr) have a **Test** button in
 Settings → Connections that probes the typed or saved connection (`POST /api/arr/test`)
 and reports **Alive** or **Unavailable** with latency/error. Sonarr/Radarr use
 `GET /api/v3/system/status`; Bazarr uses `GET /api/series?start=0&length=1`. The same
-lightweight probes run in the background every `arr.checkIntervalSeconds` (default 300 s;
+lightweight probes run in the background every `arr.checkIntervalSeconds` (default 120 s;
 `0` disables; minimum 60 s; failure backoff up to 24 h; manual Test limited to once per
 5 s per source) so the UI shows whether each app is alive and available. The UI label
 **Arr sync & availability check interval (seconds)** reflects that this single setting
@@ -245,7 +245,7 @@ The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:
 
 | External event | Queue behavior |
 | --- | --- |
-| Backend unavailable | Jobs stay queued with progress phase `waiting`; worker re-checks every `queue.backendCheckSeconds` (default 300s); banners show next check. |
+| Backend unavailable | Jobs stay queued with progress phase `waiting`; worker re-checks every `queue.backendCheckSeconds` (default 60s); banners show next check. |
 | Bazarr target subtitle arrives | Waiting translation job for that file is removed (`skipped`, reason `Target-language subtitle is already present`), except explicit manual `replaceTarget` jobs, which are preserved while queued/running; a running translation is cancelled via abort and writes no output; a season's automatic context job is removed if no files in that season still need translation or scanning (manual context jobs remain). |
 | Sonarr `SeriesDelete` / Radarr `MovieDelete` | `title-delete`: title removed; all queued translation and context jobs for that title are skipped/cancelled (running job aborted). |
 | Sonarr `EpisodeFileDelete` / Radarr `MovieFileDelete` | Matching file removed; queue jobs for that file removed by arrFileId, path, or relative path. |

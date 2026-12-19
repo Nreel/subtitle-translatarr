@@ -7,7 +7,8 @@ guide](audio-analysis.md) to add it. Existing users can keep working with text a
 Review **Edit context** to add Russian forms of address to an existing season.
 Refresh any open browser tabs after upgrading so History uses the new search API.
 
-Existing backend limits and season profiles are preserved. To use the new default
+Existing backend limits, check intervals and season profiles are preserved.
+New installations check translation backends every 60 seconds and sync Arr every 120 seconds. To use the new default
 on a saved backend, set **Max lines per request** to 8. Optional speaker mapping
 uses the existing model endpoint and needs no extra container. Wait for active
 translations to finish before restarting if you want to avoid redoing them.

@@ -64,7 +64,7 @@ const DEFAULTS = {
     },
   },
   library: { monitorMode: 'monitored' },
-  queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 300 },
+  queue: { autoContext: true, concurrency: 1, backendCheckSeconds: 60 },
   context: {
     temperature: 0.2,
     topP: null,
@@ -78,7 +78,7 @@ const DEFAULTS = {
   backends: [],
   metadata: { providers: ['anilist'], credentials: {}, checkIntervalSeconds: 300 },
   arr: {
-    checkIntervalSeconds: 300,
+    checkIntervalSeconds: 120,
     pathMappings: [],
     tokens: { sonarr: null, radarr: null, bazarr: null },
     sonarr: { url: null, apiKey: '' },
@@ -229,7 +229,7 @@ function normalizeQueueSettings(value) {
     concurrency: 1,
     backendCheckSeconds: Number.isFinite(rawCheck)
       ? Math.max(5, Math.min(300, Math.round(rawCheck)))
-      : 300,
+      : DEFAULTS.queue.backendCheckSeconds,
   };
 }
 
@@ -360,7 +360,7 @@ class SettingsStore {
     const arr = isPlainObject(this.data.arr) ? this.data.arr : {};
     const tokens = isPlainObject(arr.tokens) ? arr.tokens : {};
     this.data.arr = {
-      checkIntervalSeconds: normalizeIntervalSeconds(arr.checkIntervalSeconds),
+      checkIntervalSeconds: normalizeIntervalSeconds(arr.checkIntervalSeconds, DEFAULTS.arr.checkIntervalSeconds),
       pathMappings: normalizeMappings(arr.pathMappings),
       tokens: {
         sonarr: typeof tokens.sonarr === 'string' && tokens.sonarr.length >= 8 ? tokens.sonarr : null,
@@ -513,7 +513,7 @@ class SettingsStore {
   }
 
   getArrCheckIntervalSeconds() {
-    return normalizeIntervalSeconds(this.data.arr.checkIntervalSeconds);
+    return normalizeIntervalSeconds(this.data.arr.checkIntervalSeconds, DEFAULTS.arr.checkIntervalSeconds);
   }
 
   getPathMappings() {
@@ -712,7 +712,7 @@ class SettingsStore {
     if (isPlainObject(patch.arr)) {
       const arr = { ...this.data.arr };
       if (patch.arr.checkIntervalSeconds !== undefined) {
-        arr.checkIntervalSeconds = normalizeIntervalSeconds(patch.arr.checkIntervalSeconds);
+        arr.checkIntervalSeconds = normalizeIntervalSeconds(patch.arr.checkIntervalSeconds, DEFAULTS.arr.checkIntervalSeconds);
       }
       if (patch.arr.pathMappings !== undefined) {
         arr.pathMappings = normalizeMappings(patch.arr.pathMappings);

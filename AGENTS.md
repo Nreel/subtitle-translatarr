@@ -83,7 +83,7 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   `hasApiKey`/redacted fields.
 - **Settings migrations**: normalize/clamp/migrate in `src/core/config.js`
   (`SettingsStore`), not in UI. Example: legacy `queue.retrySeconds` migrates to
-  `queue.backendCheckSeconds` (default 300s, 5–300s). Never drop existing stored credentials.
+  `queue.backendCheckSeconds` (default 60s, 5–300s). Never drop existing stored credentials.
 - **Track selection**: `languageProfile.trackPreference` (`standard` default, `sdh`,
   `dialogue`, `first`) governs automatic picks among same-language tracks; ties use file
   order (embedded ordinal then sidecar filename). Forced/commentary dispositions/tokens
@@ -120,7 +120,7 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   per target, sequential probes with a gap, 8 s request timeout, `60–86400 s` interval
   clamp (`0` disables), jitter, failure backoff up to 24 h, manual Test cooldown 5 s per
   target, unref'd timers, no secrets in health. Settings keys:
-  `metadata.checkIntervalSeconds`, `arr.checkIntervalSeconds` (default 300). Health views:
+  `metadata.checkIntervalSeconds`, `arr.checkIntervalSeconds` (defaults 300 and 120 respectively). Health views:
   `metadata.health`, `arr.health` (settings) and `metadataHealth`, `arrHealth` (overview).
   New metadata providers must define a lightweight `probe`; Sonarr/Radarr probe
   `/api/v3/system/status`, Bazarr `/api/series?start=0&length=1`.

@@ -414,7 +414,7 @@ function buildConnectionsEntries(entries) {
     id: 'connections.arrCheckInterval',
     section: 'connections',
     label: 'Arr sync & availability check interval (seconds)',
-    description: 'How often the app checks that your Sonarr, Radarr, and Bazarr connections are reachable. For Sonarr and Radarr, it also pulls the full library on this schedule to pick up new, updated, or removed titles and files, monitored/unmonitored changes, and newly eligible queue items. 0 turns both off.',
+    description: 'How often the app checks that your Sonarr, Radarr, and Bazarr connections are reachable. For Sonarr and Radarr, it also pulls the full library on this schedule to pick up new, updated, or removed titles and files, monitored/unmonitored changes, and newly eligible queue items. The default is 120 seconds. Use 0 to turn both off.',
     keywords: ['arr', 'sonarr', 'radarr', 'bazarr', 'availability', 'health', 'ping', 'interval', 'check', 'seconds', 'sync', 'pull', 'monitor', 'monitored', 'unmonitored', 'library', 'series', 'episodes', 'season'],
     selector: idSelector('arr-check-interval'),
   }));
@@ -570,8 +570,8 @@ function buildBackendEntries(entries) {
     id: 'backends.backendCheckSeconds',
     section: 'backends',
     label: 'Backend online check interval (seconds)',
-    description: 'How often the app checks whether backends are online: while queued jobs wait for a backend to come up, and for routine availability checks when idle. 5–300 seconds; default 300.',
-    keywords: ['backend', 'online', 'check', 'interval', 'retry', 'retry delay', 'waiting', 'availability', 'health', 'seconds', '300'],
+    description: 'How often the app checks whether backends are online: while queued jobs wait for a backend to come up, and for routine availability checks when idle. 5–300 seconds, default 60.',
+    keywords: ['backend', 'online', 'check', 'interval', 'retry', 'retry delay', 'waiting', 'availability', 'health', 'seconds', '60', '300'],
     selector: idSelector('backends-backend-check'),
   }));
   const backends = Array.isArray(state.backendUi) ? state.backendUi : [];

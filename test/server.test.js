@@ -839,7 +839,7 @@ test('metadata and arr availability test routes validate input and answer with h
     const settingsResponse = await call('/api/settings');
     const settingsBody = await settingsResponse.json();
     assert.equal(settingsBody.metadata.checkIntervalSeconds, 300);
-    assert.equal(settingsBody.arr.checkIntervalSeconds, 300);
+    assert.equal(settingsBody.arr.checkIntervalSeconds, 120);
     assert.equal(settingsBody.metadata.health.tmdb.ok, false);
     assert.equal(settingsBody.arr.health.sonarr.ok, false);
 

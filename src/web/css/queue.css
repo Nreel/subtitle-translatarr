@@ -209,6 +209,12 @@
   overflow-wrap: anywhere;
 }
 
+@media (min-width: 1240px) {
+  .history-table td.details { max-width: none; }
+  .events-table td.history-message-cell { width: 100%; }
+  .events-table td.history-result-cell:has(.form-error) { min-width: 260px; }
+}
+
 .history-table td.history-result-cell {
   min-width: 140px;
   max-width: 340px;

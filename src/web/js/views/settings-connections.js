@@ -109,7 +109,7 @@ export function renderConnectionsSettings(host, sctx) {
   const arrCheckInput = h('input', {
     type: 'number', class: 'input', id: 'arr-check-interval',
     min: '0', max: '86400', step: '60',
-    value: String(draft.arr.checkIntervalSeconds ?? 300),
+    value: String(draft.arr.checkIntervalSeconds ?? 120),
   });
   const saveIntervalBtn = h('button', {
     type: 'button', class: 'btn btn-sm', id: 'arr-check-interval-save',
@@ -121,7 +121,7 @@ export function renderConnectionsSettings(host, sctx) {
     saveIntervalBtn.textContent = 'Saving…';
     try {
       await sctx.saveSettingsPayload({
-        arr: { checkIntervalSeconds: raw === '' ? 300 : Number(raw) },
+        arr: { checkIntervalSeconds: raw === '' ? 120 : Number(raw) },
       }, 'Arr sync & availability interval saved');
     } catch (err) {
       toast(err.message || 'Could not save sync interval.', 'error');
@@ -130,7 +130,7 @@ export function renderConnectionsSettings(host, sctx) {
   });
   const arrIntervalBox = h('div', { class: 'arr-health-settings' },
     fieldWrap('Arr sync & availability check interval (seconds)', arrCheckInput, {
-      hint: 'How often the app checks that your saved Sonarr, Radarr, and Bazarr connections still respond, and (when a Sonarr or Radarr URL and API key are saved) how often it refreshes your library. A refresh picks up new titles, monitored/unmonitored changes (including Season Pass changes), episode/movie file updates, path changes, and deletions, and adds or removes files from automatic translation. Sonarr/Radarr do not send webhook notices when only the monitored setting changes, so this refresh is how those changes are noticed without a manual Pull. Default 300 (5 min). 0 turns off both checks and refreshes. Values below 60 are raised to 60, and values above 86400 are lowered to 86400. Manual Test can be used once every 5 seconds per app.',
+      hint: 'How often the app checks that your saved Sonarr, Radarr, and Bazarr connections still respond, and (when a Sonarr or Radarr URL and API key are saved) how often it refreshes your library. A refresh picks up new titles, monitored/unmonitored changes (including Season Pass changes), episode/movie file updates, path changes, and deletions, and adds or removes files from automatic translation. Sonarr/Radarr do not send webhook notices when only the monitored setting changes, so this refresh is how those changes are noticed without a manual Pull. Default 120 seconds (2 minutes). 0 turns off both checks and refreshes. Values below 60 are raised to 60, and values above 86400 are lowered to 86400. Manual Test can be used once every 5 seconds per app.',
     }),
     h('div', { class: 'form-actions' }, saveIntervalBtn));
 
@@ -514,7 +514,7 @@ export function collectConnections() {
   }));
   if (refs.connections.arrCheckInput) {
     const raw = refs.connections.arrCheckInput.value.trim();
-    draft.arr.checkIntervalSeconds = raw === '' ? 300 : Number(raw);
+    draft.arr.checkIntervalSeconds = raw === '' ? 120 : Number(raw);
   }
   if (refs.connections.monitorSelect) {
     const value = refs.connections.monitorSelect.value;
