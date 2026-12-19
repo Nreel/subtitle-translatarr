@@ -15,8 +15,8 @@ metadata, reusable results, character rules, translation and sidecar writes.
 Keep its existing OpenAI-compatible backend pool and serialized model requests.
 Text-only users need no Python or GPU dependencies.
 
-Evolve the Python service in `audio-service/` into an independently packaged
-`inference-server/` with one browser UI and the same API across operating systems.
+The [independently packaged companion](inference-server.md#standalone-package)
+in `inference-server/` has one browser UI and the same API across operating systems.
 Keep old launch instructions working through migration. The service owns GPU
 allocation, local engine profiles and temporary audio. Ubuntu sends selected
 audio and a task ID. The PC needs no media share, Arr keys or Docker host access.

@@ -18,11 +18,28 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run tests
         run: node --test
-      - name: Test inference companion
-        run: |
-          python3 -m unittest discover -s inference-server
-          node --check inference-server/ui.js
-          docker build --target console -t subtitle-inference:ci inference-server
-          docker run --rm -i --network none --entrypoint python subtitle-inference:ci - < inference-server/smoke.py
       - name: Build Docker image
         run: docker build -t subtitle-translator:ci .
+
+  inference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test and package inference companion
+        run: |
+          python3 -m unittest discover -s inference-server
+          python3 inference-server/package_server.py
+          unzip -q dist/inference-server.zip -d dist/server
+          node --check dist/server/ui.js
+          cd dist/server
+          docker compose config -q
+          docker compose -f compose.yaml -f compose.gpu.yaml config -q
+          docker compose -f compose.yaml -f compose.gpu.yaml -f compose.gpu-asr.yaml config -q
+          docker build --target console -t subtitle-inference:ci .
+          cd ../..
+          docker run --rm -i --network none --entrypoint python subtitle-inference:ci - < inference-server/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inference-server
+          path: dist/inference-server.zip
+          if-no-files-found: error

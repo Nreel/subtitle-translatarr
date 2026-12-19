@@ -10,6 +10,7 @@ video file.
 It includes a [tested PolyStrata configuration on a 16 GB RTX 5070 Ti](docs/audio-analysis.md#tested-hardware-and-models),
 how to leave GPU memory for voice analysis, and results from Russian subtitle tests.
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
+Use the [standalone installation guide](inference-server/README.md) for native Windows or Linux Compose with CPU or NVIDIA GPU.
 [Japanese speech recognition](docs/inference-server.md#japanese-transcription-preview) is an optional queue step in this checkout. Keep existing subtitle timings and see both sources in Active jobs.
 Repeat translations [reuse saved speaker timings](docs/audio-analysis.md#saved-voice-timings), even when the audio service is offline.
 With audio enabled, [automatic grouping](docs/queue-and-backends.md#automatic-audio-groups) starts a single episode immediately and processes backlogs in groups of up to four.

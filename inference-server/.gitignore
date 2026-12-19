@@ -1,4 +1,5 @@
 model/
+config/
 qwen-asr/
 .venv/
 __pycache__/

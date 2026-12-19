@@ -1,0 +1,13 @@
+services:
+  inference:
+    build:
+      args:
+        WITH_ASR: "1"
+    command: ["--device", "cuda", "--asr-model", "/speech"]
+    volumes:
+      - type: bind
+        source: ./qwen-asr
+        target: /speech
+        read_only: true
+        bind:
+          create_host_path: false

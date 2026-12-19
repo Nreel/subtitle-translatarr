@@ -1,0 +1,13 @@
+services:
+  inference:
+    build:
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu128
+    command: ["--device", "cuda"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

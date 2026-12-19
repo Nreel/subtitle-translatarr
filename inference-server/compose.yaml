@@ -1,0 +1,38 @@
+services:
+  inference:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - "${INFERENCE_BIND:-127.0.0.1}:${INFERENCE_PORT:-5761}:5761"
+    volumes:
+      - type: bind
+        source: ./config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./model
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+      - cache:/cache
+    stop_signal: SIGINT
+    stop_grace_period: 5m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          token = Path('/config/service.token').read_text(encoding='utf-8-sig').strip()
+          urlopen(Request('http://127.0.0.1:5761/health', headers={'Authorization': 'Bearer ' + token}), timeout=5)
+      start_period: 90s
+      interval: 30s
+      timeout: 10s
+      retries: 3
+volumes:
+  cache:

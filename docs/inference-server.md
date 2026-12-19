@@ -8,6 +8,18 @@ The Node queue [groups requests](queue-and-backends.md#automatic-audio-groups)
 to allow reuse of a warm speech model. It never sends load or unload commands
 to PolyStrata. Speech without subtitle timings and automatic PolyStrata switching are still planned.
 
+## Standalone package
+
+Run `python inference-server/package_server.py` from the repository root
+with Python 3.12+. Extract `dist/inference-server.zip` to a new private
+directory and follow the included [installation and rollback guide](../inference-server/README.md).
+The independent Build workflow job also tests the extracted package and
+uploads it as a CI artifact. Unpack the artifact wrapper first if present.
+The allowlist includes the launcher, engines, dashboard, dependency lists,
+Compose files, Docker build inputs, guide and license. Provision dependencies,
+credentials and model weights separately. No companion image is published
+by the subtitle app release workflow.
+
 ## Windows setup and upgrades
 
 For a clean install follow [Install pyannote on Windows](audio-analysis.md#2-install-pyannote-on-windows).
@@ -204,9 +216,17 @@ docker build --target console -t subtitle-inference:check inference-server
 docker run --rm -i --network none --entrypoint python subtitle-inference:check - < inference-server/smoke.py
 ~~~
 
-For experimental CPU inference, put service.token in a private config directory.
+For [Linux Compose](../inference-server/README.md#linux-compose), use the CPU
+configuration or layer the NVIDIA override and optional Japanese speech override
+on top. Check the merged configuration with `docker compose config`. For GPU
+use, verify the CUDA wheel index, a single NVIDIA device reservation and
+`--device cuda`. For speech, also check WITH_ASR=1 and the read-only /speech
+mount. After startup, check Models and run an uncached request for each
+enabled operation. Only the CPU runtime has passed a Linux inference trial.
+
+For a standalone CPU container, put service.token in a private config directory.
 Make config and cache writable by UID 10001. Mount the Community-1 directory
-containing config.yaml read-only. The full runtime image still needs validation.
+containing config.yaml read-only.
 
 ~~~sh
 docker build -t subtitle-inference:cpu inference-server
@@ -216,5 +236,5 @@ docker run --rm -p 127.0.0.1:5761:5761 \
 ~~~
 
 The container listens on all interfaces inside its network. Limit access to
-trusted clients. Keep credentials outside the build context. GPU runtime
-validation and release packaging remain future work.
+trusted clients. Keep credentials out of images and archives. Use
+`docker stop --signal SIGINT` when idle for the standalone container.

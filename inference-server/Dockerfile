@@ -15,4 +15,8 @@ COPY requirements.txt requirements-asr.txt ./
 RUN pip install --no-cache-dir --index-url "$TORCH_INDEX" torch==2.10.0 torchaudio==2.10.0 && \
     pip install --no-cache-dir -r requirements.txt && \
     if [ "$WITH_ASR" = 1 ]; then pip install --no-cache-dir -r requirements.txt -r requirements-asr.txt; fi
+# Torch resolves the current username when initializing its compilation cache.
+RUN useradd --uid 10001 --user-group --home-dir /cache --no-create-home inference
+ENV HOME=/cache
 USER 10001:10001
+RUN pip check && python -c "import soundfile, torch; from pyannote.audio import Pipeline"

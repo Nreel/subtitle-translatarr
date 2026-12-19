@@ -5,7 +5,7 @@ before editing. This is a development record. Only checked items are complete.
 
 ## Recommendations to carry forward
 
-Read this section when resuming. Phase 8 remains the next milestone.
+Read this section when resuming. The original eight milestones end at packaging.
 These follow-ups are separate from packaging and are still open.
 
 1. **First translation experiment — confirm uncertain listeners before translation.**
@@ -146,8 +146,33 @@ These follow-ups are separate from packaging and are still open.
   Temporary media and outputs removed. Gemma loaded and Ubuntu queue empty
   afterward. No deployment, push or release. Broader listener evaluation and
   audio alignment remain future work.
-- [ ] 8. **Next task** — Verify clean installation, upgrade, rollback, GPU Compose setup,
-  independent packaging and user documentation. Release only on request.
+- [x] 8. [Standalone packaging](inference-server.md#standalone-package) and
+  [installation guide](../inference-server/README.md) on top of d8f243f.
+  New independent CI job builds the allowlisted ZIP and checks its contents
+  through Compose validation and a console smoke test. Exercised these steps
+  locally and on Ubuntu. The hosted workflow has not run yet.
+  All 541 Node and 15 Python tests passed. JS syntax and diff checks passed.
+  Fresh Windows Python 3.12 environment from cached CUDA wheels including
+  optional ASR dependencies, existing weights and disposable credentials.
+  On the RTX 5070 Ti, the v2.13.0 server, extracted companion and restored
+  v2.13.0 server each returned four turns over HTTP for synthetic speech.
+  Verified Qwen capability advertisement only in this trial.
+  Ubuntu x86-64 CPU image initially failed at PyTorch username lookup.
+  Added a real account for UID 10001 and an import check at build time.
+  Authenticated health and four-turn inference passed before and after
+  container recreation with the same password and service token.
+  Validated CPU, CUDA and CUDA plus Qwen Compose configurations and inspected
+  merged device, arguments and mounts. No NVIDIA runtime on Ubuntu and local
+  Docker Desktop stopped. **Linux CUDA execution remains unverified.**
+  Removed temporary installations. No installed service changes, deployment,
+  push or release. Release only on request.
+
+## Open validation after Phase 8
+
+On an NVIDIA Docker host, build both GPU configurations from the ZIP, check
+CUDA readiness, process uncached voice and speech requests and verify recovery
+after restart. See [Linux checks](inference-server.md#linux-image-and-checks).
+For the next translation quality experiment use recommendation 1 above.
 
 ## First milestone details
 
