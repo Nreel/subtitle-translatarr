@@ -26,6 +26,7 @@ runtime image. The Docker image is published to GitHub Container Registry.
 | Package, install or roll back the companion separately | [Standalone ZIP](inference-server.md#standalone-package) · [Windows and Linux Compose](../inference-server/README.md) |
 | Try Japanese speech recognition with Qwen | [Queue setup, API and cache](inference-server.md#japanese-transcription-preview) |
 | Compare scene review and audio-only subtitles | [Local quality trial](scene-evaluation.md) |
+| Compare Gemma settings and listener accuracy | [Dialogue benchmark](dialogue-benchmark.md) |
 | Follow planned audio translation work | [Inference design](inference-service.md) · [Milestones and handoff](implementation-plan.md) |
 | Work in this repo as a coding agent | [`../AGENTS.md`](../AGENTS.md) |
 

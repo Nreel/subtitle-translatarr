@@ -8,14 +8,14 @@ before editing. This is a development record. Only checked items are complete.
 Read this section when resuming. The original eight milestones end at packaging.
 These follow-ups are separate from packaging and are still open.
 
-1. **First translation experiment — confirm uncertain listeners before translation.**
-   A correct speaker can still leave a directional relationship rule unused.
-   In the [Phase 7 comparison](scene-evaluation.md), supplying Basen as
-   Jinshi's listener changed вы to ты. Test a targeted check using nearby
-   turns and cast relationships. Allow an unknown listener when evidence is
-   weak. Compare against the current pipeline across several scenes, including
-   groups and internal thoughts. Count both corrected and newly wrong forms
-   of address. Check gender agreement separately. Defer general scene rewrites.
+1. **Protect speaker mapping from individual batch failures.** The [dialogue
+   benchmark](dialogue-benchmark.md) and live fallback revealed two distinct
+   problems. Keep good batches when a later model reply is malformed. Retry
+   just the affected range in smaller parts and preserve cancellation and
+   backend retry semantics. Then evaluate the focused listener prompt on
+   more labelled scenes. Keep unknown available for thoughts, groups and
+   weak evidence. Check both directions, gender and false assignments.
+   Defer general rewrites and default changes.
 2. **Keep subtitle cues as the baseline.** Preserve ASS labels and formatting.
    Use Pyannote for voice continuity and optional Qwen speech as supporting
    evidence. Names can be wrong even with vocabulary hints. Leave speech off
@@ -172,7 +172,18 @@ These follow-ups are separate from packaging and are still open.
 On an NVIDIA Docker host, build both GPU configurations from the ZIP, check
 CUDA readiness, process uncached voice and speech requests and verify recovery
 after restart. See [Linux checks](inference-server.md#linux-image-and-checks).
-For the next translation quality experiment use recommendation 1 above.
+
+## Post-packaging dialogue benchmark
+
+Tested the application from 4ff2f26 with local Gemma, the Phase 7 English
+ASS excerpt and two original scenes. See [reproduction and findings](dialogue-benchmark.md).
+Temperature and history changes alone did not reliably fix a missing listener.
+The experimental focused prompt improved coverage over off in repeated mapping
+comparisons. It still missed direct replies. No production behavior or saved
+settings changed in this milestone. The benchmark has independent reasoning
+settings, so avoid low comparisons while diagnosing live queue activity.
+All 546 Node tests passed. No deployment, push or release. Next step is
+recommendation 1 above.
 
 ## First milestone details
 

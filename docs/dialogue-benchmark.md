@@ -1,0 +1,191 @@
+# Gemma dialogue benchmark
+
+Use this local experiment to distinguish a bad speaker map from a translation
+that ignores a good map. It runs outside the queue. It never updates the
+library, deployment, prompts or saved settings.
+
+## What to compare
+
+* [Google's generation config](https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/generation_config.json)
+  specifies 1.0, 0.95 and 64. Treat that as a general baseline. Test reasoning
+  and temperature separately. The app already requests temperature zero for
+  speaker identification, regardless of translation temperature.
+* [LLM-Subtrans](https://github.com/machinewrapped/llm-subtrans/wiki) groups
+  batches into scenes and carries condensed context forward. Here, system
+  mode already includes nearby **source** text. Window mode additionally
+  passes translated history and can split at scene gaps. History can carry
+  both good terminology and a previous speaker's wrong register.
+* [VideoLingo](https://github.com/Huanshere/VideoLingo/blob/main/docs/pages/docs/tech.en-US.md)
+  separates meaning-based splitting, terminology, translation and refinement.
+  Our [scene review](scene-evaluation.md) introduced new mistakes. Check
+  specific constraints first. Test joining wrapped parts for understanding
+  while retaining original cue and line IDs for output.
+* [Voita et al.](https://aclanthology.org/P19-1116/) evaluate English–Russian
+  subtitle consistency with targeted challenges. [Research on dialogue
+  participants](https://aclanthology.org/2022.eamt-1.15/) separates speaker,
+  addressee and formality in English–Polish translation. These methods inform
+  the tests. They do not establish the best Gemma settings.
+
+## Run locally
+
+Use Node 24 and the existing PolyStrata Gemma 4 26B-A4B QAT UD-Q4_K_XL
+profile on loopback port 8780. Prefer an idle service. The server may retain
+prompts in its request monitor. Keep both the monitor and results private.
+From the repository root in PowerShell, start with the built-in original
+English dialogue (16 units, two scenes, three characters).
+
+```powershell
+node bench/dialogue.js mapping off low off low
+node bench/dialogue.js baseline off cool cold history
+$env:BENCH_MAPPING_OFF = '1'
+$env:BENCH_MASK = '1'
+node bench/dialogue.js cold rules recheck confirmed
+Remove-Item Env:BENCH_MASK, Env:BENCH_MAPPING_OFF
+node bench/dialogue.js mapping focused focused
+$env:BENCH_FOCUSED = '1'
+node bench/dialogue.js cold history candidate
+Remove-Item Env:BENCH_FOCUSED
+```
+
+For a private reproduction set `$env:BENCH_ASS` to the path of the UTF-8
+English ASS file or extracted dialogue lines from the [Phase 7 scene](scene-evaluation.md).
+The loader selects 12:06.35 through the last cue starting in minute 12 and
+checks the expected 15 cues, 21 units and focal Jinshi line. Use the same
+release and check timing and labels before interpreting results. Clear
+`Env:BENCH_ASS` afterwards. The reference translation is never supplied.
+
+The CLI checks the model ID and runs serially. It prints one JSON object per
+line. Redirect to a private file outside the repo for review. Each translation
+invocation freezes one real speaker map across all variants. Mapping defaults
+to low reasoning. Set `BENCH_MAPPING_OFF=1` for off. The separate `mapping`
+command repeats fresh maps, recording finish reasons, total tokens and timing.
+The mask removes only the focal listener after mapping to reproduce a known
+failure. The initial report always shows the original map. Repeating a name
+in the same command tests variation with identical inputs.
+
+The experimental `focused` map requires known speakers throughout. It asks
+only for direct listeners, supplies ASS style and marks gaps over three
+seconds. It uses reasoning off. `BENCH_FOCUSED=1` selects this mapper for
+translation trials. The separate `recheck` experiment asks about one missing
+listener at a time using nearby lines and requires a numbered supporting
+turn by that character. Both experiments are confined to the benchmark.
+They assume English dialogue. Neither validates whether a supporting turn
+was actually audible to the speaker.
+
+| Variant | Change |
+| --- | --- |
+| baseline | Temperature 1, reasoning low, system context, eight units, default prompt |
+| off | Baseline with reasoning off |
+| cool / cold | Off at temperature 0.2 / 0 |
+| history | Cold with window context and up to 12 translated units |
+| larger | Cold with batches of 12 |
+| rules | Cold with all directed pairs appended to the system prompt |
+| recheck | Cold with an experimental local question about missing listeners |
+| candidate | History with the same experimental recheck |
+| confirmed | Cold with the correct focal listener supplied by the evaluator, a diagnostic control only |
+
+All use top-p 0.95, top-k 64, 32K context and the real client, parser,
+speaker hints, correction and output pipeline. Temporary sidecars are deleted
+after the run. This bypasses queue scheduling, audio, language detection,
+context generation and the deployed season profile. Wall time includes any
+other queued requests.
+
+Read `listenersSeen` as [unit, expected ID, observed ID]. Check
+`falseAssignments` for single listeners attached to thoughts, groups and
+quotes. `changes` lists [unit, new ID, supporting unit]. Compare `drafts`
+(client responses before pipeline corrections) with `output` and inspect
+retries in `batches`. Each mark is [unit, expected feature, result].
+Word checks are limited to these fixtures. Review mixed or absent evidence
+manually. Also inspect agreement within a phrase, meaning, omissions,
+negative scope, ambiguity and naturalness even for matches. A correct
+pronoun alone cannot establish translation quality.
+
+## Local findings
+
+Measured on the [Windows profile](audio-analysis.md) with the application
+pipeline from 4ff2f26. The live queue shared PolyStrata's single serving slot,
+so elapsed times are unsuitable for speed comparisons. The backend initially
+had low reasoning and later reported off. No settings were written by the
+benchmark.
+
+### Isolating a missing listener
+
+The first real scene pass (low reasoning for mapping) recognized three of
+four labelled direct-address units, including Jinshi's reply. We **removed**
+the listener on that reply to isolate the Phase 7 failure. Baseline, off,
+cool, cold, history, larger and rules all used the formal form. Restoring
+Basen alone produced the intended informal reply. All eight retained
+masculine self-reference. Window history kept the repeated term consistent
+across batches in this comparison. Its interpretation still needs review.
+
+With a different frozen map (reasoning off), the same masked reply came
+out informal even at cold, while the rules variant made it formal again.
+This map missed both nearby formal-address units and assigned a listener
+to four thoughts. The recheck recovered the focal pair, but one other
+correct assignment cited an internal thought as evidence. Counting just
+the final word would hide both problems.
+
+On the two original scenes an off mapping response hit the generation
+limit and yielded just one of nine expected listeners. With that map,
+temperature 1, 0.2 and 0 and the history variant each missed four formal
+replies. Adding all rules to the prompt left two wrong. The recheck added
+six correct IDs and reduced the four errors to one. This includes manual
+review of a pronoun-free verb ending, now covered by the scorer. Supplying
+only the focal listener did nothing to resolve the reverse direction.
+
+### Repeatability of speaker mapping
+
+Two fresh passes per setting and fixture. Each cell reports both runs.
+The 11 thought units come from the labelled scene and were checked manually.
+The two original negative controls are a group and a quotation.
+
+| Mapper | Correct direct listeners, original /9 | Correct direct listeners, S03E12 /4 | False listeners on thoughts /11 |
+| --- | --- | --- | --- |
+| Standard, off | 1, 1 | 0, 0 | 0, 0 |
+| Standard, low | 9, 9 | 4, 3 | 11, 1 |
+| Focused, off | 7, 7 | 3, 3 | 0, 0 |
+
+All six original passes avoided the two negative controls. These are small,
+selected fixtures with known ASS speakers. A missing assignment is separate
+from an incorrect ID. A complete JSON response can still omit most listeners.
+The off results here were worse than the earlier independent scene pass.
+Temperature zero did not make the model perfectly repeatable.
+
+### Suggested trial settings
+
+For translation try **window, 12 history units, eight units per request,
+temperature 0, top-p 0.95, top-k 64, reasoning off**. Use the existing
+translation prompt. Keep context generation separate. This is a candidate
+for testing, with the strongest evidence for history improving consistency
+of a repeated term. There was no clear temperature winner for address.
+
+With a fresh focused map and no masking, cold, history and candidate each
+passed five feature checks on S03E12. History kept the same term across
+three occurrences. A reply about rarely needing it still sounded unnatural.
+On the original scenes each passed 15 of 16 checks. The superior's reply
+remained formal, even after the targeted retry. These checks do not measure
+overall fluency, courtship subtext or full-episode accuracy. Focused mapping
+is experimental and cannot be enabled in the deployed app by changing
+translation settings alone.
+
+### Pipeline finding and priorities
+
+The Ubuntu job logged `speakers-fallback` with `No usable speaker map returned`.
+The observed error does not identify why the reply was unusable. In the
+current code, `mapSpeakers` accumulates results across batches locally and
+returns only after the last one succeeds. A parsing exception can therefore
+discard every successful batch. The worker falls back to existing labels and
+voice matches, which supply no listeners. The directed rule and address check
+then cannot activate. This is distinct from a cancelled job or an unavailable
+backend.
+
+1. Keep completed batches. For an unusable response, retry a smaller range,
+   retain partial evidence and report any remaining gaps. Test malformed,
+   truncated and sparse responses, cancellation and offline recovery.
+2. Compare focused mapping with the existing mapper on unseen episodes.
+   Reassemble wrapped cues for listener detection where they form a single
+   turn. Preserve separate speakers in multi-person cues. Give the model
+   scene boundaries and style as hints. Italics alone do not prove a thought.
+3. Keep low reasoning out of automatic retries until false assignments and
+   timeouts are measured. A small targeted retry can still cite bad evidence.
+   Review false positives alongside improvements before enabling it.
