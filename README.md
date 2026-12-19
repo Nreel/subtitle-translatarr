@@ -10,6 +10,7 @@ video file.
 It includes a [tested PolyStrata configuration on a 16 GB RTX 5070 Ti](docs/audio-analysis.md#tested-hardware-and-models),
 how to leave GPU memory for voice analysis, and results from Russian subtitle tests.
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
+[Japanese speech recognition](docs/inference-server.md#japanese-transcription-preview) is available for API testing only. Queue integration is planned.
 Repeat translations [reuse saved speaker timings](docs/audio-analysis.md#saved-voice-timings), even when the audio service is offline.
 
 ## What it does

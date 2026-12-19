@@ -16,6 +16,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from engine import Engine
+from speech import Speech, MODEL, REVISION, parse_options
 from tasks import Tasks, Problem, MAX_UPLOAD, MAX_RESULTS, TTL, log
 
 ROOT = Path(__file__).resolve().parent
@@ -140,13 +141,22 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     body = encode(task.view())
                     if task.result:
-                        body = body[:-1] + b',"turns":' + task.result + b'}'
+                        field = b',"segments":' if task.operation == "transcribe" else b',"turns":'
+                        body = body[:-1] + field + task.result + b'}'
             return self.reply(200, body)
         raise Problem(404, "unknown_route")
 
     def capabilities(self):
         engine = self.server.jobs.engine
-        return dict(version=1, operations=["diarize"], model="Community-1",
+        speech = self.server.jobs.speech
+        operations = ["diarize"]
+        info = None
+        if speech:
+            info = dict(model=MODEL, revision=speech.revision, language="ja",
+                        loaded=speech.model is not None, error=speech.error or engine.error)
+            if not info["error"]:
+                operations.append("transcribe")
+        return dict(version=1, operations=operations, speech=info, model="Community-1",
                     engine=engine.version, device=engine.device, error=engine.error,
                     loaded=engine.error is None, memory=engine.memory(),
                     uploadBytes=MAX_UPLOAD, retentionSeconds=TTL, maxResults=MAX_RESULTS)
@@ -157,7 +167,18 @@ class Handler(BaseHTTPRequestHandler):
         label = self.headers.get("X-Episode", "Subtitle request" if legacy else key)
         if not re.fullmatch(KEY, key) or not re.fullmatch(r"[ -~]{1,100}", label):
             raise Problem(400, "invalid_task")
-        if self.headers.get("X-Operation", "diarize") != "diarize":
+        operation = self.headers.get("X-Operation", "diarize")
+        offset = 0
+        if operation == "transcribe" and not legacy and jobs.speech:
+            if jobs.speech.error:
+                raise Problem(503, jobs.speech.error)
+            if self.headers.get("X-ASR-Revision") != jobs.speech.revision:
+                raise Problem(409, "revision_mismatch")
+            size = self.headers.get("X-Options-Bytes", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,5}", size) or int(size) > 131072:
+                raise Problem(400, "invalid_options")
+            offset = int(size)
+        elif operation != "diarize":
             raise Problem(422, "unsupported_capability")
         if not jobs.upload.acquire(False):
             raise Problem(503 if legacy else 409, "busy")
@@ -166,7 +187,11 @@ class Handler(BaseHTTPRequestHandler):
                 if jobs.active and (legacy or key not in jobs.records):
                     raise Problem(503 if legacy else 409, "busy")
             data = self.read_body(MAX_UPLOAD)
-            task = jobs.submit(key, label, data, legacy)
+            try:
+                options = parse_options(data[:offset]) if offset else None
+            except (ValueError, RecursionError):
+                raise Problem(400, "invalid_options") from None
+            task = jobs.submit(key, label, data, legacy, options, offset)
         finally:
             jobs.upload.release()
         if not legacy:
@@ -245,6 +270,8 @@ def main(base=ROOT):
     parser.add_argument("--port", type=int, default=5761)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--model", type=Path, default=base / "model")
+    parser.add_argument("--asr-model", type=Path)
+    parser.add_argument("--asr-revision", default=REVISION)
     parser.add_argument("--config", type=Path, default=base)
     args = parser.parse_args()
     args.config.mkdir(parents=True, exist_ok=True)
@@ -272,6 +299,8 @@ def main(base=ROOT):
     try:
         log.info("Loading Community-1 on %s", args.device)
         server.jobs.engine = Engine(args.model, args.device)
+        if args.asr_model:
+            server.jobs.speech = Speech(args.asr_model, args.device, args.asr_revision)
         if server.jobs.engine.error:
             log.warning("Analysis unavailable (%s). See Models in the dashboard.", server.jobs.engine.error)
         log.info("Listening on http://%s:%d (%s). Dashboard password in admin.token or environment.",

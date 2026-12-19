@@ -2,6 +2,8 @@
 !Dockerfile
 !server.py
 !engine.py
+!speech.py
+!requirements-asr.txt
 !tasks.py
 !ui.css
 !index.html

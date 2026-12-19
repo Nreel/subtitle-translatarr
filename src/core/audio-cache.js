@@ -16,27 +16,31 @@ class AudioCache {
     this.budget = budget;
   }
 
-  async key(video, index, url) {
+  async key(video, index, url, revision = this.revision) {
     const stat = await fs.stat(video, { bigint: true });
     if (!stat.isFile() || !stat.size || !stat.mtimeNs) return null;
     // Bump the schema when changing FLAC extraction or the timeline contract.
-    const version = digest([1, 'mono-16k-async-first-pts-0', index, url, this.revision,
+    const version = digest([1, 'mono-16k-async-first-pts-0', index, url, revision,
       ...[stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String)]);
     return digest(video) + '-' + version + '.json';
   }
 
-  async read(key) {
+  async read(key, field = 'turns') {
     const file = path.join(this.dir, key);
     const stat = await fs.lstat(file);
     if (!stat.isFile() || stat.size > MAX_BYTES || Date.now() - stat.mtimeMs > TTL) return null;
-    const { turns, checksum } = JSON.parse(await fs.readFile(file, 'utf8'));
-    return checksum === digest([key, turns]) ? turns : null;
+    const { [field]: rows, checksum } = JSON.parse(await fs.readFile(file, 'utf8'));
+    return checksum === digest([key, rows]) ? rows : null;
   }
 
   async write(key, turns, signal) {
     // Only persist anonymous intervals, even if the service supplies extra fields.
     const rows = turns.map(({ start, end, speaker }) => ({ start, end, speaker }));
-    const data = JSON.stringify({ turns: rows, checksum: digest([key, rows]) });
+    return this.store(key, rows, signal);
+  }
+
+  async store(key, rows, signal, field = 'turns') {
+    const data = JSON.stringify({ [field]: rows, checksum: digest([key, rows]) });
     if (Buffer.byteLength(data) > MAX_BYTES) return;
     await fs.mkdir(this.dir, { recursive: true });
     const temp = path.join(this.dir, randomUUID() + '.tmp');

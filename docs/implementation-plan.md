@@ -44,10 +44,33 @@ before editing. This is a development record. Only checked items are complete.
   All 12 companion tests and 21 backend tests passed. No deployment or changes
   to installed files. This is a manual diagnostic only. No live outage,
   hard crash, restart recovery, automatic reservation or ASR tested.
-- [ ] 4. **Next task** — Add Qwen3-ASR-1.7B and cache Japanese speech. Compare cold and warm
-  times, peak memory, proper names, missing lines and timestamp drift.
-  Test optional forced alignment only if cue matching needs it.
-- [ ] 5. Add opt-in Japanese audio plus subtitle translation, visible source
+- [x] 4. [Qwen3-ASR-1.7B preview](inference-server.md#japanese-transcription-preview)
+  on top of 7996432. Optional authenticated transcribe task, bounded Japanese
+  vocabulary and cue windows, serialized execution and idle release.
+  Node transcribe in src/core/transcription.js shares FLAC extraction and
+  cache limits with voice grouping. Separate transcript keys include timing
+  windows and vocabulary. Retiming requires fresh ASR in this first version.
+  529 Node tests and 15 companion tests passed. Windows CUDA, Python 3.12,
+  qwen-asr 0.0.6 and the documented snapshot on RTX 5070 Ti with Community-1
+  resident and idle Gemma temporarily in standby. S03E12 65-second excerpt,
+  15 English ASS windows from 12:06.35 to 13:00.06. Direct ASR with three name
+  hints took 15.98 s cold and 6.64 s warm. Warm without hints took 6.42 s.
+  Peak PyTorch allocation 4522 MiB cold and 3983 MiB warm, 4562 MiB peak
+  reserved in this process. Separate Node → companion cold task took 33 s
+  on final run. Verified fresh Node process reused all 15 results offline.
+  Restored original Gemma profile. No permanent install, deployment or release.
+  No CPU ASR, Linux runtime or full-episode test.
+  All 15 windows had text. Hints improved exact spellings from 0/3 to 1/3
+  (one Basen mention). Jinshi and the second Basen mention were still wrong.
+  The exchange uses a term for tactics or negotiation with romantic subtext.
+  Some words about pain and the final aside were misrecognized. Compare
+  sources in Phase 5. No Russian output generated in this test.
+  Times are supplied, so no cumulative ASR clock drift can be measured.
+  Comparing visible outer speech edges to cue boundaries, median absolute
+  differences were about 140 ms at starts and 350 ms at ends (14 each,
+  excluding one continuous internal cut). No missing cue justified another
+  alignment model yet. Revisit on overlaps, long lines and poor timings.
+- [ ] 5. **Next task** — Add opt-in Japanese audio plus subtitle translation, visible source
   evidence and per-stage retry. Test subtitle-only regression, missing audio,
   conflicting source languages, overlaps, songs, signs and ASS round trips.
 - [ ] 6. Add automatic grouping. Test one episode, two compatible episodes,

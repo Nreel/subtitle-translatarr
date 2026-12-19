@@ -1,4 +1,5 @@
 model/
+qwen-asr/
 .venv/
 __pycache__/
 *.token

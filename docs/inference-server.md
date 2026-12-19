@@ -3,7 +3,8 @@
 This optional Python companion runs pyannote Community-1 and serves a browser dashboard
 on the same port. It groups voices. The Node application still owns media, subtitle
 timings, character matching, translation and the durable queue. PolyStrata stays
-under your control. There is no transcription or automatic model switching in this build.
+under your control. [Japanese transcription](#japanese-transcription-preview) is an optional API preview.
+Automatic translation from speech and automatic PolyStrata switching are still planned.
 
 ## Windows setup and upgrades
 
@@ -49,6 +50,63 @@ Do not expose the Python server to the public internet.
   **Activity** keeps the last 60 transitions in memory. **Settings** controls
   browser refresh and explains limits. Change model location, device and port
   at startup. The dashboard cannot restart engines or change credentials.
+
+## Japanese transcription preview
+
+This checkout can transcribe Japanese audio within supplied time windows.
+The normal queue does not yet request this operation. The dashboard displays
+its live progress. Use the capabilities API to check the speech model.
+
+For Windows, use a separate Python 3.12 environment with the same PyTorch
+and Community-1 setup as in the [audio guide](audio-analysis.md). From the
+companion directory install the optional packages and download the pinned
+[Qwen3-ASR-1.7B weights](https://huggingface.co/Qwen/Qwen3-ASR-1.7B).
+Set a private service.token before testing. Use a separate port if needed.
+
+~~~powershell
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-asr.txt
+hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir .\qwen-asr
+.\start.ps1 -Device cuda -AsrModel .\qwen-asr -Port 15761
+~~~
+
+Omit -AsrModel to disable. For experimental Docker builds add
+`--build-arg WITH_ASR=1`, mount the weights read-only at /qwen and
+append `--asr-model /qwen` to the image command. This path needs Linux testing.
+
+Community-1 must be ready. Qwen loads on demand. On CUDA it requires at least
+6 GiB free before loading, a conservative check for the tested setup.
+Free memory first and prevent competing inference. The companion never
+unloads an external LLM. It releases Qwen after 60 idle seconds or before
+another voice grouping job. Cancellation takes effect between windows.
+Loading and a single window can take time.
+
+For POST /v1/tasks use X-Operation transcribe and X-ASR-Revision matching
+the speech revision from GET /v1/capabilities. Prefix the FLAC bytes with
+UTF-8 JSON and supply its byte length in X-Options-Bytes (maximum 131072).
+The total upload limit still applies. Example prefix:
+
+~~~json
+{"language":"ja","windows":[[100,1900],[2000,4300]],"vocabulary":["馬閃","壬氏"]}
+~~~
+
+Supply 1–5000 ordered windows in integer milliseconds, up to 30 seconds each
+and four hours combined. Supply up to 64 printable terms of 1–64 characters,
+at most 2048 UTF-8 bytes joined by Japanese commas. Use an empty array for
+no hints. Only send terms appropriate to the audio service. The result has
+one segments entry per window with start, end and text. Times copy the
+input. Each clip includes up to 120 ms of audio on either side. Words may
+cross cuts. Empty text indicates missing evidence. Never infer identity
+from spelling alone.
+
+Node callers can use transcribe in src/core/transcription.js. The audio cache
+now also holds private Japanese dialogue when this function is used. Keep
+the data directory private. Entries share the speaker cache limits and
+per-file removal, with separate keys for media, stream, extraction, endpoint,
+model revision, language, exact windows and term list. Changing address rules
+alone preserves reuse. Changing timings requires new recognition. For other
+weights set --asr-revision on the Python command and pass the same revision
+to Node. This is an operator declaration. The server does not hash weights.
+Clear old results when replacing a model in place.
 
 ## Companion HTTP API
 

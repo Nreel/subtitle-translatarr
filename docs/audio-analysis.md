@@ -105,7 +105,7 @@ Use your own folder and PC address throughout this guide.
 ```powershell
 $audioDir = 'E:\Personal\AI\pyannote-audio'
 New-Item -ItemType Directory -Force -Path $audioDir
-$files = 'server.py','tasks.py','engine.py','ui.css','ui.js','index.html','requirements.txt','start.ps1'
+$files = 'server.py','tasks.py','engine.py','speech.py','requirements-asr.txt','ui.css','ui.js','index.html','requirements.txt','start.ps1'
 foreach ($file in $files) {
   Copy-Item -LiteralPath ".\inference-server\$file" -Destination $audioDir
 }

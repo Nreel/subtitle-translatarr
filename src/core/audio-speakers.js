@@ -81,20 +81,15 @@ async function analyzeAudio({ file: episode, track, stream, tools, events, signa
   signal.throwIfAborted();
   if (!health.ok) throw Object.assign(new Error(health.error), { audioOffline: true });
   const endpoint = new URL('/diarize', url);
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-voices-'));
-  try {
-    const file = path.join(dir, 'dialogue.flac');
-    progress('Extracting audio for speaker identification');
-    await execFile(tools.ffmpeg, ['-nostdin', '-v', 'error', '-i', track.videoPath,
-      '-map', '0:' + stream.index, '-af', 'aresample=16000:async=1:first_pts=0',
-      '-ac', '1', '-ar', '16000', '-c:a', 'flac', file], { signal, timeout: 600000 });
+  progress('Extracting audio for speaker identification');
+  return withAudio(track.videoPath, stream.index, tools, signal, async body => {
     progress('Grouping voices with pyannote');
     const headers = token ? { Authorization: 'Bearer ' + token } : {};
     if (Number.isInteger(episode?.seasonNumber) && Number.isInteger(episode?.episodeNumber)) {
       headers['X-Episode'] = 'S' + String(episode.seasonNumber).padStart(2, '0') +
         'E' + String(episode.episodeNumber).padStart(2, '0');
     }
-    const body = await openAsBlob(file, { type: 'audio/flac' });
+
     const response = await fetch(endpoint, {
       method: 'POST', body, redirect: 'error',
       headers,
@@ -132,9 +127,21 @@ async function analyzeAudio({ file: episode, track, stream, tools, events, signa
     }
     signal.throwIfAborted();
     return voices;
+  });
+}
+
+async function withAudio(video, index, tools, signal, use) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-voices-'));
+  try {
+    const file = path.join(dir, 'dialogue.flac');
+
+    await execFile(tools.ffmpeg, ['-nostdin', '-v', 'error', '-i', video,
+      '-map', '0:' + index, '-af', 'aresample=16000:async=1:first_pts=0',
+      '-ac', '1', '-ar', '16000', '-c:a', 'flac', file], { signal, timeout: 600000 });
+    return await use(await openAsBlob(file, { type: 'audio/flac' }));
   } finally {
     await fs.rm(dir, { force: true, recursive: true });
   }
 }
 
-module.exports = { alignVoices, analyzeAudio, probeAudio };
+module.exports = { alignVoices, analyzeAudio, probeAudio, withAudio };

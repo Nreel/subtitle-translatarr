@@ -161,6 +161,50 @@ class Contract(unittest.TestCase):
         self.call("/admin/logout", "POST", headers=session)
         self.call("/admin/status", headers=session, status=401)
 
+    def test_speech(self):
+        from types import SimpleNamespace
+        options = dict(language="ja", windows=[[100, 900]], vocabulary=["名前"])
+        raw = json.dumps(options).encode()
+        headers = {**TASK, "X-Operation":"transcribe", "X-Options-Bytes":str(len(raw)),
+                   "X-ASR-Revision":"example"}
+        self.call("/v1/tasks", "POST", raw+b"audio", headers, 422)
+        def run(data, opts, hook):
+            self.assertEqual(data, b"audio")
+            self.assertEqual(opts, options)
+            hook("transcribing", completed=1, total=1)
+            return [dict(start=100, end=900, text="日本語")]
+        self.server.jobs.speech = SimpleNamespace(model=None, error=None, revision="example", run=run)
+        self.assertIn("transcribe", self.call("/v1/capabilities")["operations"])
+        self.call("/diarize", "POST", raw+b"audio", headers, 422)
+        self.call("/v1/tasks", "POST", raw+b"audio", {**headers, "X-ASR-Revision":"old"}, 409)
+        self.call("/v1/tasks", "POST", raw.replace(b"ja", b"en")+b"audio", headers, 400)
+        self.call("/v1/tasks", "POST", raw+b"audio", headers, (200,202))
+        result = self.wait()
+        self.assertEqual(result["segments"][0]["text"], "日本語")
+        self.assertNotIn("turns", result)
+        self.call("/v1/tasks", "POST", raw+b"audio", headers)
+        self.call("/v1/tasks", "POST", raw+b"audio", TASK, 409)
+        self.call("/v1/tasks", "POST", raw.replace(b"900", b"901")+b"audio", headers, 409)
+
+    def test_idle_speech_release(self):
+        from unittest.mock import Mock
+        jobs = self.server.jobs
+        with jobs.lock:
+            jobs.speech = Mock()
+            jobs.last_speech = time.monotonic()
+            jobs.prune()
+            jobs.speech.unload.assert_not_called()
+            jobs.last_speech -= 61
+            jobs.prune()
+            jobs.speech.unload.assert_called_once()
+            jobs.speech = None
+
+    def test_windows(self):
+        from speech import parse_options
+        for windows in [[], [[False, 4]], [[4, 3]], [[0, 30001]], [[1, 5],[0, 7]], [[0, 1]]*5001]:
+            with self.assertRaises(ValueError):
+                parse_options(json.dumps(dict(windows=windows, language="ja", vocabulary=[])).encode())
+
     def test_credentials(self):
         with self.assertRaises(ValueError):
             Server(("0.0.0.0", 0), self.engine, "", "admin")

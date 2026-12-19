@@ -30,6 +30,7 @@ class Task:
     label: str
     legacy: bool
     digest: bytes = b""
+    operation: str = "diarize"
     started: float = field(default_factory=time.monotonic)
     finished: float = 0
     state: str = "running"
@@ -40,17 +41,20 @@ class Task:
     last_log: float = 0
 
     def view(self):
-        return dict(id=self.id, label=self.label, state=self.state, stage=self.stage,
+        return dict(operation=self.operation, id=self.id, label=self.label, state=self.state, stage=self.stage,
                     percent=self.percent, elapsed=int((self.finished or time.monotonic()) - self.started),
                     error=self.error)
 
 
 class Tasks:
-    stages = {"segmentation": "Detecting speech", "speaker_counting": "Counting speakers",
+    stages = {"loading_asr": "Loading Japanese speech model", "transcribing": "Transcribing Japanese",
+              "segmentation": "Detecting speech", "speaker_counting": "Counting speakers",
               "embeddings": "Comparing voices", "discrete_diarization": "Finalizing timeline"}
 
     def __init__(self, engine):
         self.engine = engine
+        self.speech = None
+        self.last_speech = 0
         self.lock = threading.RLock()
         self.active = None
         self.records = {}
@@ -58,6 +62,11 @@ class Tasks:
         self.upload = threading.Lock()
 
     def prune(self):
+        if (not self.active and self.speech and self.speech.model is not None
+                and time.monotonic() - self.last_speech >= 60):
+            self.speech.unload()
+            self.engine.release()
+            log.info("Released idle Japanese speech model")
         for key, task in list(self.records.items()):
             if task.finished and time.monotonic() - task.finished >= TTL:
                 del self.records[key]
@@ -89,8 +98,11 @@ class Tasks:
                 task.last_log = time.monotonic()
             task.stage, task.percent = stage, percent
 
-    def submit(self, key, label, data, legacy):
-        digest = hashlib.sha256(data).digest()
+    def submit(self, key, label, data, legacy, options=None, offset=0):
+        operation = "transcribe" if options else "diarize"
+        fingerprint = hashlib.sha256(f"{operation}:{offset}:".encode())
+        fingerprint.update(data)
+        digest = fingerprint.digest()
         with self.lock:
             self.prune()
             existing = self.records.get(key)
@@ -102,12 +114,12 @@ class Tasks:
                 raise Problem(503 if legacy else 409, "busy")
             if self.engine.error:
                 raise Problem(503, self.engine.error)
-            task = Task(key, label, legacy, digest)
+            task = Task(key, label, legacy, digest, operation)
             self.records[key] = self.active = task
             self.update(task, "Reading audio")
         if not legacy:
             try:
-                threading.Thread(target=self.execute, args=(task, data), daemon=False).start()
+                threading.Thread(target=self.execute, args=(task, data, None, options, offset), daemon=False).start()
             except RuntimeError:
                 self.finish(task, "failed", "worker_unavailable")
         return task
@@ -118,6 +130,8 @@ class Tasks:
                 state, error, result = "cancelled", None, None
             task.state, task.error, task.result = state, error, result
             task.finished = time.monotonic()
+            if task.operation == "transcribe":
+                self.last_speech = task.finished if state == "finished" else 0
             self.update(task, error or state.capitalize())
             self.active = None
             if task.legacy:
@@ -125,7 +139,7 @@ class Tasks:
             while len(self.records) > MAX_RESULTS:
                 del self.records[next(iter(self.records))]
 
-    def execute(self, task, data, heartbeat=None):
+    def execute(self, task, data, heartbeat=None, options=None, offset=0):
         def hook(step_name, *args, completed=None, total=None, **kwargs):
             with self.lock:
                 if task.state == "cancelling":
@@ -138,10 +152,16 @@ class Tasks:
 
         state, error, result = "failed", None, None
         try:
-            samples = self.engine.decode(data)
+            if not options and self.speech and self.speech.model is not None:
+                self.speech.unload()
+                self.engine.release()
+            samples = self.engine.decode(data[offset:])
             del data
-            hook("segmentation")
-            turns = self.engine.run(samples, hook)
+            if options:
+                turns = self.speech.run(samples, options, hook)
+            else:
+                hook("segmentation")
+                turns = self.engine.run(samples, hook)
             result = json.dumps(turns, allow_nan=False).encode()
             if len(turns) > 50000 or len(result) > 4_990_000:
                 result, error = None, "result_too_large"
