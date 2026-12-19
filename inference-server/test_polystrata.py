@@ -1,5 +1,8 @@
 """Offline safety checks for the opt-in local PolyStrata exercise."""
 import unittest
+import tempfile
+from pathlib import Path
+from standby import Standby
 from unittest.mock import Mock, patch
 
 from check_polystrata import Busy, CheckError, PolyStrata, SimulatedFailure
@@ -69,3 +72,42 @@ class SwitchingTest(unittest.TestCase):
         with self.assertRaisesRegex(CheckError, "woke"):
             self.client.exercise(self.probe, self.memory)
         self.assertEqual(self.posts, ["unload?wait=0"])
+
+    def test_reservation_recovery_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def controller():
+                manager = Standby(Path(directory), 1234, "original")
+                manager.client.request = self.request
+                return manager
+            manager = controller()
+            manager.reserve()
+            self.assertTrue(manager.file.exists())
+            manager.check(force=True)
+            self.state["started"] += 1
+            with self.assertRaises(CheckError):
+                controller().recover()
+            self.assertTrue(manager.file.exists())
+            self.state["started"] -= 1
+            controller().recover()
+            self.assertFalse(manager.file.exists())
+            self.assertEqual(self.posts, ["unload?wait=0", "load"])
+
+    def test_managed_busy_sleeping_and_external_wake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            m = Standby(Path(directory), 1234, "original")
+            m.client.request = self.request
+            self.state["activity"]["in_flight"] = 1
+            with self.assertRaises(Busy):
+                m.reserve()
+            self.state["activity"]["in_flight"] = 0
+            self.state["loaded"] = False
+            m.reserve()
+            m.release()
+            self.assertEqual(self.posts, [])
+            self.state["loaded"] = True
+            m.reserve()
+            self.state["loaded"] = True
+            with self.assertRaises(Busy):
+                m.check(force=True)
+            m.release()
+            self.assertEqual(self.posts, ["unload?wait=0"])

@@ -4,6 +4,39 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mapSpeakers, speakerHints, speakerKey } = require('../src/core/speakers');
 
+test('malformed speaker ranges retry locally, keeping successful batches and reporting gaps', async () => {
+  const options = { characters: [{ source: 'Aya' }, { source: 'Ken' }],
+    units: Array.from({ length: 50 }, (_, i) => ({ eventIndex: i, speaker: 'Aya', text: 'You?' })),
+    progress() {}, signal: new AbortController().signal };
+  let calls = 0;
+  const gaps = [];
+  const client = { async identifySpeakers() {
+    calls++;
+    if ([2, 4].includes(calls)) throw Object.assign(Error('invalid'), { speakerBatch: true });
+    const n = ({ 1: 1, 3: 25, 5: 49 })[calls];
+    return [{ n, to: 'C2', evidence: [n] }];
+  } };
+  const rows = await mapSpeakers({ ...options, client, onGap: (...range) => gaps.push(range) });
+  assert.deepEqual(Object.keys(rows), ['0', '24', '48']);
+  assert.deepEqual(gaps, [[37, 48]]);
+  const offline = { identifySpeakers: async () => { throw Error('offline'); } };
+  await assert.rejects(mapSpeakers({ ...options, client: offline }), /offline/);
+  await assert.rejects(mapSpeakers({ ...options, client, signal: AbortSignal.abort() }), /cancel/);
+});
+
+test('focused listener pass keeps known labels, shares wrapped addresses and avoids groups', async () => {
+  const units = ['Your case', 'you must face', 'Both of you'].map((text, i) => ({
+    text, speaker: 'Aya', eventIndex: i === 2 ? 1 : 0,
+  }));
+  const rows = await mapSpeakers({ units, characters: [{ source: 'Aya' }, { source: 'Ken' }],
+    events: [{ start: 0, end: 1000 }, { start: 5000000, end: 6000000 }], focusListeners: true,
+    client: { identifySpeakers: async ({ focused, lines }) => {
+      assert.ok(focused && lines[2].newScene);
+      return [1, 3].map(n => ({ n, to: 'C2', evidence: [n] }));
+    } }, signal: new AbortController().signal, progress() {} });
+  assert.deepEqual(rows, { 0: { to: 'C2' }, 1: { to: 'C2' } });
+});
+
 test('mapping rejects contradictions, unknown IDs, duplicates and missing evidence', async () => {
   const characters = [{ source: 'Aya' }, { source: 'Ken' }];
   const units = Array.from({ length: 6 }, (_, i) => ({ eventIndex: i, text: 'Hello', speaker: i ? '' : 'Aya' }));

@@ -186,6 +186,34 @@ class Contract(unittest.TestCase):
         self.call("/v1/tasks", "POST", raw+b"audio", TASK, 409)
         self.call("/v1/tasks", "POST", raw.replace(b"900", b"901")+b"audio", headers, 409)
 
+    def test_managed_speech_group_ownership_release_and_expiry(self):
+        from unittest.mock import Mock
+        jobs = self.server.jobs
+        jobs.standby = Mock(state="Ready")
+        jobs.speech = Mock(model=None, error=None, revision="test")
+        jobs.speech.name = "Qwen3-ASR-1.7B"
+        jobs.speech.run.return_value = [dict(start=0, end=900, text="日本語")]
+        raw = json.dumps(dict(language="ja", windows=[[0, 900]], vocabulary=[])).encode()
+        headers = {**TASK, "X-Operation":"transcribe", "X-Options-Bytes":str(len(raw)),
+                   "X-ASR-Revision":"test", "X-Speech-Group":"batch"}
+        for key in ("a", "b"):
+            self.call("/v1/tasks", "POST", raw+b"audio", {**headers, "X-Task-Id":key}, (200, 202))
+            self.assertEqual(self.wait(key)["state"], "finished")
+            self.call("/v1/groups/other", "DELETE", status=409)
+            self.call("/diarize", "POST", b"input", status=503)
+        jobs.standby.reserve.assert_called_once()
+        jobs.standby.release.assert_not_called()
+        self.call("/v1/groups/batch", "DELETE")
+        jobs.standby.release.assert_called_once()
+        self.call("/v1/groups/batch", "DELETE")
+        jobs.standby.release.assert_called_once()
+        with jobs.lock:
+            jobs.group = "expired"
+            jobs.last_speech -= 61
+            jobs.prune()
+            self.assertFalse(jobs.group)
+            self.assertEqual(jobs.standby.release.call_count, 2)
+
     def test_idle_speech_release(self):
         from unittest.mock import Mock
         jobs = self.server.jobs

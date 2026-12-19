@@ -4,6 +4,9 @@ const put = (id, text) => { el(id).textContent = text; };
 const show = (id, visible) => { el(id).hidden = !visible; };
 let csrf, active, timer, generation = 0;
 const advice = {
+  polystrata_busy: 'PolyStrata is busy. Retry when other requests finish.',
+  polystrata_unavailable: 'Check the local PolyStrata port and model name.',
+  restore_pending: 'Check PolyStrata and restart the companion to retry recovery.',
   missing_model: 'Install Community-1 in the model folder and restart.',
   missing_runtime: 'Install the Python audio packages and restart.',
   model_load_failed: 'Check the model files and Python versions, then restart.',
@@ -44,6 +47,10 @@ function activity(id, rows) {
 
 function render(data) {
   const {service:s, history} = data;
+  put('speech-model', s.speech?.model || 'Speech recognition');
+  put('speech', !s.speech ? 'Not configured' : s.speech.error ? advice[s.speech.error] || 'Unavailable'
+    : s.speech.loaded ? 'Loaded' : 'Ready to load on request');
+  put('switching', s.switching || 'Automatic switching off');
   csrf = data.csrf;
   active = data.active;
   put('online', s.loaded ? '● Online' : 'Model unavailable');

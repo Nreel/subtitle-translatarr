@@ -1,12 +1,58 @@
 # Inference Server
 
-Run the optional voice identification service on a trusted machine. Use
-one installation method below. No Node installation, media share or PolyStrata
-access is needed. The archive excludes weights and credentials.
+This is the audio companion for Subtitle Translator. Install it once on the
+machine that will process audio. Your library stays on the subtitle server.
+
+## Already installed? Start here
+
+1. Start your translation backend. For the shared GPU setup, start your usual
+   Gemma profile in PolyStrata. Leave it running.
+2. On Windows open PowerShell in the folder containing `start.ps1`. Run
+   **one** [launch command](#choose-one-launch-command). On a PC with a
+   preconfigured **Start GPU.cmd**, double-click that instead. On Linux run
+   `docker compose up -d` with the same Compose files you installed.
+3. Wait for **Listening**. Open the address printed in the window. Sign in
+   with the contents of `admin.token`. Check **Models**. A speech model that
+   says **Ready to load on request** is normal.
+4. Leave the service running. The subtitle app starts work automatically
+   when the relevant audio option is enabled and an episode is queued.
+5. To stop, press Ctrl+C once in the service window and wait for **Service
+   stopped**. For a background Windows instance create an empty
+   `stop.request` file in the configuration folder. A configured **Stop.cmd**
+   does this for you. Wait for the active job and GPU recovery to finish.
+
+## First installation
+
+| What you want | What to install |
+| --- | --- |
+| Translate existing subtitles only | An OpenAI-compatible translation backend. Skip this companion. |
+| Identify recurring voices | Community-1 and the companion |
+| Also use Japanese speech for meaning | Add Qwen3-ASR and its Python packages |
+| Share the GPU with Gemma automatically | Add the local PolyStrata options below |
+
+Community-1 is required by this companion even when the voice option in the
+subtitle app is off. No alignment model, media share or Node install is
+needed here. The ZIP excludes models and passwords.
+
+Extract the ZIP into a private folder or use the repository's
+`inference-server` directory. Open a terminal there. Confirm you see
+`server.py`, `standby.py`, `tasks.py` and `start.ps1`. Keep all files together.
+On Windows install [PowerShell 7](https://github.com/PowerShell/PowerShell/releases),
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and the
+[Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli).
+Verify with `uv --version` and `hf --help`. For NVIDIA check `nvidia-smi`.
+
+### Download the models once
 
 Accept the [Community-1 terms](https://huggingface.co/pyannote/speaker-diarization-community-1)
-and install the Hugging Face CLI. Run `hf auth login` on the download machine.
-From this directory run `hf download pyannote/speaker-diarization-community-1 --local-dir model`.
+in the browser with the account you will use to download the model. Create
+a read token with access to that repository and enter it when prompted.
+
+~~~sh
+hf auth login
+hf download pyannote/speaker-diarization-community-1 --local-dir model
+~~~
+
 Check for `model/config.yaml`. For optional Japanese transcription also run
 
 ~~~sh
@@ -25,15 +71,47 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 if (!(Test-Path service.token)) {
   [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) | Set-Content -Encoding ascii service.token
 }
-.\start.ps1 -Device cuda
+uv pip check --python .venv\Scripts\python.exe
 ~~~
 
-For Japanese transcription, stop with Ctrl+C when idle, then run
+For Japanese transcription also install
 
 ~~~powershell
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-asr.txt
-.\start.ps1 -Device cuda -AsrModel .\qwen-asr
 ~~~
+
+### Choose one launch command
+
+Use the first command for a quick local voice test. If the subtitle app
+is on another computer, use the PC's actual private IPv4 address from
+`ipconfig` in place of the example. Allow TCP 5761 only from trusted devices.
+
+~~~powershell
+# Voices only, local PC
+.\start.ps1 -Device cpu
+
+# Voices only, accessible to Ubuntu
+.\start.ps1 -Listen 192.168.1.50 -Device cuda
+
+# Voices and Japanese speech, sufficient dedicated GPU memory
+.\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr
+
+# Voices and Japanese speech, sharing one GPU with local PolyStrata
+.\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr -PolyStrataModel gemma-4-26b-a4b-qat-ud-q4_k_xl -PolyStrataPort 8780
+~~~
+
+The last command temporarily unloads an idle translation model for automatic
+speech recognition. It restores a previously loaded model afterwards.
+Check the exact local model ID and port with
+`(Invoke-RestMethod http://127.0.0.1:8780/v1/status).model`.
+Use the same PC for both services and reserve this endpoint for the subtitle
+app. A separate chat client can wake Gemma during speech recognition.
+If needed set `POLYSTRATA_API_KEY` privately for this process. Without
+`-PolyStrataModel` the companion leaves your translation backend alone.
+
+If your voice weights already exist elsewhere, append
+`-Model 'E:\path\to\model'` to any command. Use `-Port` for the audio
+service port. It is separate from the translation backend port.
 
 ## Linux Compose
 
@@ -86,8 +164,22 @@ In Subtitle Translator open Settings → Audio analysis. Enter the reachable
 URL and contents of `service.token`, test and save. Enable the desired options.
 Try one uncached episode and check Activity. Japanese speech needs a compatible
 subtitle app and Japanese audio. Only the first transcription exercises Qwen
-loading. Qwen requires at least 6 GiB free before loading on CUDA. Gemma is
-never unloaded automatically.
+loading. Qwen requires at least 6 GiB free before loading on CUDA. The
+provided Linux Compose files use independently managed translation backends.
+
+## If something looks wrong
+
+| Symptom | Check |
+| --- | --- |
+| Browser cannot connect | Wait for Listening. Use the IP and port printed there. Check firewall and that the previous service is stopped. |
+| Dashboard opens but login fails | Read `admin.token` from the current configuration folder. The Ubuntu connection uses `service.token`. The download token is different again. |
+| Ubuntu reports offline | Test the LAN address from Ubuntu. Using localhost in Docker points inside that container. Check the service token and save the connection. |
+| GPU unavailable | Verify the NVIDIA driver and CUDA build of PyTorch. Try the CPU voice test. |
+| Speech is missing | Check Models, the optional dependencies, Japanese audio tag, selected subtitle track and Queue history. Cache hits intentionally skip the PC. |
+| PolyStrata recovery needed | Keep the original profile running and idle. Check its port and model name. Restart the companion to retry recovery. Preserve `restore-polystrata.json` while recovery is pending. |
+
+Read `progress.log` for stage changes. On Windows use
+`Get-Content .\progress.log -Tail 15 -Wait` in a second window.
 
 ## Upgrade and rollback
 

@@ -140,6 +140,7 @@ class App {
     this.audioCache = new AudioCache(path.join(dataDir, 'cache', 'voices'), env.AUDIO_ANALYSIS_REVISION);
     this.worker = new Worker({
       audioCache: this.audioCache,
+      speechModel: { model: env.AUDIO_SPEECH_MODEL || undefined, revision: env.AUDIO_SPEECH_REVISION || undefined },
       settings: this.settings,
       state: this.state,
       queue: this.queue,

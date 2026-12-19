@@ -16,7 +16,8 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from engine import Engine
-from speech import Speech, MODEL, REVISION, parse_options
+from standby import Standby
+from speech import Speech, MODEL, parse_options
 from tasks import Tasks, Problem, MAX_UPLOAD, MAX_RESULTS, TTL, log
 
 ROOT = Path(__file__).resolve().parent
@@ -48,6 +49,11 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
     def service_actions(self):
+        stop = getattr(self, "stop_file", None)
+        if stop and stop.is_file():
+            stop.unlink()
+            self.stop_file = None
+            threading.Thread(target=self.shutdown).start()
         with self.jobs.lock:
             self.jobs.prune()
 
@@ -127,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, b"ready", "text/plain")
         if method == "GET" and path == "/v1/capabilities":
             return self.reply(200, self.capabilities())
+        if method == "DELETE" and re.fullmatch("/v1/groups/" + KEY, path):
+            jobs.release_group(path.split("/")[-1])
+            return self.reply(200, {"released": True})
         if method == "POST" and path in ("/diarize", "/v1/tasks"):
             return self.submit(legacy)
         match = re.fullmatch(r"/v1/tasks/(" + KEY + ")", path)
@@ -139,6 +148,7 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "DELETE":
                     body = encode(jobs.cancel(key))
                 else:
+                    task.heartbeat = time.monotonic()
                     body = encode(task.view())
                     if task.result:
                         field = b',"segments":' if task.operation == "transcribe" else b',"turns":'
@@ -152,11 +162,13 @@ class Handler(BaseHTTPRequestHandler):
         operations = ["diarize"]
         info = None
         if speech:
-            info = dict(model=MODEL, revision=speech.revision, language="ja",
+            info = dict(model=getattr(speech, "name", MODEL), revision=speech.revision, language="ja",
                         loaded=speech.model is not None, error=speech.error or engine.error)
             if not info["error"]:
                 operations.append("transcribe")
         return dict(version=1, operations=operations, speech=info, model="Community-1",
+                    switching=self.server.jobs.standby.state if self.server.jobs.standby else None,
+                    speechGroups=bool(self.server.jobs.standby),
                     engine=engine.version, device=engine.device, error=engine.error,
                     loaded=engine.error is None, memory=engine.memory(),
                     uploadBytes=MAX_UPLOAD, retentionSeconds=TTL, maxResults=MAX_RESULTS)
@@ -168,12 +180,17 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(KEY, key) or not re.fullmatch(r"[ -~]{1,100}", label):
             raise Problem(400, "invalid_task")
         operation = self.headers.get("X-Operation", "diarize")
+        group = self.headers.get("X-Speech-Group", "")
+        if group and (legacy or not jobs.standby or operation != "transcribe" or not re.fullmatch(KEY, group)):
+            raise Problem(400, "invalid_group")
         offset = 0
         if operation == "transcribe" and not legacy and jobs.speech:
             if jobs.speech.error:
                 raise Problem(503, jobs.speech.error)
             if self.headers.get("X-ASR-Revision") != jobs.speech.revision:
                 raise Problem(409, "revision_mismatch")
+            if self.headers.get("X-ASR-Model", MODEL) != getattr(jobs.speech, "name", MODEL):
+                raise Problem(409, "model_mismatch")
             size = self.headers.get("X-Options-Bytes", "")
             if not re.fullmatch(r"[1-9][0-9]{0,5}", size) or int(size) > 131072:
                 raise Problem(400, "invalid_options")
@@ -191,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
                 options = parse_options(data[:offset]) if offset else None
             except (ValueError, RecursionError):
                 raise Problem(400, "invalid_options") from None
-            task = jobs.submit(key, label, data, legacy, options, offset)
+            task = jobs.submit(key, label, data, legacy, options, offset, group)
         finally:
             jobs.upload.release()
         if not legacy:
@@ -271,9 +288,13 @@ def main(base=ROOT):
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--model", type=Path, default=base / "model")
     parser.add_argument("--asr-model", type=Path)
-    parser.add_argument("--asr-revision", default=REVISION)
+    parser.add_argument("--polystrata-model")
+    parser.add_argument("--polystrata-port", type=int, default=8780)
+    parser.add_argument("--asr-revision")
     parser.add_argument("--config", type=Path, default=base)
     args = parser.parse_args()
+    if args.polystrata_model and (not args.asr_model or args.device != "cuda" or not 1 <= args.polystrata_port <= 65535):
+        parser.error("PolyStrata control needs CUDA, an ASR model and a valid local port")
     args.config.mkdir(parents=True, exist_ok=True)
 
     def secret(name, variable):
@@ -297,6 +318,14 @@ def main(base=ROOT):
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     try:
+        server.stop_file = args.config / "stop.request"
+        server.stop_file.unlink(missing_ok=True)
+        if args.polystrata_model:
+            server.jobs.standby = Standby(args.config, args.polystrata_port, args.polystrata_model)
+            try:
+                server.jobs.standby.recover()
+            except Exception:
+                log.error("PolyStrata recovery pending. Will retry before Japanese speech.")
         log.info("Loading Community-1 on %s", args.device)
         server.jobs.engine = Engine(args.model, args.device)
         if args.asr_model:
@@ -312,6 +341,11 @@ def main(base=ROOT):
         server.server_close()
         while server.jobs.active:
             time.sleep(.2)
+        if server.jobs.group:
+            try:
+                server.jobs.release_group(server.jobs.group)
+            except Problem:
+                log.error("Recovery pending on restart")
         log.info("Service stopped")
 
 

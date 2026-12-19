@@ -23,10 +23,17 @@ test('Japanese transcription validates results and caches only complete matching
     assert.equal(req.headers.authorization, 'Bearer private');
     const reply = body => res.end(JSON.stringify(body));
     if (req.url === '/v1/capabilities') {
-      return reply({ operations:['transcribe'], speech:{ language:'ja', revision:REVISION } });
+      return reply({ operations:['transcribe'], speechGroups: mode === 'alternate',
+        speech: mode === 'alternate' ? { model: 'alternate', language: 'ja', revision: 'v2' }
+          : { language:'ja', revision:REVISION } });
     }
     if (req.method === 'POST') {
       uploads++;
+      if (mode === 'alternate') {
+        assert.equal(req.headers['x-asr-model'], 'alternate');
+        assert.equal(req.headers['x-speech-group'], 'batch');
+        assert.equal(req.headers['x-episode'], 'S03E12');
+      }
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const bytes = Buffer.concat(chunks);
@@ -36,6 +43,7 @@ test('Japanese transcription validates results and caches only complete matching
       id = req.headers['x-task-id'];
       return reply({ id });
     }
+    if (req.method === 'DELETE' && req.url === '/v1/groups/batch') return reply({ released: true });
     if (req.method === 'DELETE') { deletes++; return reply({}); }
     const result = { id, operation:'transcribe', state:'finished' };
     if (mode === 'abort') return reply({ ...result, state:'running' });
@@ -66,6 +74,14 @@ test('Japanese transcription validates results and caches only complete matching
   await assert.rejects(transcribe({...options,revision:'different'}), /changed/);
   await assert.rejects(transcribe({...options,windows:[[1,900]]}), /Invalid/);
   assert.equal(await cache.clear(video), 2);
+  mode = 'alternate';
+  const group = { id: 'batch' };
+  const alternate = { ...options, model: 'alternate', revision: 'v2', episode: { seasonNumber: 3, episodeNumber: 12 }, group };
+  await assert.rejects(transcribe({ ...alternate, model: 'wrong' }), /changed/);
+  await transcribe(alternate);
+  assert.deepEqual(await group.release(), { released: true });
+  await assert.rejects(transcribe(options), /changed/);
+  await cache.clear(video);
   mode = 'changed';
   await assert.rejects(transcribe(options), /Media changed/);
   mode = 'abort';

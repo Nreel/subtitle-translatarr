@@ -106,7 +106,7 @@ export function renderAudioSettings(host, sctx) {
       h('div', { class: 'field' }, audioSpeakersBox.label,
         h('span', { class: 'hint' }, 'Off by default. Sends one audio track per file to your service. Reuses saved voice timings for up to 90 days. Choose Clear audio analysis on a file to start fresh. Includes the speaker and listener check when context and a character list are available.')),
       h('div', { class: 'field' }, speech.label,
-        h('span', { class: 'hint' }, 'Off by default. Requires Qwen3-ASR on the audio service. Sends the first Japanese audio track and Japanese names and terms from saved context. Your translator uses recognized speech first and keeps the selected subtitles for timing and backup. English subtitles work too. See both sources in Active jobs. Clear audio analysis removes saved transcripts.'))),
+        h('span', { class: 'hint' }, 'Off by default. Requires Japanese speech recognition on the audio service. Before translation, the app sends the first Japanese audio track and saved Japanese names and terms. The translator uses speech for meaning and subtitles for timing and backup. English subtitles work too. See both sources in Active jobs. Clear audio analysis removes saved transcripts.'))),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Audio service'), status,
       h('div', { class: 'form-grid' },

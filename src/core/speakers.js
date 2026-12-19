@@ -85,19 +85,45 @@ function voiceMatches(units, hints, voices, mapped = {}) {
 }
 
 // A model can only select a known character. Keep evidence local to each exchange.
-async function mapSpeakers({ client, units, characters, signal, progress, voices = {} }) {
+async function mapSpeakers({ client, units, characters, signal, progress, voices = {},
+  events = [], focusListeners = false, onRetry = () => {}, onGap = () => {} }) {
   const { cast, hints } = speakerHints(units, characters);
   const anchors = voiceMatches(units, hints, voices);
   const mapped = {};
   const size = 24;
-  for (let start = 0; start < units.length; start += size) {
+  async function batch(start, end, retry) {
     if (signal.aborted) throw new Error('cancelled');
-    const end = Math.min(start + size, units.length);
     const offset = Math.max(0, start - 3);
     const lines = units.slice(offset, end + 3).map((unit, i) => ({
       n: offset + i + 1, cue: unit.eventIndex, text: unit.text, ...anchors[offset + i], ...hints[offset + i],
     }));
-    const rows = await client.identifySpeakers({ cast, lines, signal });
+    const focused = focusListeners && lines.every(line => line.speaker);
+    if (focused) {
+      lines.forEach((line, i) => {
+        const current = events[line.cue];
+        const before = events[lines[i - 1]?.cue];
+        if (current?.style) line.style = current.style;
+        if (current && before && current.start - before.end > 3_000_000) line.newScene = true;
+      });
+    }
+    let rows;
+    try {
+      rows = await client.identifySpeakers({ cast, lines, signal, focused });
+      if (!Array.isArray(rows)) throw Object.assign(new Error('Invalid speaker batch'), { speakerBatch: true });
+    } catch (error) {
+      if (signal.aborted || !error.speakerBatch) throw error;
+      if (!retry && end - start > 1) {
+        const middle = Math.ceil((start + end) / 2);
+        onRetry(start + 1, end);
+        await batch(start, middle, true);
+        await batch(middle, end, true);
+      } else {
+        onGap(start + 1, end);
+        progress(end, units.length);
+      }
+      return;
+    }
+    if (signal.aborted) throw new Error('cancelled');
     const seen = new Set();
     for (const row of rows) {
       if (!Number.isInteger(row?.n) || row.n <= start || row.n > end) continue;
@@ -119,9 +145,34 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
         result.addressException = row.addressException;
         if (row.addressException === 'group' || row.addressException === 'quote') delete result.to;
       }
+      if (focused && groupOrQuote(units[index].text)) delete result.to;
       if (Object.keys(result).length) mapped[index] = result;
     }
     progress(end, units.length);
+  }
+  for (let start = 0; start < units.length; start += size) {
+    await batch(start, Math.min(start + size, units.length), false);
+  }
+  // A wrapped sentence with one known speaker may span two requests.
+  // Do not carry a listener into a different turn, quotation or group.
+  if (focusListeners) {
+    for (let first = 0, end; first < units.length; first = end) {
+      end = first + 1;
+      const cue = units[first].eventIndex;
+      if (!Number.isInteger(cue) || !hints[first].speaker) continue;
+      while (end < units.length && units[end].eventIndex === cue) end++;
+      if (end === first + 1) continue;
+      const parts = units.slice(first, end);
+      if (parts.some((part, i) => hints[first + i].speaker !== hints[first].speaker
+        || mapped[first + i]?.addressException || /^\s*[-–—]/u.test(part.text))) continue;
+      if (groupOrQuote(parts.map(p => p.text).join(' '))) continue;
+      const ids = new Set(parts.map((_, i) => mapped[first + i]?.to).filter(Boolean));
+      if (ids.size !== 1 || ids.has(hints[first].speaker)) continue;
+      const [to] = ids;
+      for (let i = first; i < end; i++) {
+        if (/\b(?:you|your|yourself|yours)\b/i.test(units[i].text)) mapped[i] = { ...mapped[i], to };
+      }
+    }
   }
   for (const [index, match] of Object.entries(voiceMatches(units, hints, voices, mapped))) {
     mapped[index] = { ...match, ...mapped[index] };

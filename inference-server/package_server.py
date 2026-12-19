@@ -4,6 +4,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 FILES = (
+    "standby.py", "check_polystrata.py",
     "server.py", "tasks.py", "engine.py", "speech.py", "index.html", "ui.css", "ui.js",
     "start.ps1", "requirements.txt", "requirements-asr.txt", "Dockerfile", ".dockerignore",
     "compose.yaml", "compose.gpu.yaml", "compose.gpu-asr.yaml", "README.md",

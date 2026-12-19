@@ -1,4 +1,4 @@
-"""Local, opt-in integration check. Never imported by the running companion."""
+"""Local PolyStrata API client and opt-in manual integration check."""
 import argparse
 import json
 import os

@@ -70,6 +70,7 @@ const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
 const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
 const { transcribe, speechPlan, vocabularyFor } = require('./transcription');
+const { randomUUID } = require('node:crypto');
 const { analyzeAudio } = require('./audio-speakers');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
@@ -109,6 +110,7 @@ class Worker {
     fetchImpl = globalThis.fetch,
     library = null,
     audioCache = null,
+    speechModel = {},
     notifyBazarr = () => {},
   }) {
     this.settings = settings;
@@ -122,6 +124,7 @@ class Worker {
     this.fetchImpl = fetchImpl;
     this.library = library;
     this.audioCache = audioCache;
+    this.speechModel = speechModel;
     this.speech = new WeakMap();
     this.audioGroup = new Set();
     this.notifyBazarr = notifyBazarr;
@@ -314,6 +317,28 @@ class Worker {
         const isWaiting = (item) => (profile.audioSpeakers || profile.japaneseSpeech) && profile.audioOffline === 'wait'
           && item.audioRetryAt > Date.now();
         const { job, prepare, speech } = this.pickStage(profile, isWaiting);
+        if (this.speechGroup && (!speech || !this.speechGroup.members.has(job)
+            || this.settings.getAudioConnection().url !== this.speechGroup.url)) {
+          const group = this.speechGroup;
+          if (group.release) {
+            try {
+              await group.release();
+              this.queue.emitQueueEvent(group.owner, 'speakers-restored', {
+                summary: 'Speech model released. Translation can continue.', ok: true,
+              });
+            } catch {
+              if (!group.failed) this.queue.emitQueueEvent(group.owner, 'speakers-restore-waiting', {
+                summary: 'Waiting for the audio service to release GPU memory', ok: false,
+                error: 'Unable to confirm speech model release. Check Inference Server and PolyStrata.',
+              });
+              group.failed = true;
+              this.scheduleRetry();
+              return;
+            }
+          }
+          this.speechGroup = null;
+          continue;
+        }
         if (!job) {
           if (this.state.queue.some(isWaiting)) this.scheduleRetry();
           break;
@@ -1268,7 +1293,7 @@ class Worker {
     const profile = this.settings.getLanguageProfile();
     const connection = this.settings.getAudioConnection();
     const report = (stage, message, error = null, percent = null) =>
-      this.speakerProgress(job, stage, message, 'Qwen3-ASR', error, percent ?? 0, percent == null ? null : 100);
+      this.speakerProgress(job, stage, message, this.speechModel?.model || 'Qwen3-ASR-1.7B', error, percent ?? 0, percent == null ? null : 100);
     const finish = (data = {}) => {
       this.speech.set(job, { trackId: job.trackId, ...data });
       return { nextStep: 'Waiting for translation' };
@@ -1294,8 +1319,12 @@ class Worker {
       canRetry = true;
       const mediaKey = await this.audioCache.key(file.path, stream.index, connection.url);
       let lastStage;
+      if (this.audioGroup.has(job) && this.audioGroup.size > 1) {
+        this.speechGroup ??= { id: randomUUID(), members: new Set(this.audioGroup), url: connection.url, owner: job };
+      }
       const rows = await transcribe({ video: file.path, index: stream.index, tools: this.tools,
-        ...connection, windows, vocabulary, cache: this.audioCache, signal,
+        ...connection, ...this.speechModel, windows, vocabulary, cache: this.audioCache, signal, episode: file,
+        group: this.speechGroup?.members.has(job) ? this.speechGroup : null,
         progress: (message, percent) => {
           if (percent == null && lastStage === message) return;
           lastStage = message;
@@ -1519,13 +1548,24 @@ class Worker {
       if (units.length && job.speakerMap?.key !== key) {
         this.speakerProgress(job, 'started', 'Identifying speakers and listeners', backendName);
         try {
+          const gaps = [];
+          let retrying = false;
           const rows = await mapSpeakers({
             client, units, characters, signal, voices,
+            events: loaded.subtitle.events,
+            focusListeners: Boolean(contextProfile.addressRules?.length),
+            onRetry: () => {
+              if (!retrying) this.speakerProgress(job, 'retry', 'Retrying incomplete speaker checks in smaller batches', backendName);
+              retrying = true;
+            },
+            onGap: (first, last) => gaps.push(first + '–' + last),
             progress: (done, total) => this.speakerProgress(job, 'progress',
               'Checking dialogue ' + done + ' / ' + total, backendName, null, done, total),
           });
           if (signal.aborted) throw this.cancellationError();
           job.speakerMap = { key, rows };
+          if (gaps.length) this.speakerProgress(job, 'fallback', 'Kept successful speaker checks and used available labels for the rest',
+            backendName, 'Incomplete speaker checks on lines ' + gaps.slice(0, 12).join(', ') + (gaps.length > 12 ? '…' : ''));
           this.speakerProgress(job, 'done', 'Matched ' + Object.values(rows).filter((r) => r.speaker || r.to).length + ' lines to characters', backendName);
         } catch (error) {
           if (signal.aborted) throw error;

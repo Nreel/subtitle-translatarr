@@ -6,6 +6,8 @@ from importlib.metadata import version
 
 MODEL = "Qwen3-ASR-1.7B"
 REVISION = "7278e1e70fe206f11671096ffdd38061171dd6e5"
+SMALL = "Qwen3-ASR-0.6B"
+SMALL_REVISION = "5eb144179a02acc5e5ba31e748d22b0cf3e303b0"
 
 
 def parse_options(raw):
@@ -34,12 +36,20 @@ def parse_options(raw):
 
 
 class Speech:
-    def __init__(self, path, device, revision=REVISION):
-        self.path, self.device, self.revision = path, device, revision
+    def __init__(self, path, device, revision=None):
+        self.path, self.device = path, device
+        self.name, self.revision = MODEL, revision or REVISION
         self.model = None
         self.error = "missing_model"
         if not (path / "config.json").is_file():
             return
+        config = json.loads((path / "config.json").read_text(encoding="utf-8"))
+        width = config.get("thinker_config", {}).get("text_config", {}).get("hidden_size")
+        if config.get("model_type") != "qwen3_asr" or width not in (1024, 2048):
+            self.error = "unsupported_speech_model"
+            return
+        if width == 1024:
+            self.name, self.revision = SMALL, revision or SMALL_REVISION
         self.error = "missing_runtime"
         try:
             self.runtime = version("qwen-asr")

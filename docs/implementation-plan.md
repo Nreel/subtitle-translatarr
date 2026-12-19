@@ -1,5 +1,79 @@
 # Audio translation implementation and handoff
 
+## Resume here — post-benchmark checkpoint, phases 9–13
+
+Stopped at the operator's usage limit. This section supersedes older plans
+below. Local work based on e783e97. No push or release. Work without subagents.
+Read [model setup](model-setup.md), [companion README](../inference-server/README.md),
+[benchmark](dialogue-benchmark.md) and [scene evaluation](scene-evaluation.md).
+
+* **9. Installed.** Windows companion in the Inference Server folder beside
+  the old pyannote-audio installation. Old service stopped by operator. Old
+  folder intact, launcher backup in previous. New environment Python 3.12,
+  torch 2.10 cu128, Qwen 1.7B in speech, reuses old Community-1 model and
+  service token. Windows Start GPU.cmd and Stop.cmd, README.txt, README.md
+  and model-setup.md installed. Runs hidden on the existing LAN address
+  port 5761. Use admin.token locally. No auto-start installed. Do not run
+  both launchers. Ubuntu authenticated successfully. Qwen 0.6B separate
+  CPU trial in user temp subtitle-asr-small-test returned text on 2/2
+  windows. No quality comparison. Main service stays on 1.7B. See model
+  setup for paired AUDIO_SPEECH_MODEL / AUDIO_SPEECH_REVISION overrides.
+  Other engines require an adapter. Japanese only.
+* **10. Implemented opt-in PolyStrata standby** on loopback 8780 via the
+  existing API. Persistent restore marker, busy checks, idle group expiry,
+  task polling heartbeat, shutdown and recovery. Real cancellation during
+  Qwen loading restored Gemma in 17 s total. Two short grouped tasks ran
+  in 12 s and 1 s with one load. Ubuntu deployment interrupted the disposable
+  client during release so the DELETE response was not observed. Windows
+  logged group release and Gemma was verified loaded. Recovery across
+  restart tested with mocks only. Other clients can still wake Gemma.
+* **11. Live tests.** Private Node Worker queue in Ubuntu Docker used real
+  media, saved season context, FFmpeg, Community-1 and Qwen. S03E12 and
+  S03E11 voice coverage 212/271 and 199/252 cues, Japanese text 266/271
+  and 244/252. Total 296 s before warm grouping upgrade, including two
+  restorations. Kept normal private disk caches. Reused both caches on
+  final deployed build for a separate full S03E12 English ASS → Russian
+  run via runTranslation with real Gemma, temperature 0, thinking off,
+  window history 12, eight lines. 110 s, 370/370 units, 271/271 cues,
+  no pipeline warnings. Scratch sidecar deleted. No library files changed.
+  Ubuntu deploy.sh via Git Bash passed health, retained Compose and data.
+  No live settings changed. Audio speakers on, Japanese speech off at last
+  settings inspection. Trials opted in independently. User prefers thinking
+  off. No outstanding test requests. At stop queue empty, Gemma loaded
+  with zero queued or active, companion ready, Qwen unloaded, no marker.
+* **12. Deployed local speaker batch recovery** with one smaller split,
+  gap reporting, focused listener prompt for fully labelled batches with
+  address rules and wrapped-address propagation. 8/16 batches focused,
+  74 listeners, 14 rule matches. Jinshi masculine and both forms of address
+  correct in the test scene. His earlier question to Basen lacked an explicit
+  listener despite correct informal wording. No broad automatic review.
+* **13. Alignment trial only.** Official Qwen3-ForcedAligner-0.6B revision
+  c7cbfc2048c462b0d63a45797104fc9db3ad62b7 in alignment-trial on model PC.
+  CPU with cached Japanese ASR on five long cues, five containing multiple
+  voice intervals and five scene cues. Compared 120 vs 500 ms padding.
+  Some starts changed by 620–700 ms and some tokens had zero or negative
+  duration. No ground truth. Keep existing timings and leave aligner out
+  of production. No persistent raw audio saved.
+
+**Next priority:** fix repeated meaning across wrapped ASS lines with speech
+enabled. At 12:15.76 the success verb was duplicated, 12:36.95 duplicated
+the causal link, 12:57.51 repeated the start of the final comparison.
+No warning caught these. Each part receives the entire Japanese cue.
+Compare cue-aware grouping and one shared transcript against text-only and
+current behavior, including batch boundaries, two speakers, tags and line
+counts. Keep the original library safe and review naturalness manually.
+
+**Validation and remaining work:** 549 Node tests, 18 Python tests, syntax
+and two headless Chrome fixture checks passed. Repeat a real two-episode
+queue through Worker.pump with the final managed group protocol. Test hard
+restart, lost release and changed endpoint while waiting. Review whether
+release failures could block unrelated jobs, verify offline cache identity,
+and add service progress during group restoration. No Linux GPU test.
+Finish reconciling older docs with opt-in switching, new modules, group API
+and speech model overrides. Rebuild dist/inference-server.zip after README
+changes, check package and docs links. Local installed guide has relative
+links intended for the repo. No automatic production retranslation requested.
+
 Read [the design](inference-service.md) and [the running setup](audio-analysis.md)
 before editing. This is a development record. Only checked items are complete.
 

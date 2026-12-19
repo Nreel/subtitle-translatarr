@@ -13,6 +13,7 @@ runtime image. The Docker image is published to GitHub Container Registry.
 
 | I want to… | Read |
 | --- | --- |
+| Set up the translation PC and audio companion | [Model setup from scratch](model-setup.md) |
 | Understand how the app is put together | [Architecture](architecture.md) |
 | Configure languages, backends, models, queue, metadata, connections | [Configuration](configuration.md) |
 | Connect Sonarr, Radarr, and Bazarr | [Arr integrations](integrations.md) |

@@ -231,7 +231,7 @@ function buildLanguageEntries(entries) {
     })),
     makeEntry({
       id: 'audio.japaneseSpeech', section: 'audio', label: 'Use Japanese speech for translation',
-      description: 'Off by default. Send Japanese audio and saved Japanese names and terms to Qwen3-ASR before translation. Keep subtitles for timing and backup. See both sources in Active jobs. Clear audio analysis removes transcripts.',
+      description: 'Off by default. Use Japanese speech recognition on the audio service before translation. Send the first Japanese track and saved Japanese names and terms. Keep subtitles for timing and backup. See both sources in Active jobs. Clear audio analysis removes transcripts.',
       keywords: ['transcription', 'qwen', 'speech recognition', 'audio', 'Japanese', 'ASR'],
       selector: idSelector('lp-japanese-speech'),
     }),

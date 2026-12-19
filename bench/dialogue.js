@@ -204,7 +204,8 @@ async function measureMapping(data, client, signal, focused = false) {
     return result;
   };
   try {
-    const rows = await mapSpeakers({ client, units, characters: profile.characters, signal, progress() {} });
+    const rows = await mapSpeakers({ client, units, characters: profile.characters, signal, progress() {},
+      onGap() { throw Error('No usable speaker map returned'); } });
     return { calls, rows, ...evaluateListeners(data, rows) };
   } catch (error) {
     if (error.message !== 'No usable speaker map returned') throw error;

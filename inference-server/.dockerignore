@@ -1,6 +1,8 @@
 *
 !Dockerfile
 !server.py
+!standby.py
+!check_polystrata.py
 !engine.py
 !speech.py
 !requirements-asr.txt

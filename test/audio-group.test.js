@@ -63,6 +63,19 @@ test('one episode starts immediately, two run in passes, text-only preserves FIF
   assert.match(await drain(), /tC tD tE$/);
 });
 
+test('managed group releases the GPU before the first translation', async t => {
+  const { add, worker, drain, log } = setup(t);
+  add('A'); add('B');
+  const prep = worker.prepareSpeech;
+  worker.settings.getAudioConnection = () => ({ url: 'test' });
+  worker.prepareSpeech = async job => {
+    worker.speechGroup ??= { members: new Set(worker.audioGroup), owner: job, url: 'test',
+      release: async () => log.push('restore') };
+    return prep(job);
+  };
+  assert.equal(await drain(), 'vA vB sA sB restore tA tB');
+});
+
 test('bounded membership ignores arrivals, preserves FIFO and honors context blockers', async t => {
   const { add, drain, worker, queue } = setup(t);
   for (const id of 'ABCDE') add(id);

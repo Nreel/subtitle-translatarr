@@ -6,7 +6,9 @@ embedded subtitle streams and sibling sidecar subtitle files, translates into yo
 target language through an OpenAI-compatible backend, and writes the result next to the
 video file.
 
-**Running Gemma and pyannote together?** Follow the [step-by-step Windows and Ubuntu setup](docs/audio-analysis.md).
+**Start here for local models:** [Install Gemma, Community-1 and Japanese speech recognition](docs/model-setup.md).
+For everyday use see [Start and stop Inference Server](inference-server/README.md#already-installed-start-here).
+The [Windows and Ubuntu example](docs/audio-analysis.md) covers hardware and tuning.
 It includes a [tested PolyStrata configuration on a 16 GB RTX 5070 Ti](docs/audio-analysis.md#tested-hardware-and-models),
 how to leave GPU memory for voice analysis, and results from Russian subtitle tests.
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
