@@ -1,6 +1,8 @@
 # Inference Server design
 
-**Design and roadmap.** The [companion dashboard and API](inference-server.md) are implemented. Switching and transcription are planned. For the working 2.13.0 setup, use the
+**Design and roadmap.** The [companion dashboard and API](inference-server.md) are implemented.
+[Manual PolyStrata switching](inference-server.md#check-polystrata-standby) has passed a live test.
+Automatic switching and transcription are planned. For the working 2.13.0 setup, use the
 [audio guide](audio-analysis.md). Track implementation in the [handoff](implementation-plan.md).
 
 ## Ownership

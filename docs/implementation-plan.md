@@ -9,7 +9,7 @@ before editing. This is a development record. Only checked items are complete.
   Baseline is v2.13.0. This checkpoint changes documentation only.
   Local PolyStrata revision `7bcbc3a58` exposes load, unload and status.
   No listener was observed on configured port 8080 during the check.
-  Live unloading, VRAM recovery, timing and restoration remain untested.
+  See Phase 3 for the live check on a different port.
   Use supported APIs only. No generic process control or engine fork.
 - [x] 1. Persistent diarization cache in the Node server. Tested locally on
   v2.13.0 plus this milestone. All 528 tests passed, none skipped. The FFmpeg
@@ -32,10 +32,19 @@ before editing. This is a development record. Only checked items are complete.
   service files and Ubuntu app unchanged. No push or release. The companion
   assumes one trusted API client. Task IDs survive disconnects only within the
   retention window and current process. See the guide for upgrade steps.
-- [ ] 3. **Next task** — Exercise PolyStrata switching on an idle test machine. Verify status,
-  busy rejection, deliberate standby, memory release, failure recovery and
-  return to the original profile. Confirm that probes never reload Gemma.
-- [ ] 4. Add Qwen3-ASR-1.7B and cache Japanese speech. Compare cold and warm
+- [x] 3. [PolyStrata switching exercise](inference-server.md#check-polystrata-standby)
+  on top of ec0f49b. The Windows listener was on port 8780 with Gemma 4
+  26B-A4B QAT UD-Q4_K_XL, context 32768, zero pending requests and an empty
+  Ubuntu queue. A synthetic generation produced HTTP 409 on concurrent load.
+  Explicit unload took 1.21 s. GPU 0 free memory went from 4702 to 13743 MiB
+  (+9041 MiB). Three real Node probeBackend calls left loaded false and the
+  inference count unchanged. Injected worker failure triggered restoration in
+  11.43 s. Verified unchanged server start, model and context. A separate
+  32-token generation succeeded and free memory settled at 4986 MiB.
+  All 12 companion tests and 21 backend tests passed. No deployment or changes
+  to installed files. This is a manual diagnostic only. No live outage,
+  hard crash, restart recovery, automatic reservation or ASR tested.
+- [ ] 4. **Next task** — Add Qwen3-ASR-1.7B and cache Japanese speech. Compare cold and warm
   times, peak memory, proper names, missing lines and timestamp drift.
   Test optional forced alignment only if cue matching needs it.
 - [ ] 5. Add opt-in Japanese audio plus subtitle translation, visible source

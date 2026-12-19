@@ -91,6 +91,41 @@ Legacy results go straight to the caller. The [Node cache](audio-analysis.md#sav
 is separate. The Node client still uses the legacy endpoints and sends only
 the season and episode number as a label when known.
 
+## Check PolyStrata standby
+
+This optional developer check runs from the repository root on the same PC
+as PolyStrata. The companion never runs it automatically. Use the actual
+listening port and exact model ID. If authentication is enabled, set
+POLYSTRATA_API_KEY privately in your shell. The default command only reads
+status over loopback.
+
+~~~powershell
+$model = 'gemma-4-26b-a4b-qat-ud-q4_k_xl'
+python inference-server/check_polystrata.py --port 8780 --model $model
+~~~
+
+For the full check, reserve the PC for testing, verify the subtitle queue is
+empty and keep other clients idle. Use a single GPU (NVIDIA index 0) with
+nvidia-smi, Python 3.12+ and Node 24 available. The test temporarily unloads
+the model and may clear its prompt cache. Allow time to reload.
+
+~~~powershell
+python inference-server/check_polystrata.py --port 8780 --model $model --exercise
+~~~
+
+The check sends a short synthetic prompt, expects a busy response to a
+concurrent load, then requests immediate unload. It runs the Node backend
+probe three times, checks for unwanted wakeups and measures free GPU memory.
+A simulated audio failure exercises cleanup. The check requests a reload of
+the current profile only if it still matches and is idle in standby.
+An initially sleeping profile stays asleep.
+
+Keep the terminal open until restoration completes. A crash, network failure
+or changed server can prevent recovery. If interrupted, repeat the read-only
+check and use PolyStrata to reload the original profile if needed. This
+diagnostic provides no lock against other clients. A real generation request
+can still wake Gemma. See [measured results](implementation-plan.md).
+
 ## Linux image and checks
 
 From the repository root, run the dependency-free checks with Python 3.12+.
