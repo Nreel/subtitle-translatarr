@@ -24,6 +24,7 @@ runtime image. The Docker image is published to GitHub Container Registry.
 | Develop, test, and release changes | [Development](development.md) |
 | Run the companion dashboard or integrate its API | [Inference Server](inference-server.md) |
 | Try Japanese speech recognition with Qwen | [Queue setup, API and cache](inference-server.md#japanese-transcription-preview) |
+| Compare scene review and audio-only subtitles | [Local quality trial](scene-evaluation.md) |
 | Follow planned audio translation work | [Inference design](inference-service.md) · [Milestones and handoff](implementation-plan.md) |
 | Work in this repo as a coding agent | [`../AGENTS.md`](../AGENTS.md) |
 

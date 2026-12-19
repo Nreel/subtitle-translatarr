@@ -120,5 +120,5 @@ utterances and overlaps before requiring another model. Keep reliable ASS
 speaker tags, preserve unknowns and separate speaker from listener. Give Gemma
 the Japanese transcript as primary evidence and English as optional context.
 Keep directional address rules, glossary, cue IDs, formatting and translation
-validation. Handle signs without speech separately. Audio-only subtitle
-creation and scene-level editorial review are later milestones.
+validation. Handle signs without speech separately. The [Phase 7 trial](scene-evaluation.md)
+found errors in both audio-only creation and scene review. Both remain experiments.

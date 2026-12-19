@@ -112,9 +112,17 @@ before editing. This is a development record. Only checked items are complete.
   service changes, push or release. Automatic PolyStrata management still needs
   a separate opt-in reservation and recovery implementation before relying on
   shared VRAM. Grouping alone cannot ensure the models fit.
-- [ ] 7. **Next task** — Evaluate scene-level review and audio-only creation separately.
-  Require evidence of improvement before changing translation defaults.
-- [ ] 8. Verify clean installation, upgrade, rollback, GPU Compose setup,
+- [x] 7. [Scene review and audio-only trials](scene-evaluation.md) on 9f93bd8.
+  Live Windows GPU and PolyStrata tests on the same 65-second S03E12 clip.
+  Four review trials showed no reliable improvement. A controlled listener
+  comparison reproduced the address error and recovered ты with Basen supplied.
+  Merging 27 voice turns into 15 audio-only windows reduced vocabulary echoes
+  but still lost speaker, meaning and thought boundaries in the temporary SRT.
+  Kept all defaults unchanged. Documentation only. Checked links and diff.
+  Temporary media and outputs removed. Gemma loaded and Ubuntu queue empty
+  afterward. No deployment, push or release. Broader listener evaluation and
+  audio alignment remain future work.
+- [ ] 8. **Next task** — Verify clean installation, upgrade, rollback, GPU Compose setup,
   independent packaging and user documentation. Release only on request.
 
 ## First milestone details

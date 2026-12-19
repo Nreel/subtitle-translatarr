@@ -1,0 +1,93 @@
+# Scene review and audio-only subtitles
+
+**Decision for Phase 7** — Keep existing subtitle timings and speaker labels.
+Leave Japanese speech optional. Neither automatic scene rewrites nor audio-only
+subtitle generation passed this trial. The most useful next experiment is to
+check uncertain listeners before translation.
+
+## What was tested
+
+Local revision 9f93bd8, The Apothecary Diaries S03E12, 12:00–13:05.
+The focus was the exchange at 12:06–13:00. The 15 English ASS cues in that
+exchange produce 21 translation units because some have hard line breaks.
+The audio-only run also includes dialogue at the edges of the clip.
+The Russian reference was used for comparison only. No reference translations
+were sent to the models.
+
+Used the [Windows GPU setup](audio-analysis.md), Community-1, the
+[pinned Qwen3-ASR-1.7B](inference-server.md#japanese-transcription-preview)
+and Gemma 4 26B-A4B QAT UD-Q4_K_XL on PolyStrata. Translation used the
+app's speaker mapping and translation pipeline, window context, eight lines,
+temperature zero and a two-character brief. Both characters are male.
+Jinshi addresses Basen with ты and Basen addresses Jinshi with вы.
+Qwen received three Japanese name hints. This was an isolated local trial
+with temporary files. No installed queue job or library sidecar was changed.
+
+## Experiment A — Review after translation
+
+1. Translate from English with ASS speakers and inferred listeners. Repeat
+   with Japanese recognition in the existing subtitle windows.
+2. Give the same model the entire exchange, cast, rules, source, draft and
+   optional Japanese. Request only clear corrections to meaning, subtext,
+   naturalness, gender and address. Preserve ambiguity and cue boundaries.
+   Compare suggested edits without applying them.
+3. Repeat with fresh drafts grouped by original cue. Include the app's actual
+   speaker and listener hints. Require one replacement string per original
+   part and consistent treatment of repeated terms.
+
+| Trial | Observed result |
+| --- | --- |
+| English, flat review | Minor wording change. Missed the wrong formal address in Jinshi's reply. |
+| English plus speech, flat review | Suggested negotiation in the question while leaving a different sense in the reply. Missed the contradiction between discomfort and dislike. |
+| English, grouped review | Returned malformed edits and assigned the wrong form to the pair. |
+| English plus speech, grouped review | Echoed source objects, added commentary and returned another answer. No usable correction. |
+
+All four drafts preserved Jinshi's masculine self-reference and Basen's
+formal address. Both speech-assisted drafts used the intended informal reply,
+but overstated Basen's discomfort as dislike. Neither review recovered the
+courtship implication consistently. The scene plays on different readings
+of a term for strategy. An explicit romantic paraphrase can also erase
+that ambiguity. Matching the downloaded wording alone would be a poor score.
+
+### Why a saved address rule can be missed
+
+In the grouped run the ASS label identified Jinshi on cue 14 (unit 19).
+The listener was absent. Without a confirmed pair, the app correctly skipped
+its one-to-one address check. A fresh speaker pass supplied Basen even at
+temperature zero. In a separate controlled pair of English runs, setting
+only that unit's listener to unknown produced вы and setting it to Basen
+produced ты. This isolates a real failure mode in this clip. It cannot
+establish what happened in an older deployed job.
+
+Test a focused second listener check on ambiguous direct replies before
+trying a general rewrite. Require local evidence and a known cast ID.
+Keep unknown available for thoughts, quotations, groups and scene changes.
+Measure both recovered pairs and new false assignments across more scenes.
+Keep existing address validation and reject edits that change unrelated text.
+
+## Experiment B — Create cues from audio alone
+
+Decode the 65-second mono 16 kHz clip. Use anonymous voice intervals from
+Community-1 as Qwen windows with the existing 120 ms padding. Supply no ASS
+boundaries, speaker names from the track, English text or Russian reference.
+
+* Community-1 produced 27 turns in 3.6 seconds. Four consecutive windows
+  around one name returned the entire vocabulary list. Three of those
+  windows were shorter than 40 ms.
+* Drop turns shorter than 100 ms and join adjacent turns of the same voice
+  across gaps up to 800 ms when the combined span stays within six seconds.
+  This produced 15 windows over the **whole clip**. The repeated vocabulary
+  disappeared. These trial thresholds can also discard genuine short speech.
+* Build a temporary Japanese SRT from those windows. Map speakers with the
+  anonymous voice IDs and translate to Russian. A 287 ms response was assigned
+  to the wrong voice. A direct reply merged with an internal thought, losing
+  the distinction between dialogue and narration. Recognition errors introduced
+  an unrelated reference to ninjas and obscured the explanation about pain.
+  The final aside lost its meaning. Masculine agreement survived, but a
+  third-person rendering obscured Basen's direct address.
+
+Before considering this for unattended use, test speech segmentation and
+word alignment separately from voice clustering. Check short replies,
+overlaps, readable durations, thought transitions, names and signs across
+multiple episodes. Audio alone cannot recover silent signs or ASS styling.
+This single scene gives no estimate of general accuracy or full-episode cost.
