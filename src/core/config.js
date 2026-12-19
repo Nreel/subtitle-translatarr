@@ -32,6 +32,7 @@ const {
 
 const DEFAULTS = {
   version: 2,
+  audio: { url: null, token: null, checkIntervalSeconds: 300 },
   languageProfile: {
     targetLang: null,
     sourceLanguages: [],
@@ -42,6 +43,9 @@ const DEFAULTS = {
     sourceLangLlmConfirm: false,
     sourceLangLlmPrompt: '',
     identifySpeakers: false,
+    audioSpeakers: false,
+    audioMismatch: 'analyze',
+    audioOffline: 'text',
     verifyTargetSubtitles: false,
     verifyTargetScope: 'monitored',
   },
@@ -174,6 +178,9 @@ function normalizeLanguageProfile(value) {
     sourceLangLlmConfirm: sourceLangMode === 'guess' && source.sourceLangLlmConfirm === true,
     sourceLangLlmPrompt,
     identifySpeakers: source.identifySpeakers === true,
+    audioSpeakers: source.audioSpeakers === true,
+    audioMismatch: ['text', 'skip'].includes(source.audioMismatch) ? source.audioMismatch : 'analyze',
+    audioOffline: source.audioOffline === 'wait' ? 'wait' : 'text',
     verifyTargetSubtitles: source.verifyTargetSubtitles === true,
     verifyTargetScope: source.verifyTargetScope === 'all' ? 'all' : 'monitored',
   };
@@ -289,6 +296,17 @@ function safeArrConnection(value) {
   }
 }
 
+function audioOrigin(value, strict = false) {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password &&
+        url.pathname === '/' && !url.search && !url.hash) return url.origin;
+  } catch { /* invalid origin */ }
+  if (strict) throw Object.assign(new Error('Use an HTTP or HTTPS service address without a path or login.'), { statusCode: 400 });
+  return '';
+}
+
 class SettingsStore {
   /**
    * @param {{ path: string, env?: Record<string,string|undefined> }} options
@@ -318,6 +336,12 @@ class SettingsStore {
     }
 
     this.data.version = 2;
+    const audio = this.data.audio;
+    this.data.audio = {
+      url: audio?.url == null ? null : audioOrigin(audio.url),
+      token: typeof audio?.token === 'string' ? audio.token : null,
+      checkIntervalSeconds: normalizeIntervalSeconds(audio?.checkIntervalSeconds),
+    };
     this.data.languageProfile = normalizeLanguageProfile(this.data.languageProfile);
     this.data.output = {
       format: FORMATS.includes(this.data.output?.format) ? this.data.output.format : 'ass',
@@ -397,6 +421,43 @@ class SettingsStore {
   /** Internal settings (includes secrets; never send directly to the browser). */
   getSettings() {
     return this.data;
+  }
+
+  audioSettingsPatch(patch) {
+    const saved = this.data.audio;
+    const next = { ...saved };
+    if (patch.checkIntervalSeconds !== undefined) next.checkIntervalSeconds = normalizeIntervalSeconds(patch.checkIntervalSeconds);
+    if (patch.useEnvironment === true) return { ...next, url: null, token: null };
+    const current = this.getAudioConnection();
+    if (patch.url !== undefined) {
+      const url = audioOrigin(String(patch.url ?? '').trim(), true);
+      if (url !== current.url) {
+        next.url = url;
+        next.token = '';
+      }
+    }
+    if (typeof patch.token === 'string') {
+      const token = patch.token.trim();
+      if (token.length > 4000 || /[^!-~]/.test(token)) {
+        throw Object.assign(new Error('Enter a valid audio service token.'), { statusCode: 400 });
+      }
+      next.token = token;
+      next.url = next.url ?? current.url;
+    }
+    return next;
+  }
+
+  getAudioConnection(audio = this.data.audio) {
+    const fromEnvironment = audio.url === null;
+    const url = fromEnvironment ? audioOrigin(this.env.AUDIO_ANALYSIS_URL) : audio.url;
+    const token = fromEnvironment ? this.env.AUDIO_ANALYSIS_TOKEN : audio.token;
+    return { url, token: url ? String(token || '').trim() : '', fromEnvironment,
+      checkIntervalSeconds: audio.checkIntervalSeconds };
+  }
+
+  publicAudioSettings() {
+    const { token, ...audio } = this.getAudioConnection();
+    return { ...audio, hasToken: Boolean(token), environmentUrl: audioOrigin(this.env.AUDIO_ANALYSIS_URL) };
   }
 
   getLanguageProfile() {
@@ -536,6 +597,7 @@ class SettingsStore {
     }
     return {
       languageProfile: this.getLanguageProfile(),
+      audio: this.publicAudioSettings(),
       output: this.getOutputSettings(),
       preview: this.getPreviewSettings(),
       statusBar: this.getStatusBarSettings(),
@@ -583,6 +645,7 @@ class SettingsStore {
     if (!isPlainObject(patch)) return this.snapshot();
     const next = { ...this.data };
 
+    if (isPlainObject(patch.audio)) next.audio = this.audioSettingsPatch(patch.audio);
     if (isPlainObject(patch.languageProfile)) {
       next.languageProfile = normalizeLanguageProfile({
         ...this.data.languageProfile,

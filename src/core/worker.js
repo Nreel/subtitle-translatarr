@@ -68,7 +68,8 @@ const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode } = require('./t
 const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
-const { speakerKey, mapSpeakers } = require('./speakers');
+const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
+const { analyzeAudio } = require('./audio-speakers');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
 const {
@@ -259,14 +260,22 @@ class Worker {
       const limit = 1;
       while (!this.closed && this.runningJobs.size < limit) {
         // Local preparation may run while a context job waits for the PC.
-        const identify = this.settings.getLanguageProfile().identifySpeakers;
-        const prepare = this.state.queue.find((item) => (identify || item.identifySpeakers) &&
+        const profile = this.settings.getLanguageProfile();
+        const isWaiting = (item) => profile.audioSpeakers && profile.audioOffline === 'wait'
+          && item.audioRetryAt > Date.now();
+        const prepare = this.state.queue.find((item) =>
+          (profile.audioSpeakers || profile.identifySpeakers || item.identifySpeakers) &&
           item.type === 'translate' && item.state === 'queued' && !item.recovery && !item.cancelRequested
-          && item.trackId && item.preparedTrack !== item.trackId);
+          && item.trackId && !isWaiting(item) && (item.preparedTrack !== item.trackId ||
+            (profile.audioSpeakers && item.audioMap?.trackId !== item.trackId)));
         const job = prepare || this.queue.pickNext({
+          isWaiting,
           isTitleBlocked: (titleId) => this.queue.hasActiveContext(titleId),
         });
-        if (!job) break;
+        if (!job) {
+          if (this.state.queue.some(isWaiting)) this.scheduleRetry();
+          break;
+        }
 
         const hadRecovery = Boolean(job.recovery);
         if (hadRecovery) {
@@ -1196,6 +1205,8 @@ class Worker {
       phase: 'speakers', message, backendName, done, total,
       percent: total ? Math.round(done * 100 / total) : null,
     });
+    // Batch counters belong to the live job. Keep audio milestones and errors in History.
+    if (stage === 'progress' && total != null && !error) return;
     this.queue.emitQueueEvent(job, 'speakers-' + stage, {
       summary: message + ' — ' + this.queue.jobDescription(job), ok: !error, error,
     });
@@ -1204,7 +1215,20 @@ class Worker {
   async prepareSpeakers(job, signal) {
     const title = this.state.titles[job.titleId];
     const file = Object.values(title?.files ?? {}).find((entry) => entry.path === job.filePath);
+    const profile = this.settings.getLanguageProfile();
+    delete job.audioRetryAt;
+    if (profile.audioSpeakers && file && !file.tracks?.some((entry) => entry.audioStreams)) {
+      await this.library.reprobeFile(file);
+      if (!job.manual && file.tracks.length) {
+        const choice = selectSourceTrack(file.tracks, profile, { ignoreTargetSubtitle: true });
+        if (!choice.track) return { skip: true, reason: 'No matching source subtitle' };
+        job.trackId = file.selectedTrackId = choice.track.id;
+        job.trackLabel = trackLabel(choice.track);
+      }
+    }
     const track = file?.tracks?.find((entry) => entry.id === job.trackId);
+    delete job.speakerMap;
+    delete job.audioMap;
     this.speakerProgress(job, 'preparing', 'Reading subtitle speaker labels');
     try {
       if (!track) throw new Error('Source track unavailable');
@@ -1216,8 +1240,49 @@ class Worker {
       if (signal.aborted) throw error;
       this.speakerProgress(job, 'fallback', 'Will retry subtitle extraction before translation', null, errorText(error));
     }
+    if (profile.audioSpeakers && track) {
+      const result = await this.prepareAudio(job, track, profile, signal);
+      if (result) return result;
+    }
+    if (profile.audioSpeakers) job.audioMap ??= { trackId: job.trackId };
     job.preparedTrack = job.trackId;
     return { nextStep: 'Waiting for context and speaker identification' };
+  }
+
+  async prepareAudio(job, track, profile, signal) {
+    const streams = track.audioStreams || [];
+    const code = languageProfileKey(trackLanguageCode(track, profile.sourceLangMode, profile));
+    const match = streams.find((entry) => code && languageProfileKey(entry.code) === code);
+    if (!match && !job.manual && profile.audioMismatch === 'skip') {
+      return { skip: true, reason: 'No audio matches the source subtitle language' };
+    }
+    const stream = match || ((profile.audioMismatch ?? 'analyze') === 'analyze' && streams[0]);
+    if (!stream) {
+      this.speakerProgress(job, 'audio-skipped', 'No matching audio available. Using subtitle text');
+      return;
+    }
+    const language = stream.code || 'untagged';
+    const progress = (message) => this.speakerProgress(job, 'progress', message, 'pyannote');
+    this.speakerProgress(job, 'audio-started', 'Extracting ' + language + ' audio' +
+      (match ? '' : ' without a subtitle language match'), 'pyannote');
+    try {
+      const { subtitle: source } = await this.loader.loadTrack(track, { signal });
+      const voices = await analyzeAudio({ track, stream, tools: this.tools, events: source.events,
+        signal, progress, ...this.settings.getAudioConnection() });
+      const count = Object.keys(voices).length;
+      job.audioMap = { trackId: track.id, voices,
+        key: speakerKey(track.id, subtitle.toUnits(source), [], source.events) };
+      this.speakerProgress(job, 'audio-done', 'Matched voices to ' + count + ' of ' + source.events.length + ' cues', 'pyannote');
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const wait = profile.audioOffline === 'wait' && error.audioOffline;
+      const message = wait ? 'Waiting for audio service' : 'Audio analysis unavailable. Using subtitle text';
+      this.speakerProgress(job, wait ? 'audio-waiting' : 'audio-fallback', message, 'pyannote', errorText(error));
+      if (wait) {
+        job.audioRetryAt = Date.now() + this.settings.getQueueSettings().backendCheckSeconds * 1000;
+        return { nextStep: message };
+      }
+    }
   }
 
   async runTranslateJob(job, resolved, controller) {
@@ -1310,30 +1375,40 @@ class Worker {
 
     const backendName = backend.name || backend.id || 'OpenAI-compatible';
 
-    const identifySpeakers = profile.identifySpeakers || job.identifySpeakers;
+    if (!profile.audioSpeakers && job.audioMap) {
+      delete job.audioMap;
+      delete job.speakerMap;
+    }
+    const identifySpeakers = profile.audioSpeakers || profile.identifySpeakers || job.identifySpeakers;
+    if (profile.audioSpeakers && job.audioMap?.trackId !== track.id) {
+      job.trackId = track.id;
+      return this.prepareSpeakers(job, signal);
+    }
     if (identifySpeakers && client.contextMode !== 'none' && contextProfile.characters.length) {
       const loaded = await this.loader.loadTrack(track, { signal });
       const units = subtitle.toUnits(loaded.subtitle);
       const characters = contextProfile.characters;
-      const key = speakerKey(track.id, units, characters);
+      const key = speakerKey(track.id, units, characters, loaded.subtitle.events);
+      const voices = profile.audioSpeakers && job.audioMap?.key === speakerKey(track.id, units, [], loaded.subtitle.events)
+        ? job.audioMap.voices : {};
       if (units.length && job.speakerMap?.key !== key) {
         this.speakerProgress(job, 'started', 'Identifying speakers and listeners', backendName);
         try {
           const rows = await mapSpeakers({
-            client, units, characters, signal,
+            client, units, characters, signal, voices,
             progress: (done, total) => this.speakerProgress(job, 'progress',
               'Checking dialogue ' + done + ' / ' + total, backendName, null, done, total),
           });
           if (signal.aborted) throw this.cancellationError();
           job.speakerMap = { key, rows };
-          this.speakerProgress(job, 'done', 'Matched ' + Object.keys(rows).length + ' lines to characters', backendName);
+          this.speakerProgress(job, 'done', 'Matched ' + Object.values(rows).filter((r) => r.speaker || r.to).length + ' lines to characters', backendName);
         } catch (error) {
           if (signal.aborted) throw error;
           const retry = error.retryableBackend || isBackendUnavailableError(error);
           this.speakerProgress(job, retry ? 'failed' : 'fallback',
-            retry ? 'Speaker identification interrupted' : 'Using explicit subtitle labels only', backendName, errorText(error));
+            retry ? 'Speaker identification interrupted' : 'Using available speaker labels', backendName, errorText(error));
           if (retry) throw error;
-          job.speakerMap = { key, rows: {} };
+          job.speakerMap = { key, rows: voiceMatches(units, speakerHints(units, characters).hints, voices) };
         }
         return { nextStep: 'Speaker check complete. Ready to translate' };
       }
@@ -1360,9 +1435,9 @@ class Worker {
     };
     const emit = (event) => {
       if (!event || typeof event !== 'object') return;
-      if (event.type?.startsWith('agreement:')) {
+      if (event.type?.startsWith('agreement:') || event.type?.startsWith('address:')) {
         this.queue.setProgress(job, {
-          phase: 'agreement', message: event.message, backendName,
+          phase: event.type.split(':')[0], message: event.message, backendName,
         });
         this.queue.emitQueueEvent(job, event.type.replace(':', '-'), {
           summary: event.message + ' — ' + this.queue.jobDescription(job),

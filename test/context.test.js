@@ -38,6 +38,7 @@ test('emptyProfile returns a fresh default profile', () => {
     tone: '',
     setting: '',
     characters: [],
+    addressRules: [],
     glossary: [],
     noTranslate: [],
     style: {

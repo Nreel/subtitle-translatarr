@@ -218,6 +218,12 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/audio/test') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await app.testAudioConnection(body?.audio ?? {}));
+      return true;
+    }
+
     if (method === 'POST' && pathname === '/api/backends/test') {
       const body = await readJsonBody(req);
       const result = await app.testBackend(body.backend);
@@ -403,6 +409,11 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
 
     if (method === 'POST' && pathname === '/api/queue/clear') {
       sendJson(res, 200, app.clearQueue());
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/queue/history') {
+      sendJson(res, 200, app.searchHistory(Object.fromEntries(url.searchParams)));
       return true;
     }
 

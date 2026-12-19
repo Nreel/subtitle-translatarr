@@ -28,8 +28,9 @@ Session cookie: `HttpOnly; SameSite=Lax; Path=/; Max-Age=30 days`; `Secure` when
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, statusBar, activeJobs, history, titles, events (all retained, up to 100), libraryScan, metadataHealth, arrHealth, backendHealthCheck). Job and queue-event entries include `target` (`titleId`, `type`, `seasonKey`, `fileId`, `filePath`, `href`) for direct navigation to the episode file card or season glossary. Events with a stored `target` (e.g. scan/notification links) expose `{ href }` when no job target applies. |
+| GET | `/api/overview` | — | Overview object (worker, backends, tools, language profile, statusBar, activeJobs, history, titles, events (up to 100, excluding successful dialogue counters), libraryScan, metadataHealth, arrHealth, backendHealthCheck). Job and queue-event entries include `target` (`titleId`, `type`, `seasonKey`, `fileId`, `filePath`, `href`) for direct navigation to the episode file card or season glossary. Events with a stored `target` (e.g. scan/notification links) expose `{ href }` when no job target applies. |
 | GET | `/api/settings` | — | Settings snapshot (`languageProfile`, `output`, `preview`, `library`, `queue`, `context`, `promptDefaults`, `modelPresets`, `backends`, `metadata`, `arr`, `languages`, `tools`). Secrets redacted. |
+| POST | `/api/audio/test` | `{ audio?: { url?, token?, useEnvironment? } }` | Tests the current or proposed service without saving or sending audio. Returns availability, latency, and device detail (`cpu`, `cuda` or `legacy`). |
 | PUT | `/api/settings` | Partial settings patch | `{ ok: true, settings }`. Saves, invalidates pool/reconciles titles, kicks worker. |
 | POST | `/api/backends/test` | `{ backend: { baseUrl, apiKey?, model?, ... } }` | `{ ok, model, models: [{id,loaded,contextLength}], error, latencyMs }`. |
 | POST | `/api/arr/tokens/regenerate` | `{ source: "sonarr"\|"radarr"\|"bazarr" }` | `{ ok: true, settings }` with new webhook URL/token. |
@@ -143,6 +144,13 @@ connectivity/model list before saving.
 
 ### Titles, context, files & queue
 
+The language profile also accepts `audioSpeakers` (boolean, default false),
+`audioMismatch` (`analyze` by default, `text` or `skip`) and `audioOffline`
+(`text` by default or `wait`). Configure the [service connection](audio-analysis.md) with the
+`audio` patch (`url`, write-only `token`, `checkIntervalSeconds`, `useEnvironment`).
+An omitted token is preserved only at the same origin. Settings expose `hasToken`,
+`fromEnvironment`, `environmentUrl` and `health`. Overview exposes `audioHealth` and `audioHealthCheck` (configured, automatic and checking flags for the saved service). Queued jobs waiting for audio include `audioRetryAt` in Unix milliseconds.
+
 An optional `identifySpeakers: true` on a manual file translation enables a dialogue
 pass for that job only. The global switch is `languageProfile.identifySpeakers` (default
 false). The pass needs a season character profile and a backend with context enabled.
@@ -159,6 +167,7 @@ false). The pass needs a season character profile and a backend with context ena
 | POST | `/api/queue/missing` | optional `{ titleId }` | Queue translations for all scanned files missing target subtitles (global or one title). Returns `{ ok, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`. Manual queueing ignores the library monitor mode (including in `none` mode) and marks jobs `userQueued` so they survive monitor-mode pruning until cancelled, a target subtitle appears, or the file/title is deleted; `unmonitored` is `0` unless a monitored-only pass is requested. |
 | POST | `/api/queue/mismatches` | optional `{ titleId, fileId }` | Queue translations for files whose current-target `targetVerification.status` is `mismatch` (verified target subtitle actually in another language). Returns `{ ok, titles, files, queued, updated, alreadyQueued, mismatches, unscanned, noSourceTrack, missing, unmonitored }`. Sets `replaceMismatch: true` and `userQueued: true`; uses verified detected language as source override for mislabeled target tracks; mismatched target sidecars are moved aside to `.mismatch-*.bak` after successful replacement. |
 | POST | `/api/queue/clear` | — | `{ ok: true, cleared }`; removes all active jobs via `Queue.clearAll` (queued jobs become history `cancelled` with reason `Queue cleared by user`; running jobs are cancelled). |
+| GET | `/api/queue/history` | Optional query parameters `q`, `category`, `type`, `eventLimit`, `jobLimit` | Searches all retained history before limiting results. Returns `events`, `history`, matching totals `eventCount` and `jobCount`, and category-wide `types` pairs of value and count. Limits default to 10 each, capped at 100 events and 200 jobs. Increase either limit to expand the newest-first result list. |
 | POST | `/api/queue/history/clear` | — (no body required) | `{ ok: true, removedJobs, removedEvents }`; clears completed/failed/cancelled/skipped job history (`state.history`) and the event feed (`state.events`, including webhook/integration/queue/scan/notification events). The active queue, titles, contexts, and active jobs are untouched; persisted immediately. |
 | POST | `/api/queue/requeue` | — (no body required) | `{ ok: true, cleared, titles, files, queued, updated, alreadyQueued, alreadyTarget, unscanned, noSourceTrack, missing, unmonitored }`; clears all active jobs (`skipped`, reason `Requeued for the current library monitor mode and language profile`), queues monitored missing translations for the current monitor mode/profile, evaluates all titles for auto context when `queue.autoContext` is enabled, persists, and kicks the worker. |
 | POST | `/api/queue/:jobId/cancel` | — | `{ ok: true }`; cancels queued/running job. |
@@ -356,3 +365,11 @@ completed/active translation jobs and drives the **Source track:** history line.
 `GET /` serves `src/web/index.html`; static `.html/.js/.css/.svg/.png/.ico/.woff2` files are
 served from `src/web` with path traversal protection. There is no SSE/WebSocket endpoint;
 the UI polls `/api/overview` every 1.5s while visible.
+
+### Context address rules
+
+The season profile accepts `addressRules` as an array of up to 200 entries, e.g.
+`{"speaker":"Jinshi","listener":"Basen","form":"ты","relationship":"Trusted aide"}`.
+Use unique original character names. Each direction is independent. Only **ты** and
+**вы** are accepted. Unknown names, self-references and contradictory choices for
+the same direction are discarded. The optional relationship is limited to 200 characters.

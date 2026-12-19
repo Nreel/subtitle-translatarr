@@ -13,6 +13,7 @@ const { Library } = require('./library');
 const { fetchArrLibrary, testArrConnection } = require('./arr-sync');
 const { testBazarrConnection, requestBazarrScan } = require('./bazarr');
 const { probeMetadataProvider, getProvider } = require('./metadata');
+const { probeAudio } = require('./audio-speakers');
 const { AvailabilityMonitor } = require('./availability');
 const { cleanupMediaTempFiles, cleanupDataTempFiles, cleanupCacheTempFiles } = require('./temp');
 
@@ -26,6 +27,7 @@ const {
   buildHealth,
   buildSettingsView,
   buildOverview,
+  buildHistory,
   buildTitleView,
 } = require('./views');
 const {
@@ -159,6 +161,7 @@ class App {
       logger: this.logger,
     });
 
+    this.audioMonitor = this.createAudioMonitor();
     this.metadataMonitor = new AvailabilityMonitor({
       name: 'metadata',
       getTargets: () => this.settings.getMetadataProviders(),
@@ -176,6 +179,28 @@ class App {
       probeTarget: (source, { override }) => this.probeArrConnectionHealth(source, override),
       logger: this.logger,
     });
+  }
+
+  createAudioMonitor() {
+    return new AvailabilityMonitor({
+      name: 'audio',
+      getTargets: () => this.settings.getAudioConnection().url ? ['saved'] : [],
+      getIntervalSeconds: () => this.settings.getAudioConnection().checkIntervalSeconds,
+      probeTarget: (_, { override }) => probeAudio(override || this.settings.getAudioConnection(), this.fetchImpl),
+      logger: this.logger,
+    });
+  }
+
+  async testAudioConnection(patch = {}) {
+    const saved = this.settings.getAudioConnection();
+    const draft = this.settings.getAudioConnection(this.settings.audioSettingsPatch(patch));
+    const same = draft.url === saved.url && draft.token === saved.token;
+    return this.audioMonitor.test(same ? 'saved' : 'draft', draft);
+  }
+
+  startAudioMonitor() {
+    this.audioMonitor.start();
+    if (this.audioMonitor.intervalMs()) void this.audioMonitor.runCycle();
   }
 
   metadataCredentialsFor(providerId, override) {
@@ -422,6 +447,7 @@ class App {
     this.scanClosed = false;
     this.backendHealthClosed = false;
     this.arrMonitorSyncClosed = false;
+    this.startAudioMonitor();
     this.metadataMonitor.start();
     this.arrMonitor.start();
     this.restartArrMonitorSync();
@@ -1034,6 +1060,7 @@ class App {
   }
 
   async stop() {
+    this.audioMonitor.stop();
     this.metadataMonitor.stop();
     this.arrMonitor.stop();
     this.arrMonitorSyncClosed = true;
@@ -1093,9 +1120,14 @@ class App {
 
   settingsView() {
     const view = buildSettingsView(this.settings, this.tools);
+    view.audio.health = this.audioMonitor.stateFor('saved');
     if (view && view.metadata) view.metadata.health = this.metadataMonitor.view();
     if (view && view.arr) view.arr.health = this.arrMonitor.view();
     return view;
+  }
+
+  searchHistory(params) {
+    return buildHistory(this, params);
   }
 
   overview() {
@@ -1117,6 +1149,13 @@ class App {
       },
     });
     if (view) {
+      view.audioHealth = this.audioMonitor.stateFor('saved');
+      const audio = this.settings.getAudioConnection();
+      view.audioHealthCheck = {
+        configured: Boolean(audio.url),
+        automatic: Boolean(audio.url && audio.checkIntervalSeconds),
+        checking: this.audioMonitor.inFlight.has('saved'),
+      };
       view.metadataHealth = this.metadataMonitor.view();
       view.arrHealth = this.arrMonitor.view();
       view.backendHealthCheck = this.backendHealthStatus();
@@ -1214,6 +1253,7 @@ class App {
       throw httpError(400, 'invalid settings patch');
     }
     const before = this.settings.getSettings();
+    const beforeAudio = JSON.stringify(before.audio);
     const beforeMeta = {
       providers: JSON.stringify(before.metadata?.providers ?? []),
       credentials: JSON.stringify(before.metadata?.credentials ?? {}),
@@ -1228,6 +1268,12 @@ class App {
     const beforeAutoContext = before.queue?.autoContext !== false;
     this.settings.save(patch);
     const after = this.settings.getSettings();
+    if (beforeAudio !== JSON.stringify(after.audio)) {
+      this.audioMonitor.stop();
+      this.audioMonitor = this.createAudioMonitor();
+      this.startAudioMonitor();
+      for (const job of this.state.queue) delete job.audioRetryAt;
+    }
     const afterTargetLang = after.languageProfile?.targetLang ?? null;
     const afterProfile = JSON.stringify(normalizeLanguageProfile(after.languageProfile));
     const profileChanged = beforeProfile !== afterProfile;

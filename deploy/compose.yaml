@@ -12,6 +12,8 @@ services:
     environment:
       - PORT=5760
       - DATA_DIR=/data
+      - AUDIO_ANALYSIS_URL=${AUDIO_ANALYSIS_URL:-}
+      - AUDIO_ANALYSIS_TOKEN=${AUDIO_ANALYSIS_TOKEN:-}
       - AUTH_USERNAME=__AUTH_USERNAME__
       - AUTH_PASSWORD=__AUTH_PASSWORD__
       - TZ=__TZ__

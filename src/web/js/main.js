@@ -1,5 +1,6 @@
 // Application bootstrap: login/logout, header, banners, hash routing, polling.
 
+import { audioStatus, audioRetry } from './audio-status.js';
 import { state } from './store.js';
 import { api, setUnauthorizedHandler } from './api.js';
 import { h, clear, formatDate, toast } from './dom.js';
@@ -12,6 +13,7 @@ import { onNotice, showQueueNotice } from './notifications.js';
 const headerEl = document.getElementById('app-header');
 const bannersEl = document.getElementById('banners');
 const viewEl = document.getElementById('view');
+const audioStatusEl = document.getElementById('audio-status');
 const backendStatusEl = document.getElementById('backend-status');
 let backendStatusMeta = null;
 let backendStatusLabelEl = null;
@@ -119,6 +121,7 @@ function clearSessionState() {
   backendStatusLabelEl = null;
   backendStatusTooltipBase = '';
   resetSettingsState();
+  audioStatusEl.hidden = true;
   headerEl.hidden = true;
   clear(bannersEl);
   bannersEl.hidden = true;
@@ -340,7 +343,24 @@ function refreshHeaderBackendStatusText() {
   backendStatusEl.setAttribute('aria-label', `Backend status: ${label}${dynamicLine ? `. ${dynamicLine}.` : ''}`);
 }
 
+function updateAudioStatus(overview) {
+  const status = audioStatus(overview);
+  audioStatusEl.hidden = !status;
+  if (!status) return;
+  const health = overview.audioHealth;
+  const details = [status.detail];
+  if (health?.checkedAt) details.push('Last check: ' + formatDate(health.checkedAt));
+  if (overview.audioHealthCheck?.automatic && health?.nextCheckAt) {
+    details.push('Next check due: ' + formatDate(health.nextCheckAt));
+  }
+  audioStatusEl.title = details.join('\n');
+  audioStatusEl.setAttribute('aria-label', [status.label, ...details].join(' '));
+  audioStatusEl.firstElementChild.className = 'status-dot ' + status.dot;
+  audioStatusEl.lastElementChild.textContent = status.label;
+}
+
 function updateHeaderStatus(overview) {
+  updateAudioStatus(overview);
   const backends = (overview && overview.backends) || [];
   const waiting = Boolean(overview && overview.worker && overview.worker.waitingForBackend);
   const running = Boolean(overview && overview.worker && overview.worker.running);
@@ -622,7 +642,7 @@ function buildEventStatusTask(event) {
     };
   }
   const type = String(event.eventType || '').trim();
-  const speakers = type.startsWith('speakers-') || type.startsWith('agreement-');
+  const speakers = type.startsWith('speakers-') || type.startsWith('agreement-') || type.startsWith('address-');
   const languageConfirm = type.startsWith('language-confirm-');
   const languageCheck = type.startsWith('verify-');
   return {
@@ -650,7 +670,8 @@ function buildEventStatusTask(event) {
 function buildStatusTasks(overview) {
   const active = overview.activeJobs || [];
   const runningJobs = active.filter((job) => job.state === 'running');
-  const queued = active.filter((job) => job.state === 'queued').length;
+  const retry = audioRetry(overview);
+  const queued = active.filter((job) => job.state === 'queued').length - (retry?.count || 0);
   const scan = overview.libraryScan || { running: false, cancelling: false, done: 0, total: 0 };
   const scanRunning = Boolean(scan.running);
   const recovery = overview.worker && overview.worker.recovery ? overview.worker.recovery : null;
@@ -810,7 +831,18 @@ function buildStatusTasks(overview) {
     });
   }
 
-  if (overview.worker && overview.worker.waitingForBackend && runningJobs.length === 0 && !recoveryRowShown) {
+  if (retry) {
+    const delay = formatRetryCountdown(retry.at);
+    tasks.push({
+      key: 'audio-waiting', kind: 'waiting', category: 'status', warning: true,
+      dotClass: 'warn', stateText: 'Waiting for audio', stateRunning: false,
+      taskText: retry.count + (retry.count === 1 ? ' queued job' : ' queued jobs'),
+      subtaskText: delay === 'now' ? 'Audio retry due' : 'Retrying audio in ' + delay,
+      modelText: '', meta: '', indeterminate: false, cancelJobId: null,
+      showProgress: false, title: overview.audioHealth?.error || '',
+    });
+  }
+  if ((!retry || queued > 0) && overview.worker && overview.worker.waitingForBackend && runningJobs.length === 0 && !recoveryRowShown) {
     const backend = pickStatusBackend(overview, null);
     tasks.push({
       key: 'waiting',
@@ -873,11 +905,23 @@ function buildStatusTasks(overview) {
       stateText = idleBackendStateText(overview);
       subtaskText = idleBackendSubtask(overview);
     }
+    const audio = audioStatus(overview);
+    if (audio && audio.dot !== 'ok') {
+      dotClass = 'warn';
+      const due = Date.parse(overview.audioHealth?.nextCheckAt || '');
+      const countdown = audio.dot === 'bad' && Number.isFinite(due) ? formatRetryCountdown(due, now) : null;
+      const detail = countdown ? (countdown === 'now' ? 'Audio check due' : 'Checking audio in ' + countdown) : audio.detail;
+      if (noBackend || unavailable) subtaskText += ' ' + audio.label + '. ' + detail;
+      else {
+        stateText = audio.label;
+        subtaskText = detail;
+      }
+    }
     tasks.push({
       key: 'idle',
       kind: 'idle',
       category: 'status',
-      warning: noBackend || unavailable,
+      warning: dotClass === 'warn',
       dotClass,
       stateText,
       stateRunning: false,

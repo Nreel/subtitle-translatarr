@@ -305,6 +305,16 @@ export function buildContextPanel(detail, onEdit, options = {}) {
     charBlock.appendChild(h('div', { class: 'table-wrap' }, table));
   }
   panel.appendChild(charBlock);
+  if (profile.addressRules?.length) {
+    panel.appendChild(h('div', { class: 'context-block' },
+      h('h3', null, 'Russian forms of address'),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'table context-table' },
+        h('thead', null, h('tr', null, ['Speaker', 'Listener', 'Uses', 'Relationship'].map((label) =>
+          h('th', { scope: 'col' }, label)))),
+        h('tbody', null, profile.addressRules.map((rule) => h('tr', null,
+          h('td', null, rule.speaker), h('td', null, rule.listener),
+          h('td', null, h('strong', null, rule.form)), h('td', null, rule.relationship || '—'))))))));
+  }
 
   const glossary = Array.isArray(profile.glossary) ? profile.glossary : [];
   const glossaryBlock = h('div', { class: 'context-block', id: 'context-glossary' }, h('h3', null, `Glossary (${glossary.length})`));
@@ -384,6 +394,7 @@ function entryEditor(entries, character) {
     const remove = h('button', { type: 'button', class: 'btn', onclick: () => {
       rows.delete(row);
       row.remove();
+      list.dispatchEvent(new Event("change", { bubbles: true }));
       update();
     } }, 'Remove ' + name);
     const row = character
@@ -411,12 +422,88 @@ function entryEditor(entries, character) {
       h('legend', null, character ? 'Characters' : 'Glossary'),
       character ? h('p', { class: 'small muted' }, 'Open a character to edit names, gender, relationships and speech.') : null,
       list, h('div', { class: 'form-actions' }, button, count)),
+    names: () => [...rows.values()].map(({ source }) => ({ value: source.id, label: source.value.trim() })),
     read: () => [...rows.values()].map((controls) => {
       const item = Object.fromEntries(Object.entries(controls).map(([key, control]) =>
         [key, control.type === 'checkbox' ? control.checked : control.value.trim()]));
       if (item.preserve) item.target = item.source;
       return item;
     }),
+  };
+}
+
+function addressEditor(rules, characters) {
+  const list = h('div', { class: 'ctx-list' });
+  const rows = new Map();
+  const addButton = h('button', { type: 'button', class: 'btn', onclick: () => add({}) }, '+ Add rule');
+  const choices = () => [{ value: '', label: 'Choose a character' }, ...characters.names().filter((item) => item.label)];
+  const refresh = () => {
+    const options = choices();
+    for (const { speaker, listener } of rows.values()) {
+      for (const select of [speaker, listener]) {
+        const value = select.value;
+        select.replaceChildren(...options.map((o) => h('option', { value: o.value }, o.label)));
+        select.value = value;
+      }
+    }
+    addButton.disabled = rows.size >= 200 || options.length < 3;
+  };
+  function add(rule) {
+    const names = choices();
+    const person = (label) => makeSelect(names, names.find((o) => o.label === label)?.value || '',
+      { class: 'input', required: true });
+    const speaker = person(rule.speaker);
+    const listener = person(rule.listener);
+    const form = makeSelect([{ value: 'ты', label: 'ты · informal' }, { value: 'вы', label: 'вы · formal' }],
+      rule.form || 'ты', { class: 'input' });
+    const relationship = h('input', { class: 'input', maxlength: 200, value: rule.relationship || '',
+      placeholder: 'For example, speaks to a trusted aide' });
+    const row = h('div', { class: 'ctx-entry' },
+      h('div', { class: 'form-grid cols-3' },
+        ...[speaker, listener, form].map((control, i) =>
+          h('label', { class: 'field' }, ['Speaker', 'Listener', 'Uses'][i], control))),
+      h('div', { class: 'form-actions' },
+        h('label', { class: 'field ctx-relationship' }, 'Relationship (optional)', relationship),
+        h('button', { class: 'btn', type: 'button', onclick: () => {
+          rows.delete(row);
+          row.remove();
+          refresh();
+        } }, 'Remove rule')));
+    rows.set(row, { speaker, listener, form, relationship });
+    list.appendChild(row);
+    addButton.disabled = rows.size >= 200;
+    if (!rule.speaker) speaker.focus();
+  }
+  characters.element.addEventListener('change', refresh);
+  characters.element.addEventListener('input', (event) => {
+    if (event.target.id.endsWith('-source')) refresh();
+  });
+  for (const rule of rules || []) add(rule);
+  refresh();
+  return {
+    element: h('fieldset', { class: 'ctx-editor' }, h('legend', null, 'Russian forms of address'),
+      h('p', { class: 'small muted' }, 'Add two characters first. Each rule applies in one direction when the speaker and listener are known. Add a second rule for the reply. Leave uncertain pairs out.'),
+      list, h('div', { class: 'form-actions' }, addButton)),
+    read() {
+      const names = characters.names();
+      const seen = new Set();
+      return [...rows.values()].map((row) => {
+        const resolve = (control) => {
+          const name = names.find((o) => o.value === control.value)?.label;
+          if (!name || names.filter((o) => o.label.toLowerCase() === name.toLowerCase()).length !== 1) {
+            throw new Error('Choose characters with unique original names in each address rule.');
+          }
+          return name;
+        };
+        const speaker = resolve(row.speaker);
+        const listener = resolve(row.listener);
+        const key = JSON.stringify([speaker, listener]);
+        if (speaker === listener) throw new Error('Choose a different listener for ' + speaker + '.');
+        if (seen.has(key)) throw new Error('Keep only one rule for ' + speaker + ' → ' + listener + '.');
+        seen.add(key);
+        return { speaker, listener, form: row.form.value, relationship: row.relationship.value.trim() };
+      });
+    },
   };
 }
 
@@ -486,6 +573,9 @@ export function buildContextForm(profile, handlers, options = {}) {
     formError: h('p', { class: 'form-error', role: 'alert', hidden: true }),
   };
 
+  if (/^ru(?:-ru)?$/i.test(options.targetLang || profile.targetLang || '') || profile.addressRules?.length) {
+    fields.addressRules = addressEditor(profile.addressRules, fields.characters);
+  }
   fields.form = h('form', {
     class: 'card context-form', id: 'context-edit-form',
     onsubmit: (event) => { event.preventDefault(); handlers.onSubmit(); },
@@ -518,6 +608,7 @@ export function buildContextForm(profile, handlers, options = {}) {
       field('Scene reset', h('label', { class: 'checkbox', for: 'ctx-reset-scene' },
         fields.resetContinuityAtScene, h('span', null, 'Reset continuity at scene')), { className: 'span-2' }))),
   fields.characters.element,
+  fields.addressRules?.element,
   fields.glossary.element,
   field('Keep unchanged (one term per line)', fields.noTranslate, {
     hint: 'Names, brands or phrases that should stay in the original language.',

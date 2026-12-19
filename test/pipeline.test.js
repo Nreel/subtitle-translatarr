@@ -1262,3 +1262,55 @@ test('Russian gender correction retries only the affected line before preview an
     assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(expected + '\nОна была одна.'));
   }
 });
+
+test('Russian address rules survive batch boundaries, reject rewrites and respect disabled context', async () => {
+  const { speakerKey } = require('../src/core/speakers');
+  const { normalizeContextProfile } = require('../src/core/context');
+  for (const mode of ['correct', 'rewrite', 'none', 'other', 'unknown', 'exception']) {
+    const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'You overestimate me.\nThank you.'));
+    const loaded = await ctx.scan.loadTrack(ctx.track);
+    const profile = normalizeContextProfile({
+      characters: [{ source: 'Jinshi' }, { source: 'Basen' }],
+      addressRules: [
+        { speaker: 'Jinshi', listener: 'Basen', form: 'ты', relationship: 'Trusted aide' },
+        { speaker: 'Basen', listener: 'Jinshi', form: 'вы' },
+      ],
+    });
+    const rows = {
+      0: { speaker: 'C1', to: mode === 'unknown' ? null : 'C2', addressException: mode === 'exception' ? 'register' : null },
+      1: { speaker: 'C2', to: 'C1' },
+    };
+    const speakerMap = { rows, key: speakerKey(ctx.track.id, subtitle.toUnits(loaded.subtitle),
+      profile.characters, loaded.subtitle.events) };
+    const requests = [];
+    const events = [];
+    const client = {
+      engine: 'llm', sequential: true, contextMode: mode === 'none' ? 'none' : 'system',
+      async translate(req) {
+        requests.push(req);
+        if (req.hints?.[0].addressCorrection) return { texts: [mode === 'rewrite' ? 'Ты слишком добр.' : 'Ты меня переоцениваешь.'] };
+        return { texts: req.texts.map((s) => s.startsWith('You') ? 'Вы меня переоцениваете.' : 'Благодарю вас.') };
+      },
+    };
+    const result = await runTranslation({
+      jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: mode === 'other' ? 'DE' : 'RU',
+      speakerMap, contextProfile: profile, batchLines: 1, outputMode: 'sidecar', format: 'srt',
+      scan: ctx.scan, client, tools, emit: (e) => events.push(e),
+    });
+    assert.deepEqual(result.errors, []);
+    const checked = ['correct', 'rewrite'].includes(mode);
+    assert.equal(requests.length, checked ? 3 : 2);
+    assert.equal(requests[0].hints?.[0].addressForm, checked ? 'ты' : undefined);
+    if (checked) {
+      assert.equal(requests[0].hints[0].listenerName, 'Basen');
+      assert.equal(requests[0].hints[0].relationship, 'Trusted aide');
+      assert.equal(requests[1].hints[0].addressCorrection.conflict, 'вы');
+      assert.equal(requests[2].hints[0].addressForm, 'вы');
+      assert.ok(events.some((e) => e.type === (mode === 'correct' ? 'address:done' : 'address:fallback')));
+    }
+    const expected = mode === 'correct' ? 'Ты меня переоцениваешь.' : 'Вы меня переоцениваете.';
+    assert.equal(events.find((e) => e.type === 'lines:done').results[0].target, expected);
+    assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(expected));
+    assert.equal(result.warnings.length, mode === 'rewrite' ? 1 : 0);
+  }
+});

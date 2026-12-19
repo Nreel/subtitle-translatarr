@@ -428,18 +428,39 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 | Cancelled during extraction/write | Temp files are cleaned; a committed output/context is verified and finished properly, otherwise the job settles `cancelled` with no partial target. |
 | Bazarr scan-disk request fails | Recorded as a failed `bazarr` `scan-disk` integration event and logged; translation still succeeds. |
 
+## Browsing history
+
+Queue → History shows the newest 10 matching events and 10 completed jobs.
+Scroll down inside either table to load older entries automatically in groups of 10.
+The column headers stay visible and each table keeps its own scroll position. **Search all saved history**
+asks the server to check up to 100 events and 200 completed jobs, including jobs
+outside the dashboard's 50 most recent results. Search matches text regardless of
+capitalization, including titles, episode labels, paths, warnings and errors.
+Category and type filters narrow the results. Changing the search or filters resets
+both lists to the first 10 matches. Cleared and expired records are unavailable.
+
 ## Speaker identification
 
 When enabled, one translation entry progresses through separate serialized steps.
+[Audio analysis](audio-analysis.md) can run with local preparation. The job reports
+`speakers-audio-started`, `speakers-progress` and completion, skip, fallback or waiting.
+Waiting on audio leaves other eligible work runnable. Audio fallback uses dialogue
+identification. The job discards the voice map on completion.
 Local subtitle preparation can run before the backend or season context is ready.
 The model pass waits for context and a healthy backend. The same job then returns to the
 queue for translation. Completed mappings are stored on the active job, keyed by track,
 dialogue and character profiles. A changed input invalidates the map. An interrupted
 mapping restarts, and an unusable reply falls back to explicit labels. Queue events
-prefixed `speakers-` report progress and errors with the job ID. Cancellation and
+prefixed `speakers-` report milestones and errors with the job ID. The active job
+shows the live **Checking dialogue** counter. History shows the start and result
+of this pass and hides older successful per-batch counters. Cancellation and
 pruning apply to the entire entry.
 
 Russian agreement corrections run serially inside translation. The live job shows
 the line being checked. Queue History records `agreement-started`, `agreement-done`,
 `agreement-fallback` and `agreement-error`. Only failures and unresolved lines
 produce extra notices.
+
+Russian forms of address are checked before gender agreement for lines with a
+matched rule. Queue history records `address-started`, `address-done`,
+`address-fallback` or `address-error`. The live preview shows the specific line on retry.

@@ -204,17 +204,19 @@ function resolveTools({ ffmpegPath } = {}) {
  * Read subtitle streams of a video file. `ordinal` is the position among
  * subtitle streams, which is what `ffmpeg -map 0:s:<n>` expects.
  */
-async function probeSubtitles(videoPath, tools, { signal } = {}) {
+async function probeSubtitles(videoPath, tools, options) {
+  return (await probeStreams(videoPath, tools, options)).subtitles;
+}
+
+async function probeStreams(videoPath, tools, { signal } = {}) {
   const { stdout } = await execFile(
     tools.ffprobe,
     [
       '-hide_banner',
       '-v',
       'error',
-      '-select_streams',
-      's',
       '-show_entries',
-      'stream=index,codec_name,codec_type:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,comment',
+      'stream=index,codec_name,codec_type:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,comment,visual_impaired',
       '-of',
       'json',
       videoPath,
@@ -229,7 +231,13 @@ async function probeSubtitles(videoPath, tools, { signal } = {}) {
     throw new Error(`could not read subtitle list from ${path.basename(videoPath)}`);
   }
 
-  return (json.streams ?? []).map((stream, ordinal) => {
+  const streams = json.streams ?? [];
+  const audio = streams.filter((s) => s.codec_type === 'audio' && Number.isInteger(s.index)
+    && !s.disposition?.comment && !s.disposition?.visual_impaired
+    && !/\b(commentary|audio description|descriptive audio)\b/i.test(s.tags?.title ?? ''))
+    .map((s) => ({ index: s.index, languageTag: s.tags?.language, default: Boolean(s.disposition?.default) }))
+    .sort((a, b) => Number(b.default) - Number(a.default));
+  const subtitles = streams.filter((s) => s.codec_type === 'subtitle').map((stream, ordinal) => {
     const codec = String(stream.codec_name ?? '').toLowerCase();
     const tags = stream.tags ?? {};
     const format = TEXT_FORMATS[codec] ?? null;
@@ -250,6 +258,7 @@ async function probeSubtitles(videoPath, tools, { signal } = {}) {
       commentary: Boolean(disposition.comment),
     };
   });
+  return { audio, subtitles };
 }
 
 /** Extract an embedded subtitle stream to a text file; video data is untouched. */
@@ -414,6 +423,7 @@ async function verifyMux(videoPath, tempOutput, tools, { signal } = {}) {
 module.exports = {
   resolveTools,
   probeSubtitles,
+  probeStreams,
   extractStream,
   embedStream,
   embedPlan,

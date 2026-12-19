@@ -349,13 +349,105 @@ function enrichJobView(job, state, settings) {
   };
 }
 
-function buildOverview({ state, settings, queue, pool, tools, worker, libraryScan = null }) {
-  if (typeof worker.syncRecoveryState === 'function') worker.syncRecoveryState();
-  const runningIds = [...worker.runningJobs.keys()];
+function historyEvents(state) {
   const jobsById = new Map();
   for (const job of [...(state.queue || []), ...(state.history || [])]) {
     if (job && job.id) jobsById.set(job.id, job);
   }
+  // Older versions persisted a successful event for every dialogue batch.
+  return state.events.filter((event) => !(
+    event.eventType === 'speakers-progress' && event.ok && !event.error
+    && /^Checking dialogue \d+ \/ \d+/.test(event.summary)
+  )).slice(0, 100).map((event) => {
+    const job = event.jobId ? jobsById.get(event.jobId) : null;
+    const storedTarget = event.target
+      && typeof event.target === 'object'
+      && typeof event.target.href === 'string'
+      ? event.target
+      : null;
+    return {
+      id: event.id,
+      at: event.at,
+      kind: event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue'),
+      source: event.source,
+      eventType: event.eventType,
+      summary: event.summary,
+      ok: event.ok !== false,
+      error: event.error ?? null,
+      ...(typeof event.variant === 'string' && event.variant ? { variant: event.variant } : {}),
+      jobId: event.jobId ?? null,
+      target: job ? jobTargetFor(job, state) : storedTarget,
+    };
+  });
+}
+
+function isArrEvent(event) {
+  return Boolean(event && (event.source === 'sonarr' || event.source === 'radarr' || event.source === 'bazarr'));
+}
+
+function eventKind(event) {
+  if (!event) return 'webhook';
+  if (event.kind === 'queue') return 'queue';
+  if (event.kind === 'integration') return 'integration';
+  if (event.kind === 'scan') return 'scan';
+  if (event.kind === 'notification' || event.kind === 'notice') return 'notification';
+  if (event.source === 'library') return 'scan';
+  if (event.source === 'app') return 'notification';
+  return 'webhook';
+}
+
+function eventTypeValue(event) {
+  return event.eventType || '__none__';
+}
+
+
+function buildHistory({ state, queue, settings }, params = {}) {
+  const { MAX_HISTORY, MAX_EVENTS } = require('./state');
+  const limit = (value, max) => Math.min(max, Math.max(1, Math.floor(Number(value)) || 10));
+  const category = params.category || 'all';
+  const type = params.type || 'all';
+  const query = String(params.q || '').trim().toLowerCase();
+  const matches = (...parts) => !query || parts.join(' ').toLowerCase().includes(query);
+  const counts = new Map();
+  function include(value) {
+    counts.set(value, (counts.get(value) || 0) + 1);
+    return type === 'all' || type === value;
+  }
+
+  const events = historyEvents(state).filter((event) => {
+    if (category === 'errors') {
+      if (event.ok && !event.error) return false;
+    } else if (category === 'arr') {
+      if (!isArrEvent(event)) return false;
+    } else if (category !== 'all' && category !== 'events' && category !== eventKind(event)) {
+      return false;
+    }
+    return include(eventTypeValue(event)) && matches(event.source, event.eventType, event.summary,
+      event.error, event.jobId, event.target?.filePath, event.at);
+  });
+  const jobs = state.history.filter((job) => {
+    if (category === 'errors') {
+      if (job.state !== 'failed' || !include('__failed_jobs__')) return false;
+    } else if (category !== 'all' && category !== job.type) {
+      return false;
+    } else if (!include(job.state || 'unknown')) return false;
+    return matches(job.id, job.titleName, state.titles[job.titleId]?.title, job.episodeLabel,
+      job.seasonLabel, job.trackLabel, job.filePath, job.type, job.state, job.error,
+      job.reason, job.outputPath, job.warnings, job.finishedAt || job.createdAt);
+  });
+  return {
+    events: events.slice(0, limit(params.eventLimit, MAX_EVENTS)),
+    history: jobs.slice(0, limit(params.jobLimit, MAX_HISTORY))
+      .map((job) => enrichJobView(queue.toView(job), state, settings)),
+    eventCount: events.length,
+    jobCount: jobs.length,
+    types: category === 'all' ? [] : [...counts],
+  };
+}
+
+function buildOverview({ state, settings, queue, pool, tools, worker, libraryScan = null }) {
+  if (typeof worker.syncRecoveryState === 'function') worker.syncRecoveryState();
+  const runningIds = [...worker.runningJobs.keys()];
   return {
     libraryScan: {
       running: Boolean(libraryScan?.running),
@@ -384,27 +476,7 @@ function buildOverview({ state, settings, queue, pool, tools, worker, librarySca
     titles: Object.values(state.titles)
       .map((title) => buildTitleSummary(title, queue, settings.getLanguageProfile().targetLang ?? null))
       .sort((a, b) => String(a.title).localeCompare(String(b.title))),
-    events: state.events.slice(0, 100).map((event) => {
-      const job = event.jobId ? jobsById.get(event.jobId) : null;
-      const storedTarget = event.target
-        && typeof event.target === 'object'
-        && typeof event.target.href === 'string'
-        ? event.target
-        : null;
-      return {
-        id: event.id,
-        at: event.at,
-        kind: event.kind || (['sonarr', 'radarr', 'bazarr'].includes(event.source) ? 'webhook' : 'queue'),
-        source: event.source,
-        eventType: event.eventType,
-        summary: event.summary,
-        ok: event.ok !== false,
-        error: event.error ?? null,
-        ...(typeof event.variant === 'string' && event.variant ? { variant: event.variant } : {}),
-        jobId: event.jobId ?? null,
-        target: job ? jobTargetFor(job, state) : storedTarget,
-      };
-    }),
+    events: historyEvents(state),
   };
 }
 
@@ -414,6 +486,7 @@ module.exports = {
   buildSettingsView,
   buildTitleSummary,
   buildOverview,
+  buildHistory,
   buildTitleView,
   trackView,
 };

@@ -423,6 +423,9 @@ Defaults (normalized on load/save):
     "sourceLangMode": "tag",
     "untaggedSubtitleMode": "guess",
     "identifySpeakers": false,
+    "audioSpeakers": false,
+    "audioMismatch": "analyze",
+    "audioOffline": "text",
     "sourceLangLlmConfirm": false,
     "sourceLangLlmPrompt": "",
     "verifyTargetSubtitles": false,
@@ -536,12 +539,32 @@ temperature 0.2 and an 8192-token output budget, and degrades `json_schema` →
 
 ### Speaker identification
 
+**Settings → Audio analysis** manages the pyannote service URL, masked token and
+automatic health checks. The check interval defaults to 300 seconds, accepts 60–86400
+and uses 0 to disable polling. Test connection checks the displayed address without
+sending audio. The device badge shows the mode selected on the service PC.
+
+**Use audio to identify speakers** (`languageProfile.audioSpeakers`, default false)
+includes dialogue identification. Add the audio language to **Source languages**.
+The app prefers matching subtitles among allowed languages. If none match,
+`audioMismatch` defaults to `analyze` (usual subtitles with audio), with alternatives
+`text` (usual subtitles only) and `skip` (skip automatic selection). When the service
+is unavailable, `audioOffline` defaults to `text` or can be set to `wait`.
+See [setup and limitations](audio-analysis.md) for the service URL and token.
+
+
 In Settings → Language profile, **Identify speakers and listeners before translation**
 (`languageProfile.identifySpeakers`, off by default) adds a dialogue pass to each queued
 translation with a matching season cast and context enabled. The server can read subtitle
 labels while your model is offline. The model receives text and saved characters, no audio.
 Open a character under **Edit context** to correct gender, relationships or how they speak.
-Even with the extra pass off, a matching subtitle label can trigger Russian first-person
+Even with the extra pass off, a matching subtitle label can trigger Russian speaker and listener
 agreement checks when context is enabled. The app requests one correction at temperature
 zero for a flagged line and reports unresolved wording in Queue history.
 Use **Keep original wording** for glossary terms that should stay unchanged.
+
+Russian address preferences are configured by season in **Edit context → Russian
+forms of address**. Enable dialogue or audio identification and a context mode
+that supplies the cast. [Address rules and exceptions](translation-pipeline.md#russian-forms-of-address)
+explain what is checked. Custom context prompts can return `addressRules` explicitly
+in JSON. The default Russian context prompt requests them automatically.

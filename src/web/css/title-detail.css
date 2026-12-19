@@ -254,6 +254,7 @@
 }
 .ctx-entry summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 .ctx-entry[open] summary { margin-bottom: 14px; color: var(--accent); }
+.ctx-relationship { flex: 1 1 240px; margin-top: 12px; }
 .ctx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ctx-entry[open] .ctx-grid { margin-bottom: 12px; }
 .ctx-wide { grid-column: 1 / -1; }

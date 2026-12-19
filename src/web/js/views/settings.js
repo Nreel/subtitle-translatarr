@@ -3,6 +3,7 @@
 import { h, clear, toast, deepClone } from '../dom.js';
 import { api } from '../api.js';
 import { state } from '../store.js';
+import { renderAudioSettings, collectAudioSettings, updateAudioHealth } from './settings-audio.js';
 import { renderLanguageSettings, collectLanguageProfile, resetLanguageProfileNotice } from './settings-profile.js';
 import { renderBackendsSettings, collectBackends } from './settings-backends.js';
 import { renderQueueSettings, collectQueueSettings } from './settings-queue.js';
@@ -15,6 +16,7 @@ import { createSettingsSearch } from '../settings-search.js';
 const SETTINGS_TABS = [
   ['language', 'Language profile'],
   ['backends', 'Backends'],
+  ['audio', 'Audio analysis'],
   ['queue', 'Queue'],
   ['metadata', 'Metadata'],
   ['connections', 'Connections'],
@@ -82,6 +84,7 @@ function collectCurrentSettingsTab() {
   const refs = state.settingsRefs;
   if (!refs || !refs.section || !state.settingsDraft) return;
   if (refs.section === 'language') collectLanguageProfile();
+  else if (refs.section === 'audio') collectAudioSettings();
   else if (refs.section === 'backends') collectBackends();
   else if (refs.section === 'queue') collectQueueSettings();
   else if (refs.section === 'metadata') collectMetadataSettings();
@@ -107,6 +110,7 @@ function renderSettingsTab() {
   const sctx = { saveSettingsPayload, renderSettingsTab };
   switch (state.settingsTab) {
     case 'language': renderLanguageSettings(host, sctx); break;
+    case 'audio': renderAudioSettings(host, sctx); break;
     case 'backends': renderBackendsSettings(host, sctx); break;
     case 'queue': renderQueueSettings(host, sctx); break;
     case 'metadata': renderMetadataSettings(host, sctx); break;
@@ -142,6 +146,7 @@ function navigateToSetting(entry) {
 
 function onSettingsOverview() {
   if (!state.activeView || state.activeView.type !== 'settings') return;
+  if (state.settingsTab === 'audio') updateAudioHealth(state.overview?.audioHealth);
   if (state.settingsTab === 'metadata') {
     updateMetadataHealth(state.overview && state.overview.metadataHealth);
   }

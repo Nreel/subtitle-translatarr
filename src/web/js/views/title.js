@@ -439,6 +439,7 @@ function renderContextForm(profile, season) {
   clear(refs.contextHost);
   const fields = buildContextForm(profile, { onSubmit: saveContextForm, onCancel: cancelEditContext }, {
     seasonLabel: season?.label ?? '',
+    targetLang: detail.targetLang,
   });
   detailForm = fields;
   refs.contextHost.appendChild(fields.form);
@@ -452,7 +453,17 @@ async function saveContextForm() {
   if (!fields || !detail || !refs || !state.activeView || state.activeView.type !== 'title') return;
   const titleId = state.activeView.id;
   const season = selectedContextSeason(detail);
+  let addressRules;
+  try {
+    addressRules = fields.addressRules?.read() ?? [];
+  } catch (error) {
+    fields.formError.hidden = false;
+    fields.formError.textContent = error.message;
+    fields.formError.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   const profile = {
+    addressRules,
     synopsis: fields.synopsis.value,
     genre: fields.genre.value,
     tone: fields.tone.value,

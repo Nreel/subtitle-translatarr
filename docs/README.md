@@ -16,6 +16,7 @@ runtime image. The Docker image is published to GitHub Container Registry.
 | Understand how the app is put together | [Architecture](architecture.md) |
 | Configure languages, backends, models, queue, metadata, connections | [Configuration](configuration.md) |
 | Connect Sonarr, Radarr, and Bazarr | [Arr integrations](integrations.md) |
+| Run Gemma in PolyStrata and pyannote on one Windows GPU with an Ubuntu app server | [Step-by-step setup and hardware example](audio-analysis.md) |
 | Understand track selection, context, batching, translation, retries, output | [Translation pipeline](translation-pipeline.md) |
 | Understand queued jobs, waiting for backends, live monitoring, dynamic pruning | [Queue & backends](queue-and-backends.md) |
 | Call the HTTP API | [API reference](api-reference.md) |
@@ -34,9 +35,9 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.12.0` (and `2.12`, `2` for a `v2.12.0` tag) — pinned release tags
+- `2.13.0` (and `2.13`, `2` for a `v2.13.0` tag) — pinned release tags
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.12.0` in the environment or edit `docker-compose.yml` to
+Set `SUBTITLE_TRANSLATOR_TAG=2.13.0` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 
@@ -86,6 +87,7 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
 - **Context & glossary** — metadata providers (AniList, Jikan, TMDB, TVmaze, OMDb) plus
   sampled subtitle lines generate editable per-season context, characters, terminology and
   style rules.
+- **[Audio analysis](audio-analysis.md)** — connect an optional pyannote service, choose matching subtitles and set offline behavior.
 - **Speaker identification** — use embedded character labels, edit relationships
   in season profiles and optionally match speakers and listeners with a local model.
   See [speaker settings](configuration.md#speaker-identification) and

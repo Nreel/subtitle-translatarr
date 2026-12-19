@@ -6,6 +6,7 @@ import { state } from './store.js';
 const SECTION_LABELS = {
   language: 'Language profile',
   backends: 'Backends',
+  audio: 'Audio analysis',
   queue: 'Queue',
   metadata: 'Metadata',
   connections: 'Connections',
@@ -211,10 +212,46 @@ function buildLanguageEntries(entries) {
       selector: idSelector('lp-preview-lines'),
     }),
     makeEntry({
+      id: 'language.identifySpeakers',
+      section: 'language',
+      label: 'Identify speakers and listeners before translation',
+      description: 'Read subtitle labels offline. When the model connects, check dialogue against saved characters for gender and forms of address. Adds a queue step when context is enabled. Off by default. Known speakers get a Russian gender check even with this off. See Queue history for unresolved lines.',
+      keywords: ['speaker', 'listener', 'relationships', 'gender', 'dialogue', 'characters'],
+      selector: idSelector('lp-identify-speakers'),
+    }),
+    ...[
+      ['url', 'Service URL', 'Address of your pyannote service. Test connection checks availability and shows CPU or GPU mode.'],
+      ['token', 'Authentication token', 'Use the token from service.token. Leave blank to keep it for the same address.'],
+      ['interval', 'Check interval (seconds)', 'Check whether pyannote is online every 300 seconds by default. The header shows audio status when audio identification is on. Use 0 to disable or 60 to 86400 seconds.'],
+      ['environment', 'Use Docker settings', 'Restore the service address and token supplied by Docker.'],
+    ].map(([id, label, description]) => makeEntry({
+      id: 'audio.' + id, section: 'audio', label, description,
+      keywords: ['audio', 'pyannote', 'connection', 'service', 'availability', 'gpu', 'cpu'],
+      selector: idSelector('audio-' + id),
+    })),
+    makeEntry({
+      id: 'audio.audioSpeakers', section: 'audio', label: 'Use audio to identify speakers',
+      description: 'Off by default. Sends audio to your pyannote service. Include the spoken language in Source languages. Matching subtitles come first. Includes text speaker checks with saved characters and context.',
+      keywords: ['voice', 'diarization', 'pyannote', 'audio', 'speaker', 'gender', 'listener'],
+      selector: idSelector('lp-audio-speakers'),
+    }),
+    makeEntry({
+      id: 'audio.audioMismatch', section: 'audio', label: 'If no subtitle matches the audio language',
+      description: 'By default check voices and translate the usual subtitles. You can also use text only or skip this file.',
+      keywords: ['audio', 'language', 'match', 'fallback', 'skip'],
+      selector: idSelector('lp-audio-mismatch'),
+    }),
+    makeEntry({
+      id: 'audio.audioOffline', section: 'audio', label: 'If the audio service is offline',
+      description: 'Continue with text only by default, or wait and retry at the backend check interval.',
+      keywords: ['offline', 'audio', 'wait', 'pyannote', 'fallback'],
+      selector: idSelector('lp-audio-offline'),
+    }),
+    makeEntry({
       id: 'language.sourceLanguages',
       section: 'language',
       label: 'Source languages (priority order)',
-      description: 'Your preferred source languages, most preferred first. Used to choose which source subtitle track to translate for each file.',
+      description: 'Include the spoken language for audio identification. Matching tracks override the usual priority order. Used to choose which source subtitle track to translate for each file.',
       keywords: ['source', 'languages', 'priority', 'library', 'detection', 'fallback'],
       selector: idSelector('lp-add-select'),
     }),
@@ -262,14 +299,6 @@ function buildLanguageEntries(entries) {
   const profile = state.settingsDraft && state.settingsDraft.languageProfile;
   if (profile && profile.sourceLangMode === 'guess') {
     entries.push(
-      makeEntry({
-        id: 'language.identifySpeakers',
-        section: 'language',
-        label: 'Identify speakers and listeners before translation',
-        description: 'Read subtitle labels offline. When the model connects, check dialogue against saved characters for gender and forms of address. Adds a queue step when context is enabled. Off by default. Known speakers get a Russian gender check even with this off. See Queue history for unresolved lines.',
-        keywords: ['speaker', 'listener', 'relationships', 'gender', 'dialogue', 'characters'],
-        selector: idSelector('lp-identify-speakers'),
-      }),
       makeEntry({
         id: 'language.sourceLangLlmConfirm',
         section: 'language',

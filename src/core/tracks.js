@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
-const { isVideoFile, probeSubtitles, extractStream } = require('./ffmpeg');
+const { isVideoFile, probeStreams, extractStream } = require('./ffmpeg');
 const { fromTag, variantFromTitle, detectLanguage, toSourceCode } = require('./lang');
 const { isSidecarOf, sidecarLanguageToken } = require('./naming');
 const subtitle = require('./subtitle');
@@ -160,7 +160,10 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
   const dir = path.dirname(videoPath);
   const base = path.basename(videoPath, path.extname(videoPath));
 
-  const streams = await probeSubtitles(videoPath, tools, { signal });
+  const { subtitles: streams, audio } = await probeStreams(videoPath, tools, { signal });
+  const audioStreams = audio.map((stream) => ({
+    index: stream.index, code: embeddedLanguage(stream)?.code ?? null,
+  }));
   const embedded = streams
     .slice()
     .sort((a, b) => a.ordinal - b.ordinal)
@@ -245,7 +248,7 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
     return 0;
   });
 
-  const tracks = [...embedded, ...sidecars].map((track, order) => ({ ...track, order }));
+  const tracks = [...embedded, ...sidecars].map((track, order) => ({ ...track, order, audioStreams }));
 
   for (const track of tracks) {
     if (signal?.aborted) throw createCancelledError();
@@ -361,7 +364,14 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
     return { action: 'skip', reason: 'target-subtitle-present', targetPresent: true, track: null, sourceLang: null };
   }
 
-  const priority = normalizeSourceLanguages(profile?.sourceLanguages);
+  let priority = normalizeSourceLanguages(profile?.sourceLanguages);
+  const audio = profile.audioSpeakers && list.find((track) => track?.audioStreams)?.audioStreams;
+  if (audio && priority.length) {
+    const ordered = audio.map(({ code }) => priority.find((lang) =>
+      languageProfileKey(lang) === languageProfileKey(code))).filter(Boolean);
+    priority = [...new Set(profile.audioMismatch === 'skip' ? ordered : [...ordered, ...priority])];
+    if (!priority.length) return { action: 'skip', reason: 'no-audio-match', targetPresent: false, track: null, sourceLang: null };
+  }
   if (priority.length === 0) {
     return { action: 'skip', reason: 'no-source-track', targetPresent: false, track: null, sourceLang: null };
   }
@@ -428,6 +438,10 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
         candidates,
       };
     }
+  }
+
+  if (audio && profile.audioMismatch === 'skip') {
+    return nonDialogueFallback || { action: 'skip', reason: 'no-audio-match', targetPresent: false, track: null, sourceLang: null };
   }
 
   // Untagged tracks (common in older/anime releases and sidecars without a

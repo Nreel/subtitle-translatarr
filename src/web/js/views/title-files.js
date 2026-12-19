@@ -12,6 +12,7 @@ const previewRows = new Map();
 
 const SELECTION_REASON_LABELS = {
   'target-subtitle-present': 'Target-language subtitle present',
+  'no-audio-match': 'No allowed subtitle language matches the audio',
   'no-source-track': 'No source-language subtitle track available',
   'no-target-language': 'No target language configured',
   'not-scanned': 'Not scanned yet',

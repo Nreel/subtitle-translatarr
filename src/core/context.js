@@ -64,6 +64,31 @@ function normalizeCharacters(value) {
   return out;
 }
 
+// Resolve names only within this season. Never let contradictory directions
+// for the same ordered pair silently win by array order.
+function normalizeAddressRules(value, characters) {
+  if (!Array.isArray(value)) return [];
+  const names = new Map();
+  for (const { source } of characters) {
+    const key = source.toLowerCase();
+    names.set(key, names.has(key) ? null : source);
+  }
+  const rules = new Map();
+  for (const row of value.slice(0, 200)) {
+    const speaker = names.get(trimmedString(row?.speaker).toLowerCase());
+    const listener = names.get(trimmedString(row?.listener).toLowerCase());
+    const form = trimmedString(row?.form).toLowerCase();
+    if (!speaker || !listener || speaker === listener || !['ты', 'вы'].includes(form)) continue;
+    const key = JSON.stringify([speaker, listener]);
+    if (rules.has(key)) {
+      if (rules.get(key)?.form !== form) rules.set(key, null);
+      continue;
+    }
+    rules.set(key, { speaker, listener, form, relationship: trimmedString(row.relationship, 200) });
+  }
+  return [...rules.values()].filter(Boolean);
+}
+
 function normalizeGlossary(value) {
   const out = [];
   if (!Array.isArray(value)) return out;
@@ -130,6 +155,7 @@ function emptyProfile() {
     tone: '',
     setting: '',
     characters: [],
+    addressRules: [],
     glossary: [],
     noTranslate: [],
     style: {
@@ -155,12 +181,14 @@ function emptyProfile() {
 function normalizeContextProfile(value) {
   const source = isPlainObject(value) ? value : {};
   const targetLang = nullableString(source.targetLang);
+  const characters = normalizeCharacters(source.characters);
   return {
     synopsis: trimmedString(source.synopsis, 2000),
     genre: trimmedString(source.genre, 200),
     tone: trimmedString(source.tone, 200),
     setting: trimmedString(source.setting, 1000),
-    characters: normalizeCharacters(source.characters),
+    characters,
+    addressRules: normalizeAddressRules(source.addressRules, characters),
     glossary: normalizeGlossary(source.glossary),
     noTranslate: normalizeNoTranslate(source.noTranslate),
     style: normalizeStyle(source.style),

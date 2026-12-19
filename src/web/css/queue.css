@@ -175,6 +175,21 @@
   }
 }
 
+.history-search { flex: 1 1 220px; max-width: 420px; }
+.history-search input { width: 100%; min-width: 0; }
+.history-section { min-width: 0; }
+.history-scroll {
+  position: relative;
+  max-height: min(48vh, 420px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 36px;
+}
+.history-scroll:focus-visible { outline: 2px solid var(--accent); }
+.history-scroll th { position: sticky; top: 0; z-index: 1; }
+.history-count { margin-left: 10px; font-weight: 400; letter-spacing: normal; text-transform: none; }
+.history-subhead { margin-bottom: 8px; }
+
 .history-host {
   display: grid;
   gap: 12px;

@@ -1279,6 +1279,10 @@ class Library {
         const choice = selectSourceTrack(fileTracks, profile);
         if (choice.action === 'translate') chosen = choice.track;
       }
+      if (!chosen && profile.audioSpeakers) {
+        chosen = selectSourceTrack(fileTracks, profile, { ignoreTargetSubtitle: true }).track;
+        if (!chosen && profile.audioMismatch === 'skip') continue;
+      }
       if (!chosen) chosen = fileTracks.find((track) => track.translatable) ?? null;
       if (chosen && !seen.has(chosen.id)) {
         seen.add(chosen.id);

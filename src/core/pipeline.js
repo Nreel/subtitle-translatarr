@@ -1,5 +1,6 @@
 'use strict';
 
+const { addressIssue, validAddressEdit } = require('./russian-address');
 const { agreementIssue } = require('./russian-agreement');
 const { speakerHints, speakerKey } = require('./speakers');
 
@@ -332,8 +333,9 @@ async function runTranslation(options) {
     const window = profile.window ?? {};
 
     const units = subtitle.toUnits(loaded.subtitle);
-    const mapping = speakerMap && speakerMap.key === speakerKey(track.id, units, profile.characters) ? speakerMap.rows : {};
-    const { cast, hints } = speakerHints(units, profile.characters, mapping);
+    const mapping = speakerMap && speakerMap.key === speakerKey(track.id, units, profile.characters, loaded.subtitle.events) ? speakerMap.rows : {};
+    const russian = /^ru(?:-ru)?$/i.test(targetLang);
+    const { cast, hints } = speakerHints(units, profile.characters, mapping, russian ? profile.addressRules : []);
     const totalLines = units.length;
     // Continuity history is per track: each track is its own conversation, and
     // 'window' mode needs batches in order, so they run one at a time. Scene
@@ -452,9 +454,43 @@ async function runTranslation(options) {
             }
           }
 
-          if (!contextDisabled && /^ru(?:-ru)?$/i.test(targetLang)) {
+          if (!contextDisabled && russian) {
             for (const [index, hint] of request.hints.entries()) {
-              const issue = agreementIssue(response.texts[index], hint.speakerGender);
+              const issue = addressIssue(response.texts[index], hint.addressForm);
+              if (!issue) continue;
+              const line = batch.startIndex + index + 1;
+              const pair = hint.speakerName + ' → ' + hint.listenerName + ' (' + hint.addressForm + ')';
+              const report = (stage, message, error = null) => emit({
+                type: 'address:' + stage, id: track.id, line, totalLines, message, error,
+              });
+              const addressLabel = 'Russian address on line ' + line + ' · ' + pair;
+              report('started', 'Checking ' + addressLabel);
+              let failure = '';
+              try {
+                const retry = await callClient({
+                  ...request, texts: [sourceTexts[index]], history: null,
+                  hints: [{ ...hint, addressCorrection: issue }],
+                }, 'address', index);
+                const candidate = String(retry.texts[0] ?? '').trim();
+                if (validAddressEdit(issue, candidate) && !validateGlossary(profile, [sourceTexts[index]], [candidate]).length) {
+                  response.texts[index] = candidate;
+                  report('done', 'Corrected ' + addressLabel);
+                  continue;
+                }
+              } catch (error) {
+                if (request.signal?.aborted || error.cancelled) throw error;
+                if (isBackendUnavailableError(error)) {
+                  report('error', 'Interrupted ' + addressLabel, error.message);
+                  throw error;
+                }
+                failure = error.message;
+              }
+              const message = 'Review ' + addressLabel + '. Kept original wording with “' + issue.conflict + '”.';
+              warnings.push({ id: track.id, label, phase: 'address', message });
+              report('fallback', message, failure || message);
+            }
+            for (const [index, hint] of request.hints.entries()) {
+              const issue = agreementIssue(response.texts[index], hint.speakerGender, hint.listenerGender);
               if (!issue) continue;
               const line = batch.startIndex + index + 1;
               const report = (stage, message, error = null) => emit({
@@ -462,6 +498,9 @@ async function runTranslation(options) {
               });
               report('started', 'Checking Russian gender agreement on line ' + line);
               const { expected, ...genderCorrection } = issue;
+              const addressed = /^\s*[-—–]?\s*ты\s+/iu.test(issue.draft);
+              const person = addressed ? cast[hint.to]?.source : hint.speakerName;
+              genderCorrection.subject = addressed ? 'listener' : 'speaker';
               let retry;
               try {
                 retry = await callClient({
@@ -487,7 +526,7 @@ async function runTranslation(options) {
                 response.texts[index] = expected;
                 report('done', 'Corrected Russian gender agreement on line ' + line);
               } else {
-                const message = 'Check gender agreement on line ' + line + ' (' + hint.speakerName + '): expected “' + issue.with + '” instead of “' + issue.replace + '”';
+                const message = 'Check gender agreement on line ' + line + ' (' + (person || 'unknown') + '): expected “' + issue.with + '” instead of “' + issue.replace + '”';
                 warnings.push({ id: track.id, label, phase: 'agreement', message });
                 report('fallback', message, message);
               }

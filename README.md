@@ -6,6 +6,10 @@ embedded subtitle streams and sibling sidecar subtitle files, translates into yo
 target language through an OpenAI-compatible backend, and writes the result next to the
 video file.
 
+**Running Gemma and pyannote together?** Follow the [step-by-step Windows and Ubuntu setup](docs/audio-analysis.md).
+It includes a [tested PolyStrata configuration on a 16 GB RTX 5070 Ti](docs/audio-analysis.md#tested-hardware-and-models),
+how to leave GPU memory for voice analysis, and results from Russian subtitle tests.
+
 ## What it does
 
 - **Webhook-driven processing** — Sonarr and Radarr lifecycle events (add/import/upgrade/rename/delete)
@@ -39,7 +43,10 @@ video file.
   requeue prompt, full **Rescan all files** on the Titles page, and scan status/events in
   the status bar and Queue tab.
 - **Live translation** — Active jobs show every line in the current request with available speaker details and the complete previous batch alongside its translations. New backends default to eight lines per request.
-- **Speaker identification** — under Settings → Language profile, enable **Identify speakers and listeners before translation** for an extra dialogue pass. The server reads subtitle labels offline and waits for your model to match dialogue to saved characters. Edit relationships and speech in the season’s character cards. With context enabled, Russian translations automatically retry common first-person gender mistakes for known speakers.
+- **[Search saved history](docs/queue-and-backends.md#browsing-history)** by title, episode, message or error across up to 200 completed jobs and 100 events.
+- **Optional audio analysis** — [run pyannote on a separate PC](docs/audio-analysis.md) while your translation model stays loaded. Enable **Use audio to identify speakers** in Settings → Audio analysis and add the spoken language to Language profile → Source languages. Matching subtitles take priority. When enabled, the header shows audio availability and CPU or GPU mode.
+- **Russian forms of address** — under Edit context, choose who uses **ты** or **вы** with each listener. Add a separate rule for replies. Enable speaker identification or audio analysis to match both people. The app checks conflicting pronouns and flags uncertain fixes in Queue history.
+- **Speaker identification** — under Settings → Language profile, enable **Identify speakers and listeners before translation** for an extra dialogue pass. The server reads subtitle labels offline and waits for your model to match dialogue to saved characters. Edit relationships and speech in the season’s character cards. With context enabled, Russian translations automatically retry common gender mistakes with Russian “я” and “ты” for known speakers.
 - **Per-season context** — translation context, characters, and glossary are generated
   per season of a series (per title for movies) from metadata sources, auto-generated for
   every season missing the current target language, and can be reviewed/edited/generated
@@ -61,7 +68,7 @@ docker compose up -d
 ```
 
 This pulls `ghcr.io/nreel/subtitle-translatarr:latest`. Pin a release with
-`SUBTITLE_TRANSLATOR_TAG=2.12.0 docker compose pull` (or edit the image tag in
+`SUBTITLE_TRANSLATOR_TAG=2.13.0 docker compose pull` (or edit the image tag in
 `docker-compose.yml`).
 
 ### Build from source

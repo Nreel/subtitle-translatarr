@@ -1,6 +1,11 @@
 # Deployment
 
-## Upgrading to 2.12.0
+## Upgrading to 2.13.0
+
+Audio identification is optional and off by default. Follow the [pyannote setup
+guide](audio-analysis.md) to add it. Existing users can keep working with text alone.
+Review **Edit context** to add Russian forms of address to an existing season.
+Refresh any open browser tabs after upgrading so History uses the new search API.
 
 Existing backend limits and season profiles are preserved. To use the new default
 on a saved backend, set **Max lines per request** to 8. Optional speaker mapping
@@ -14,8 +19,8 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.12.0   (from tag v2.12.0)
-ghcr.io/nreel/subtitle-translatarr:2.12
+ghcr.io/nreel/subtitle-translatarr:2.13.0   (from tag v2.13.0)
+ghcr.io/nreel/subtitle-translatarr:2.13
 ghcr.io/nreel/subtitle-translatarr:2
 ```
 
@@ -52,7 +57,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.12.0 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.13.0 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
@@ -128,7 +133,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.11.4` → `2.12.0`), then
+- Compose: change the image tag (e.g. `2.12.0` → `2.13.0`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`
@@ -170,3 +175,9 @@ Verify the workflow (`gh run list --workflow "Release Container"`) and test pull
 | Arr webhooks rejected | Check webhook URL token from Settings → Connections matches source; tokens are separate from Arr API keys; regenerating invalidates old URL. |
 | Login fails | `AUTH_*` env only seeds first load; use stored credentials or reset data dir (loses state/settings). Check rate limit (10 attempts/5m). |
 | Media files missing in container | Mount same paths as Sonarr/Radarr or configure **Settings → Connections → Path mappings**; container user UID 1000 needs read/write. |
+
+## Optional voice analysis
+
+Use Settings → Audio analysis, or follow [audio analysis setup](audio-analysis.md) to configure
+`AUDIO_ANALYSIS_URL` and `AUDIO_ANALYSIS_TOKEN` for a separate pyannote service.
+The default app image requires neither Python nor GPU access.

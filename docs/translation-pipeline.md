@@ -570,7 +570,10 @@ ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra
 With speaker identification enabled, the model reviews 24 lines at a time plus up to three
 neighboring lines on each side. It can only assign saved cast IDs. Missing evidence, duplicate
 line assignments and conflicts with recognized labels are discarded. Dialogue alone may
-leave identities unknown or yield mistakes. No audio analysis is performed.
+leave identities unknown or yield mistakes. Text identification alone uses no audio.
+[Optional audio analysis](audio-analysis.md) adds a per-episode `voice` hint.
+The Russian agreement check handles explicit singular “ты” using the listener's
+gender, leaving plural or polite “вы” untouched.
 
 In context modes system and window the translation request may include a `speakers`
 dictionary and optional `speaker`, `to` and unverified `label` on lines. History carries
@@ -579,3 +582,26 @@ translations only. No context mode omits speaker hints. Russian case endings on 
 Cyrillic words in multiword glossary entries are tolerated unless strict matching applies.
 Within one batch, a non-strict term can move to an adjacent display line of the same
 timed cue with the same explicit speaker label if that line does not also require it.
+
+### Russian forms of address
+
+The built-in Russian context generator requests up to 40 well-supported directional
+rules. Existing profiles start without rules. In **Edit context → Russian forms of
+address**, choose a speaker, listener and form. The relationship field is optional.
+For example, Jinshi can use **ты** to Basen while Basen uses **вы** to Jinshi.
+Rules belong to the saved season profile. Regenerating context replaces that profile,
+including its rules. Review generated choices before relying on them.
+
+With speaker identification or audio analysis enabled, matched lines carry
+`listenerName`, `addressForm` and optionally `relationship`. These apply independently
+of batch boundaries and history. No rule is inferred from rank alone. Unresolved
+listeners and context-disabled translations receive no form. The dialogue pass can
+mark group speech, quotations, sarcasm or deliberate changes of register as exceptions.
+These judgments can be wrong.
+
+Before publishing the live result, the app checks common Russian pronouns and
+possessives for contradictions. It skips ambiguous mixed forms and likely quotations
+or plural audiences. A conflict triggers a single-line correction request at temperature
+zero. The app accepts only a narrow change to address and agreement with matching
+word order, punctuation and protected terms. Otherwise it keeps the draft and records
+a warning. This check cannot detect every verb-only or implied form of address.

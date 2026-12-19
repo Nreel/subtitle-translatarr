@@ -362,6 +362,7 @@ export function renderLanguageSettings(host, sctx) {
         })),
       h('div', { class: 'field' },
         h('span', { class: 'field-label' }, 'Source languages (priority order)'),
+        h('span', { class: 'hint' }, 'When using Settings → Audio analysis, include the spoken language here. Matching subtitles take priority over this order because their timing usually fits the voices better.'),
         langListHost,
         h('div', { class: 'lang-add-row' }, addSelect, addBtn)),
       fieldWrap('Subtitle track preference', trackPreferenceSelect, {
@@ -372,7 +373,7 @@ export function renderLanguageSettings(host, sctx) {
         info: UNTAGGED_SUBTITLE_INFO,
       }),
       h('div', { class: 'field' }, identifySpeakersBox.label,
-        h('span', { class: 'hint' }, 'Off by default. Reads subtitle labels while your model is offline. When it connects, the model checks dialogue against the saved characters to help choose gender and forms of address. Adds a queue step per file. Requires a character list and context enabled. No audio is sent. When a speaker is known, Russian translations also get a check for common gender mistakes, even with this option off. Unresolved lines appear in Queue history.')),
+        h('span', { class: 'hint' }, 'Off by default. Reads subtitle labels while your model is offline. When it connects, the model checks dialogue against the saved characters to help choose gender and forms of address. Adds a queue step per file. Requires a character list and context enabled. This option alone uses text only. When a speaker is known, Russian translations also get a check for common gender mistakes, even with this option off. Unresolved lines appear in Queue history.')),
       verifyTargetSubtitlesField,
       verifyTargetScopeField,
       sourceLangLlmField,

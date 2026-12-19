@@ -851,3 +851,81 @@ test('metadata and arr availability test routes validate input and answer with h
     await ctx.close();
   }
 });
+
+test('audio checks authenticate, report GPU mode and isolate draft tests from saved status', async () => {
+  const service = http.createServer((req, res) => {
+    if (req.url !== '/health' || req.headers['x-audio-probe'] !== '1') return res.writeHead(404).end();
+    if (req.headers.authorization !== 'Bearer test-private') return res.writeHead(401).end();
+    res.setHeader('X-Audio-Device', 'cuda');
+    res.end('ready');
+  });
+  await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
+  const server = await startTestServer();
+  try {
+    const url = 'http://127.0.0.1:' + service.address().port;
+    const api = authed(server.base, (await login(server.base)).cookie);
+    const put = await api('/api/settings', { method: 'PUT', body: JSON.stringify({
+      audio: { url, token: 'test-private', checkIntervalSeconds: 60 },
+      languageProfile: { audioSpeakers: true, audioOffline: 'wait' },
+    }) });
+    assert.equal(put.status, 200);
+    assert.equal((await put.text()).includes('test-private'), false);
+    assert.ok(await server.app.waitFor(() => server.app.overview().audioHealth?.ok));
+    assert.deepEqual(server.app.overview().audioHealthCheck, { configured: true, automatic: true, checking: false });
+    const testAudio = async (audio) => (await api('/api/audio/test', {
+      method: 'POST', body: JSON.stringify({ audio }),
+    })).json();
+    assert.equal((await testAudio({ url })).detail, 'cuda');
+    assert.equal((await testAudio({ url })).throttled, true);
+    assert.match((await testAudio({ url, token: 'bad' })).error, /token/);
+    const settings = await (await api('/api/settings')).json();
+    assert.equal(settings.audio.health.detail, 'cuda');
+    assert.equal(settings.languageProfile.audioOffline, 'wait');
+    assert.equal(settings.audio.hasToken, true);
+    assert.equal(JSON.stringify(server.app.overview()).includes('test-private'), false);
+  } finally {
+    service.close();
+    await server.close();
+  }
+});
+
+test('history search covers all retained jobs and events before paging and respects filters', async () => {
+  const ctx = await startTestServer();
+  try {
+    const path = '/api/queue/history';
+    assert.equal((await fetch(ctx.base + path)).status, 401);
+    const call = authed(ctx.base, (await login(ctx.base)).cookie);
+    const search = async (params) => {
+      const res = await call(path + '?' + new URLSearchParams(params));
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    ctx.app.state.history = Array.from({ length: 200 }, (_, i) => ({
+      id: 'job' + i, type: 'translate', state: i === 199 ? 'failed' : 'done',
+      titleName: i >= 180 ? 'Old series' : 'Current', episodeLabel: 'Episode ' + i,
+      warnings: i === 199 ? ['Needle'] : [], privateField: 'private',
+    }));
+    ctx.app.state.events = Array.from({ length: 100 }, (_, i) => ({
+      id: 'evt' + i, kind: 'queue', eventType: 'done', summary: 'Event ' + i,
+      ok: i !== 99, error: i === 99 ? 'Needle' : null,
+    }));
+    assert.equal(ctx.app.overview().history.length, 50);
+    const result = await search({ q: '  NEEDLE  ' });
+    assert.deepEqual(result.history.map(j => j.id), ['job199']);
+    assert.deepEqual(result.events.map(e => e.id), ['evt99']);
+    assert.equal(result.history[0].privateField, undefined);
+    const jobs = await search({ q: 'old series', category: 'translate' });
+    assert.equal(jobs.jobCount, 20);
+    assert.equal(jobs.history.length, 10);
+    assert.equal(jobs.history[0].id, 'job180');
+    assert.equal((await search({ q: 'old series', jobLimit: 20 })).history.at(-1).id, 'job199');
+    assert.equal((await search({ category: 'errors', type: '__failed_jobs__' })).eventCount, 0);
+    assert.equal((await search({ category: 'errors', type: 'done' })).jobCount, 0);
+    assert.equal((await search({ category: 'translate', type: 'failed' })).jobCount, 1);
+    assert.equal((await search({ q: 'Episode 199', category: 'events' })).jobCount, 0);
+    assert.equal((await search({ q: 'Event', eventLimit: 25 })).events.length, 25);
+    assert.equal((await search({ q: 'private' })).jobCount, 0);
+  } finally {
+    await ctx.close();
+  }
+});

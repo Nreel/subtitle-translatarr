@@ -159,7 +159,7 @@ function buildLivePreview(live) {
       label = total !== null ? `${range} of ${total}` : range;
     }
     const action = {
-      glossary: 'Retrying terminology', agreement: 'Checking gender', retry: 'Retrying translation',
+      glossary: 'Retrying terminology', agreement: 'Checking gender', address: 'Checking ты / вы', retry: 'Retrying translation',
     }[active.stage] || 'Translating';
     const lines = active.lines?.length ? active.lines : [{ line: from, source: active.source }];
     const group = h('section', { class: 'live-group live-active' },

@@ -2,6 +2,20 @@
 
 Versions follow semver.
 
+## 2.13.0
+
+- Add optional audio-assisted speaker identification with a separate pyannote
+  service. Choose matching subtitles, set fallback behavior and check the
+  service from Audio analysis settings. The header shows audio status and CPU
+  or GPU mode when enabled. Audio identification defaults to off.
+- Set Russian forms of address per speaker and listener in the season context.
+  Check for conflicting pronouns and retry affected lines individually.
+- Search up to 200 saved jobs and 100 events on the server. Scroll each History
+  table independently to load older matches. Dialogue progress stays on the
+  active job while History records milestones and errors.
+- Include a Windows launcher and setup guide for running pyannote alongside
+  Gemma in PolyStrata with an Ubuntu subtitle server.
+
 ## 2.12.0
 
 - Show every numbered line in the current translation request, including smaller

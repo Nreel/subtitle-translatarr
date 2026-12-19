@@ -64,6 +64,8 @@ export function ensureDraftShape() {
   const draft = state.settingsDraft;
   if (!draft) return null;
   if (!draft.languageProfile) draft.languageProfile = { targetLang: null, sourceLanguages: [], preferDialogue: true, trackPreference: 'standard', sourceLangMode: 'tag', untaggedSubtitleMode: 'guess', sourceLangLlmConfirm: false, sourceLangLlmPrompt: '', verifyTargetSubtitles: false, verifyTargetScope: 'monitored' };
+  draft.languageProfile.audioMismatch ||= 'analyze';
+  draft.languageProfile.audioOffline ||= 'text';
   if (!Array.isArray(draft.languageProfile.sourceLanguages)) draft.languageProfile.sourceLanguages = [];
   if (!draft.languageProfile.trackPreference) {
     draft.languageProfile.trackPreference = draft.languageProfile.preferDialogue === false ? 'first' : 'standard';

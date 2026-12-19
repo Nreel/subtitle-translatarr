@@ -4765,6 +4765,26 @@ test('replaceTarget with an embedded target track warns, keeps media unchanged, 
   }
 });
 
+test('dialogue counters update live without filling History or hiding audio and errors', async () => {
+  const app = makeApp(tempDir('translatarr-counter-'));
+  try {
+    const job = { id: 'counter', type: 'translate' };
+    for (const done of [24, 48]) {
+      app.worker.speakerProgress(job, 'progress', 'Checking dialogue ' + done + ' / 48', 'local', null, done, 48);
+      assert.equal(job.progress.done, done);
+      assert.equal(job.progress.percent, done * 100 / 48);
+    }
+    assert.equal(app.state.events.some((e) => e.eventType === 'speakers-progress'), false);
+    const legacy = { eventType: 'speakers-progress', summary: 'Checking dialogue 24 / 48', ok: true };
+    app.state.events.unshift(legacy, { ...legacy, ok: false, error: 'timeout' },
+      { ...legacy, summary: 'Grouping voices with pyannote' });
+    const events = app.overview().events.filter((e) => e.eventType === 'speakers-progress');
+    assert.deepEqual(events.map((e) => e.error || e.summary), ['timeout', 'Grouping voices with pyannote']);
+  } finally {
+    await app.stop();
+  }
+});
+
 test('offline preparation and queued speaker mapping pass the saved cast to translation', { skip: integrationSkip }, async () => {
   const dir = tempDir('translatarr-speakers-');
   const { video } = await makeVideoFixtures(dir);
@@ -4798,7 +4818,10 @@ test('offline preparation and queued speaker mapping pass the saved cast to tran
     }
     const done = app.state.history.find((job) => job.id === jobId);
     assert.match(fs.readFileSync(done.outputPath, 'utf8'), /Я хочу побыть одна/);
-    assert.ok(app.state.events.some((event) => event.jobId === jobId && event.eventType === 'speakers-done'));
+    const milestones = app.state.events.filter((event) => event.jobId === jobId).map((event) => event.eventType);
+    assert.ok(milestones.includes('speakers-started'));
+    assert.ok(milestones.includes('speakers-done'));
+    assert.ok(!milestones.includes('speakers-progress'));
   } finally {
     await app.stop();
     await mock.close();
@@ -4820,4 +4843,51 @@ test('overview preserves all active and translated rows of an eight-line batch',
     assert.deepEqual(live.active.lines, lines);
     assert.deepEqual(live.results, rows);
   } finally { await app.stop(); }
+});
+
+test('audio preparation retries offline, sends FLAC, maps voices and cleans up after translation', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-audio-');
+  const { video } = await makeVideoFixtures(dir);
+  const mock = await startMockOpenAICompatible({ catalogue: false, behavior: 'gender' });
+  const app = makeApp(dir);
+  let ready = false;
+  let uploaded = '';
+  const server = http.createServer(async (req, res) => {
+    if (!ready) return res.writeHead(503).end();
+    if (req.url === '/health') return res.end('ready');
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    uploaded = Buffer.concat(body).subarray(0, 4).toString();
+    res.end(JSON.stringify({ turns: [{ start: 1, end: 3, speaker: 'SPEAKER_02' }] }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await app.updateSettings(baseSettings({
+      audio: { url: 'http://127.0.0.1:' + server.address().port, checkIntervalSeconds: 0 },
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], audioSpeakers: true, audioOffline: 'wait' },
+      library: { monitorMode: 'none' }, queue: { autoContext: false, backendCheckSeconds: 5 }, backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const id = 'sonarr:101';
+    assert.ok(await app.waitFor(() => app.titleView(id).files[0]?.selectedTrackId, { timeoutMs: 15000 }));
+    const file = app.titleView(id).files[0];
+    app.saveContext(id, { characters: [{ source: 'Aya', gender: 'female' }, { source: 'Ken' }] }, 1);
+    const { jobId } = app.queueTranslation(id, file.id, file.selectedTrackId);
+    const active = () => app.state.queue.find((job) => job.id === jobId);
+    assert.ok(await app.waitFor(() => active()?.audioRetryAt && active()?.state === 'queued'));
+    assert.equal(app.overview().activeJobs.find((job) => job.id === jobId).audioRetryAt, active().audioRetryAt);
+    assert.ok(app.state.events.some((e) => e.jobId === jobId && e.eventType === 'speakers-audio-waiting' && !e.ok));
+    ready = true;
+    assert.ok(await app.waitFor(() => active()?.audioMap?.voices?.[0], { timeoutMs: 12000 }));
+    assert.equal(uploaded, 'fLaC');
+    await app.updateSettings({ backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }] });
+    assert.ok(await app.waitFor(() => app.state.history.some((job) => job.id === jobId && job.state === 'done'), { timeoutMs: 20000 }));
+    assert.equal(app.state.history.find((job) => job.id === jobId).audioMap, undefined);
+    const batch = mock.requests.map((req) => JSON.parse(req.lastUser)).find((body) => body.speakers);
+    assert.equal(batch.lines[0].voice, 'SPEAKER_02');
+  } finally {
+    server.close();
+    await app.stop();
+    await mock.close();
+  }
 });

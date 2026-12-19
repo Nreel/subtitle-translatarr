@@ -921,6 +921,8 @@ test('generateContext drafts a structured profile from sampled lines', async () 
   assert.deepEqual(schema.properties.characters.items.required, [
     'source', 'target', 'gender', 'role', 'relations', 'speech', 'notes',
   ]);
+  assert.deepEqual(schema.properties.addressRules.items.properties.form.enum, ['ты', 'вы']);
+  assert.match(request.system, /addressRules.*each supported direction/);
   assert.equal(schema.properties.characters.maxItems, 20);
   assert.equal(schema.properties.characters.items.properties.source.maxLength, 100);
   assert.equal(schema.properties.characters.items.properties.target.maxLength, 100);

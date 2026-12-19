@@ -52,5 +52,58 @@ test('Russian gender checks distinguish self-reference, quotations, counts and o
     '«Я хочу побыть одна...»', 'Я хочу побыть однажды там.', 'Я знаю, что она хотела побыть одна.']) {
     assert.equal(agreementIssue(text, 'male'), null);
   }
+  assert.equal(agreementIssue('Ты была готова?', 'female', 'male').expected, 'Ты был готов?');
+  assert.equal(agreementIssue('Ты пришёл?', 'male', 'female').expected, 'Ты пришла?');
+  assert.equal(agreementIssue('Ты была готова?', 'male'), null);
+  assert.equal(agreementIssue('Вы были готовы?', 'male', 'female'), null);
   assert.equal(agreementIssue('Я один раз видела её.', 'female'), null);
+});
+
+test('address rules require unique named pairs and distinguish group speech and quotation', () => {
+  const { normalizeContextProfile } = require('../src/core/context');
+  const { addressIssue, validAddressEdit } = require('../src/core/russian-address');
+  const characters = [{ source: 'A' }, { source: 'B' }];
+  const rule = { speaker: 'A', listener: 'B', form: 'ты' };
+  const profile = normalizeContextProfile({ characters, addressRules: [rule, { ...rule, form: 'вы' },
+    { ...rule, listener: 'A' }, { ...rule, listener: 'missing' }, { ...rule, speaker: 'B', listener: 'A', form: 'ВЫ' }] });
+  assert.deepEqual(profile.addressRules, [{ speaker: 'B', listener: 'A', form: 'вы', relationship: '' }]);
+  assert.deepEqual(normalizeContextProfile({ characters: [...characters, { source: 'a' }], addressRules: [rule] }).addressRules, []);
+  for (const text of ['You both need to go.', 'All of you!', 'He said "You are wrong".']) {
+    assert.equal(speakerHints([{ text, speaker: 'A' }], characters, { 0: { to: 'C2' } }, [rule]).hints[0].addressForm, undefined);
+  }
+  for (const text of ['Вы оба правы.', '«Вы правы».', 'Вы все готовы?', 'Я тебе верю.', 'Я говорю о твоих делах.']) {
+    assert.equal(addressIssue(text, 'ты'), null);
+  }
+  assert.ok(validAddressEdit(addressIssue('Это ваше решение.', 'ты'), 'Это твоё решение.'));
+  assert.ok(validAddressEdit(addressIssue('Ты меня переоцениваешь.', 'вы'), 'Вы меня переоцениваете.'));
+  assert.ok(!validAddressEdit(addressIssue('Вы меня переоцениваете.', 'ты'), 'Ты меня переоцениваете.'));
+});
+
+test('audio badge and retry timer require audio identification and reflect the saved monitor', async () => {
+  const code = require('node:fs').readFileSync(require.resolve('../src/web/js/audio-status.js'), 'utf8');
+  const { audioStatus, audioRetry } = await import('data:text/javascript,' + encodeURIComponent(code));
+  const overview = {
+    languageProfile: { audioSpeakers: false, audioOffline: 'wait' },
+    audioHealthCheck: { configured: true, automatic: true, checking: false },
+    audioHealth: { ok: true, detail: 'cuda' },
+    activeJobs: [20, 10].map((audioRetryAt) => ({ state: 'queued', audioRetryAt })),
+  };
+  assert.equal(audioStatus(overview), null);
+  assert.equal(audioRetry(overview), null);
+  overview.languageProfile.audioSpeakers = true;
+  assert.deepEqual(audioRetry(overview), { count: 2, at: 10 });
+  overview.languageProfile.audioOffline = 'text';
+  assert.equal(audioRetry(overview), null);
+  assert.match(audioStatus(overview).label, /GPU/);
+  overview.audioHealth.detail = 'cpu';
+  assert.match(audioStatus(overview).label, /CPU/);
+  overview.audioHealth.ok = false;
+  assert.equal(audioStatus(overview).label, 'Audio offline');
+  overview.audioHealthCheck.checking = true;
+  assert.equal(audioStatus(overview).label, 'Checking audio');
+  overview.audioHealthCheck.checking = false;
+  overview.audioHealthCheck.automatic = false;
+  assert.equal(audioStatus(overview).label, 'Audio checks off');
+  overview.audioHealthCheck.configured = false;
+  assert.equal(audioStatus(overview).label, 'Audio setup needed');
 });

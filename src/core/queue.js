@@ -326,7 +326,7 @@ class Queue {
   }
 
   /** Next queued job whose title is not waiting on a pending context job. */
-  pickNext({ isTitleBlocked = () => false } = {}) {
+  pickNext({ isTitleBlocked = () => false, isWaiting = () => false } = {}) {
     const runningFiles = new Set(
       this.state.queue
         .filter((job) => job.state === 'running' && job.type === 'translate')
@@ -336,7 +336,7 @@ class Queue {
       if (job.state !== 'queued' || job.cancelRequested) continue;
       if (job.type === 'translate') {
         if (!job.filePath) continue;
-        if (runningFiles.has(job.filePath)) continue;
+        if (runningFiles.has(job.filePath) || isWaiting(job)) continue;
         if (isTitleBlocked(job.titleId)) continue;
       }
       return job;
@@ -384,6 +384,7 @@ class Queue {
     let changed = false;
     for (const job of this.state.queue) {
       if (job.state !== 'queued' || job.cancelRequested) continue;
+      if (job.audioRetryAt > Date.now()) continue;
       if (job.progress?.phase === 'waiting' && job.progress?.message === message) continue;
       job.progress = {
         ...(job.progress ?? this.defaultProgress()),
@@ -599,6 +600,8 @@ class Queue {
     if (index < 0) return null;
     const job = this.state.queue[index];
     this.state.queue.splice(index, 1);
+    delete job.audioRetryAt;
+    delete job.audioMap;
     delete job.speakerMap;
     delete job.preparedTrack;
     job.state = state;
@@ -695,6 +698,7 @@ class Queue {
     } : null;
     return {
       id: job.id,
+      ...(job.state === 'queued' && job.audioRetryAt ? { audioRetryAt: job.audioRetryAt } : {}),
       type: job.type,
       state: job.state,
       titleId: job.titleId,

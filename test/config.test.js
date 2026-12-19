@@ -566,3 +566,27 @@ test('speaker mapping is opt-in and requires a boolean', () => {
   assert.equal(normalizeLanguageProfile({ identifySpeakers: 'false' }).identifySpeakers, false);
   assert.equal(normalizeLanguageProfile({ identifySpeakers: true }).identifySpeakers, true);
 });
+
+test('audio connection redacts secrets and scopes credentials to the saved service', () => {
+  const env = { AUDIO_ANALYSIS_URL: 'http://pc:5761/', AUDIO_ANALYSIS_TOKEN: 'env-secret' };
+  const { store, path } = tmpStore(env);
+  assert.equal(store.snapshot().audio.url, 'http://pc:5761');
+  assert.equal(store.snapshot().audio.hasToken, true);
+  assert.equal(store.snapshot().audio.checkIntervalSeconds, 300);
+  store.save({ audio: { url: 'http://pc:5761', checkIntervalSeconds: 3 } });
+  assert.equal(store.getAudioConnection().token, 'env-secret');
+  assert.equal(store.getAudioConnection().checkIntervalSeconds, 60);
+  assert.equal(fs.readFileSync(path, 'utf8').includes('env-secret'), false);
+  assert.throws(() => store.save({ audio: { url: 'http://user:pass@pc/' } }), /address/);
+  assert.throws(() => store.save({ audio: { url: 'file:///tmp' } }), /address/);
+  store.save({ audio: { url: 'http://other:5761' } });
+  assert.equal(store.getAudioConnection().token, '');
+  store.save({ audio: { token: 'private-secret' } });
+  const next = new SettingsStore({ path, env });
+  next.load();
+  assert.equal(next.getAudioConnection().token, 'private-secret');
+  assert.equal(JSON.stringify(next.snapshot()).includes('private-secret'), false);
+  next.save({ audio: { useEnvironment: true, checkIntervalSeconds: 0 } });
+  assert.equal(next.getAudioConnection().token, 'env-secret');
+  assert.equal(next.getAudioConnection().checkIntervalSeconds, 0);
+});

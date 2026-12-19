@@ -1,6 +1,6 @@
 'use strict';
 
-// Limit corrections to familiar, unambiguous first-person constructions.
+// Limit corrections to familiar, unambiguous singular constructions.
 // Do not infer the subject of an arbitrary verb from the line's speaker.
 const pairs = [
   ['был', 'была'], ['стал', 'стала'], ['хотел', 'хотела'], ['смог', 'смогла'],
@@ -20,12 +20,13 @@ function genderIndex(value) {
   return null;
 }
 
-function agreementIssue(text, gender) {
-  const index = genderIndex(gender);
+function agreementIssue(text, gender, listenerGender) {
+  const addressed = /^\s*[-—–]?\s*ты\s+/iu.test(text);
+  const index = genderIndex(addressed ? listenerGender : gender);
   if (index === null || typeof text !== 'string' || /[«»"„“”]|\n/u.test(text)) return null;
   const start = text.match(/^\s*[-—–]?\s*/u)[0];
   const phrase = text.slice(start.length);
-  const compound = /^я\s+(?:не\s+)?((?:был|была)\s+(?:не\s+)?(?:готова?|уверена?|рада?|виновата?|один|одна|прав|права|согласен|согласна))(?=\s*(?:$|[.!?…,]))/iu.exec(phrase);
+  const compound = /^(?:я|ты)\s+(?:не\s+)?((?:был|была)\s+(?:не\s+)?(?:готова?|уверена?|рада?|виновата?|один|одна|прав|права|согласен|согласна))(?=\s*(?:$|[.!?…,]))/iu.exec(phrase);
   if (compound) {
     const replace = compound[1];
     const corrected = replace.replace(/[а-яё]+/giu, (word) => {
@@ -37,7 +38,7 @@ function agreementIssue(text, gender) {
     return { draft: text, replace, with: corrected, expected: text.replace(replace, corrected) };
   }
   const alone = /^(?:я\s+)?(?:просто\s+)?(?:хочу|желаю|предпочитаю)\s+(?:немного\s+)?(?:побыть|остаться|быть)\s+(один|одна)(?=\s*(?:$|[.!?…,]))/iu.exec(phrase);
-  const match = alone ?? /^я\s+(?:(?:не|уже|ещё|еще|тоже|просто|никогда|всегда|тогда|очень)\s+){0,3}([а-яё]+)(?=$|[\s.!?…,])/iu.exec(phrase);
+  const match = alone ?? /^(?:я|ты)\s+(?:(?:не|уже|ещё|еще|тоже|просто|никогда|всегда|тогда|очень)\s+){0,3}([а-яё]+)(?=$|[\s.!?…,])/iu.exec(phrase);
   if (!match) return null;
   const word = match[1];
   const lower = word.toLowerCase();
