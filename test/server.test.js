@@ -418,6 +418,10 @@ test('translate route replaceTarget re-targets a file with an existing target su
       },
     };
     const route = '/api/titles/sonarr:911/files/f1/translate';
+    const clear = '/api/titles/sonarr:911/files/f1/audio-cache';
+    assert.equal((await fetch(ctx.base + clear, { method: 'DELETE' })).status, 401);
+    assert.equal((await call(clear.replace('f1', 'missing'), { method: 'DELETE' })).status, 404);
+    assert.deepEqual(await (await call(clear, { method: 'DELETE' })).json(), { ok: true, removed: 0 });
 
     const rejected = await call(route, { method: 'POST', body: JSON.stringify({ trackId: 'en' }) });
     assert.equal(rejected.status, 400);
@@ -437,6 +441,7 @@ test('translate route replaceTarget re-targets a file with an existing target su
     assert.ok(job);
     assert.equal(job.replaceTarget, true);
     assert.equal(job.identifySpeakers, true);
+    assert.equal((await call(clear, { method: 'DELETE' })).status, 409);
     assert.equal(ctx.app.settings.getLanguageProfile().identifySpeakers, false);
     assert.equal(job.manual, true);
     assert.equal(job.userQueued, true);

@@ -103,7 +103,7 @@ export function renderAudioSettings(host, sctx) {
     sectionHead('Audio analysis', 'Use pyannote to group voices before translation. Your translation model matches them to saved characters.'),
     h('div', { class: 'card settings-panel' },
       h('div', { class: 'field' }, audioSpeakersBox.label,
-        h('span', { class: 'hint' }, 'Off by default. Sends one audio track per file to your service. Includes the speaker and listener check when context and a character list are available.'))),
+        h('span', { class: 'hint' }, 'Off by default. Sends one audio track per file to your service. Reuses saved voice timings for up to 90 days. Choose Clear audio analysis on a file to start fresh. Includes the speaker and listener check when context and a character list are available.'))),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Pyannote service'), status,
       h('div', { class: 'form-grid' },

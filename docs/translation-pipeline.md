@@ -572,6 +572,8 @@ neighboring lines on each side. It can only assign saved cast IDs. Missing evide
 line assignments and conflicts with recognized labels are discarded. Dialogue alone may
 leave identities unknown or yield mistakes. Text identification alone uses no audio.
 [Optional audio analysis](audio-analysis.md) adds a per-episode `voice` hint.
+The worker checks [saved voice timings](audio-analysis.md#saved-voice-timings)
+before extraction and realigns hits to the current cues without uploading audio.
 The Russian agreement check handles explicit singular “ты” using the listener's
 gender, leaving plural or polite “вы” untouched.
 

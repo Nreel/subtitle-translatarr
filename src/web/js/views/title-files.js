@@ -371,8 +371,14 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
       fileCard.appendChild(h('div', { class: 'table-wrap' }, table));
     }
 
+    const clearAudio = handlers.onClearAudio && scanned ? h('button', {
+      type: 'button', class: 'btn small',
+      title: 'Translations reuse saved voice timings. Clear them to analyze this file again on the next translation.',
+    }, 'Clear audio analysis') : null;
+    clearAudio?.addEventListener('click', () => handlers.onClearAudio(file, clearAudio));
     fileCard.appendChild(h('div', { class: 'file-actions' },
       queueBtn,
+      clearAudio,
       mismatchBtn,
       !scanned
         ? h('span', { class: 'small muted' }, 'Not scanned yet — press "Rescan title" to probe subtitle tracks.')

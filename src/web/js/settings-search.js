@@ -231,7 +231,7 @@ function buildLanguageEntries(entries) {
     })),
     makeEntry({
       id: 'audio.audioSpeakers', section: 'audio', label: 'Use audio to identify speakers',
-      description: 'Off by default. Sends audio to your pyannote service. Include the spoken language in Source languages. Matching subtitles come first. Includes text speaker checks with saved characters and context.',
+      description: 'Off by default. Sends audio to your pyannote service. Reuses cached voice timings for up to 90 days. Choose Clear audio analysis on a file to start fresh. Include the spoken language in Source languages. Matching subtitles come first. Includes text speaker checks with saved characters and context.',
       keywords: ['voice', 'diarization', 'pyannote', 'audio', 'speaker', 'gender', 'listener'],
       selector: idSelector('lp-audio-speakers'),
     }),

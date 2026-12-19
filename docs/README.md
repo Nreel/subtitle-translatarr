@@ -22,6 +22,7 @@ runtime image. The Docker image is published to GitHub Container Registry.
 | Call the HTTP API | [API reference](api-reference.md) |
 | Deploy with Docker Compose, GHCR, SSH, backups, HTTPS | [Deployment](deployment.md) |
 | Develop, test, and release changes | [Development](development.md) |
+| Follow planned audio translation work | [Inference design](inference-service.md) · [Milestones and handoff](implementation-plan.md) |
 | Work in this repo as a coding agent | [`../AGENTS.md`](../AGENTS.md) |
 
 ## Pull and run the published image

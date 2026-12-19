@@ -444,6 +444,8 @@ both lists to the first 10 matches. Cleared and expired records are unavailable.
 When enabled, one translation entry progresses through separate serialized steps.
 [Audio analysis](audio-analysis.md) can run with local preparation. The job reports
 `speakers-audio-started`, `speakers-progress` and completion, skip, fallback or waiting.
+Valid [saved voice timings](audio-analysis.md#saved-voice-timings) bypass the
+audio service wait. The queue reports reuse in History.
 Waiting on audio leaves other eligible work runnable. Audio fallback uses dialogue
 identification. The job discards the voice map on completion.
 Local subtitle preparation can run before the backend or season context is ready.

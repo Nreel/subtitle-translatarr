@@ -356,6 +356,13 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       return true;
     }
 
+    match = /^\/api\/titles\/([^/]+)\/files\/([^/]+)\/audio-cache$/.exec(pathname);
+    if (match && method === 'DELETE') {
+      const result = await app.clearAudioCache(decodeSegment(match[1]), decodeSegment(match[2]));
+      sendJson(res, 200, { ok: true, ...result });
+      return true;
+    }
+
     match = /^\/api\/titles\/([^/]+)\/files\/([^/]+)\/translate$/.exec(pathname);
     if (match && method === 'POST') {
       const id = decodeSegment(match[1]);

@@ -544,6 +544,10 @@ automatic health checks. The check interval defaults to 300 seconds, accepts 60â
 and uses 0 to disable polling. Test connection checks the displayed address without
 sending audio. The device badge shows the mode selected on the service PC.
 
+Set the subtitle server environment variable `AUDIO_ANALYSIS_REVISION` (default
+`community-1`) to a new identifier after changing models or analysis options at
+the same address. Restart the app to use the new [voice cache revision](audio-analysis.md#saved-voice-timings).
+
 **Use audio to identify speakers** (`languageProfile.audioSpeakers`, default false)
 includes dialogue identification. Add the audio language to **Source languages**.
 The app prefers matching subtitles among allowed languages. If none match,

@@ -528,7 +528,8 @@ async function saveContextForm() {
 function renderFiles(d) {
   if (!refs) return;
   const files = Array.isArray(d.files) ? d.files : [];
-  const sig = JSON.stringify(files);
+  const audio = state.overview?.languageProfile?.audioSpeakers;
+  const sig = JSON.stringify([audio, files]);
   if (sig === refs.filesSig) return;
 
   const activeEl = document.activeElement;
@@ -539,6 +540,7 @@ function renderFiles(d) {
   clear(refs.filesHost);
   const built = renderFilesSection(d, detailSelections, {
     onQueue: queueTranslation,
+    onClearAudio: audio ? clearAudio : null,
     onQueueSelected: queueSelectedFiles,
     onQueueMismatch: queueMismatchTranslation,
   }, detailFileSelection);
@@ -548,6 +550,22 @@ function renderFiles(d) {
   if (activeId) {
     const restore = document.getElementById(activeId);
     if (restore && refs.filesHost.contains(restore)) restore.focus({ preventScroll: true });
+  }
+}
+
+async function clearAudio(file, button) {
+  if (state.activeView?.type !== 'title') return;
+  if (!window.confirm('Clear saved voice timings for this file? The next translation will check the audio again. Your subtitles and character rules will stay unchanged.')) return;
+  button.disabled = true;
+  try {
+    const result = await api(`/api/titles/${encodeURIComponent(state.activeView.id)}/files/${encodeURIComponent(file.id)}/audio-cache`, {
+      method: 'DELETE',
+    });
+    toast(result.removed ? 'Saved audio analysis cleared' : 'No saved audio analysis for this file', 'info');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    button.disabled = false;
   }
 }
 

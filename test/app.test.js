@@ -4849,7 +4849,8 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
   const dir = tempDir('translatarr-audio-');
   const { video } = await makeVideoFixtures(dir);
   const mock = await startMockOpenAICompatible({ catalogue: false, behavior: 'gender' });
-  const app = makeApp(dir);
+  let app = makeApp(dir);
+  let uploads = 0;
   let ready = false;
   let uploaded = '';
   const server = http.createServer(async (req, res) => {
@@ -4858,6 +4859,7 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
     const body = [];
     for await (const chunk of req) body.push(chunk);
     uploaded = Buffer.concat(body).subarray(0, 4).toString();
+    uploads++;
     res.end(JSON.stringify({ turns: [{ start: 1, end: 3, speaker: 'SPEAKER_02' }] }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -4885,6 +4887,20 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
     assert.equal(app.state.history.find((job) => job.id === jobId).audioMap, undefined);
     const batch = mock.requests.map((req) => JSON.parse(req.lastUser)).find((body) => body.speakers);
     assert.equal(batch.lines[0].voice, 'SPEAKER_02');
+    await app.stop();
+    ready = false;
+    app = makeApp(dir);
+    const next = app.queueTranslation(id, file.id, file.selectedTrackId, { replaceTarget: true });
+    assert.ok(await app.waitFor(() => app.state.history.some((j) => j.id === next.jobId && j.state === 'done'),
+      { timeoutMs: 15000 }));
+    assert.ok(app.state.events.some((e) => e.jobId === next.jobId && /Reusing saved audio/.test(e.summary)));
+    assert.equal(uploads, 1);
+    assert.equal((await app.clearAudioCache(id, file.id)).removed, 1);
+    ready = true;
+    const fresh = app.queueTranslation(id, file.id, file.selectedTrackId, { replaceTarget: true });
+    assert.ok(await app.waitFor(() => app.state.history.some((j) => j.id === fresh.jobId && j.state === 'done'),
+      { timeoutMs: 15000 }));
+    assert.equal(uploads, 2);
   } finally {
     server.close();
     await app.stop();

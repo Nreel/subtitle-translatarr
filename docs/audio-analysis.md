@@ -4,6 +4,34 @@ Keep your translation model running. A separate [pyannote Community-1](https://h
 service groups voices on a PC. CPU mode leaves video memory available to the LLM.
 The feature is off by default. It does not transcribe speech.
 
+## Saved voice timings
+
+After the first successful analysis, the subtitle server saves anonymous speaker
+IDs and their start and end times. Re-translate normally after correcting names,
+relationships or subtitle timings. The app matches the saved intervals to the
+current subtitles before checking the audio service. Look for **Reusing saved
+audio analysis** in Queue history. Translation still needs an available LLM.
+Episodes processed before this feature need one new analysis.
+
+To force another analysis, open the episode and choose **Clear audio analysis**
+while audio identification is enabled and no translation for the file is queued
+or running. Confirm, then queue translation as usual. This clears timings for
+all audio streams of that file and leaves subtitles and character rules intact.
+
+The server stores the results under `DATA_DIR/cache/voices`. Each record expires
+after 90 days. After writes the server removes expired records and trims older
+entries to a 256 MiB budget. These limits apply to saved timings. The cache
+contains no audio, dialogue, credentials or character names.
+
+Changes to the video path, file identity, size, timestamps, audio stream,
+extraction version, service URL or configured revision trigger a new analysis.
+File identity uses filesystem metadata to avoid reading the whole video.
+If a replacement preserves all those attributes, clear the file manually.
+The current service does not advertise model versions. When changing its
+model or analysis settings at the same URL, change `AUDIO_ANALYSIS_REVISION`
+on the subtitle server and restart it, or clear affected files individually.
+Unreadable or invalid entries follow the usual offline and fallback settings.
+
 ## Tested hardware and models
 
 This example keeps Subtitle Translator running on Ubuntu while a Windows PC runs

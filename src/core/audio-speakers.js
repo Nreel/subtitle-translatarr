@@ -61,8 +61,21 @@ async function probeAudio({ url, token }, fetchImpl = fetch, signal) {
   }
 }
 
-async function analyzeAudio({ track, stream, tools, events, signal, progress, url, token }) {
+async function analyzeAudio({ track, stream, tools, events, signal, progress, url, token, cache }) {
   if (!Number.isInteger(stream.index)) throw new Error('Missing audio stream index');
+  signal.throwIfAborted();
+  const key = await cache?.key(track.videoPath, stream.index, url).catch(() => null);
+  if (key) {
+    const saved = await cache.read(key).catch(() => null);
+    signal.throwIfAborted();
+    if (saved) {
+      try {
+        const voices = alignVoices(events, saved);
+        progress('Reusing saved audio analysis');
+        return voices;
+      } catch { /* A malformed timeline is a cache miss. */ }
+    }
+  }
   // Avoid decoding whole episodes while the PC is asleep.
   const health = await probeAudio({ url, token }, fetch, signal);
   signal.throwIfAborted();
@@ -71,6 +84,7 @@ async function analyzeAudio({ track, stream, tools, events, signal, progress, ur
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-voices-'));
   try {
     const file = path.join(dir, 'dialogue.flac');
+    progress('Extracting audio for speaker identification');
     await execFile(tools.ffmpeg, ['-nostdin', '-v', 'error', '-i', track.videoPath,
       '-map', '0:' + stream.index, '-af', 'aresample=16000:async=1:first_pts=0',
       '-ac', '1', '-ar', '16000', '-c:a', 'flac', file], { signal, timeout: 600000 });
@@ -99,7 +113,21 @@ async function analyzeAudio({ track, stream, tools, events, signal, progress, ur
       if (error instanceof TypeError || error.name === 'TimeoutError') error.audioOffline = true;
       throw error;
     }
-    return alignVoices(events, JSON.parse(data).turns);
+    const { turns } = JSON.parse(data);
+    const voices = alignVoices(events, turns);
+    signal.throwIfAborted();
+    if (key) {
+      const current = await cache.key(track.videoPath, stream.index, url);
+      if (current !== key) throw new Error('Media changed during audio analysis');
+      try {
+        await cache.write(key, turns, signal);
+      } catch {
+        signal.throwIfAborted();
+        progress('Using voice timings for this job only. Check cache storage.');
+      }
+    }
+    signal.throwIfAborted();
+    return voices;
   } finally {
     await fs.rm(dir, { force: true, recursive: true });
   }

@@ -14,6 +14,7 @@ const { fetchArrLibrary, testArrConnection } = require('./arr-sync');
 const { testBazarrConnection, requestBazarrScan } = require('./bazarr');
 const { probeMetadataProvider, getProvider } = require('./metadata');
 const { probeAudio } = require('./audio-speakers');
+const { AudioCache } = require('./audio-cache');
 const { AvailabilityMonitor } = require('./availability');
 const { cleanupMediaTempFiles, cleanupDataTempFiles, cleanupCacheTempFiles } = require('./temp');
 
@@ -136,7 +137,9 @@ class App {
     });
     this.queue.onRunningCancel = (job) => this.worker?.abortJob(job.id);
 
+    this.audioCache = new AudioCache(path.join(dataDir, 'cache', 'voices'), env.AUDIO_ANALYSIS_REVISION);
     this.worker = new Worker({
+      audioCache: this.audioCache,
       settings: this.settings,
       state: this.state,
       queue: this.queue,
@@ -804,6 +807,15 @@ class App {
     if (!connection.url) return { ok: false, total: null, error: 'Bazarr URL is not configured' };
     if (!connection.apiKey) return { ok: false, total: null, error: 'Bazarr API key is not configured' };
     return testBazarrConnection(connection, { fetchImpl: this.fetchImpl, timeoutMs: 8000 });
+  }
+
+  async clearAudioCache(titleId, fileId) {
+    const title = this.state.titles[titleId];
+    if (!title) throw httpError(404, 'Title not found');
+    const file = Object.values(title.files || {}).find((entry) => entry.id === fileId);
+    if (!file) throw httpError(404, 'File not found');
+    if (this.queue.findActiveForFile(file.path)) throw httpError(409, 'Wait for the queued translation to finish first.');
+    return { removed: await this.audioCache.clear(file.path) };
   }
 
   async previewTrack(titleId, fileId, trackId) {

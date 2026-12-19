@@ -107,6 +107,7 @@ class Worker {
     persistNow = () => {},
     fetchImpl = globalThis.fetch,
     library = null,
+    audioCache = null,
     notifyBazarr = () => {},
   }) {
     this.settings = settings;
@@ -119,6 +120,7 @@ class Worker {
     this.persistNow = persistNow;
     this.fetchImpl = fetchImpl;
     this.library = library;
+    this.audioCache = audioCache;
     this.notifyBazarr = notifyBazarr;
 
     this.runningJobs = new Map();
@@ -1263,12 +1265,12 @@ class Worker {
     }
     const language = stream.code || 'untagged';
     const progress = (message) => this.speakerProgress(job, 'progress', message, 'pyannote');
-    this.speakerProgress(job, 'audio-started', 'Extracting ' + language + ' audio' +
+    this.speakerProgress(job, 'audio-started', 'Checking saved analysis for ' + language + ' audio' +
       (match ? '' : ' without a subtitle language match'), 'pyannote');
     try {
       const { subtitle: source } = await this.loader.loadTrack(track, { signal });
       const voices = await analyzeAudio({ track, stream, tools: this.tools, events: source.events,
-        signal, progress, ...this.settings.getAudioConnection() });
+        signal, progress, cache: this.audioCache, ...this.settings.getAudioConnection() });
       const count = Object.keys(voices).length;
       job.audioMap = { trackId: track.id, voices,
         key: speakerKey(track.id, subtitle.toUnits(source), [], source.events) };
