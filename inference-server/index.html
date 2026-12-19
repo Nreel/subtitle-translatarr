@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inference Server</title>
+<link rel="stylesheet" href="/ui.css">
+<script src="/ui.js" defer></script>
+<header><strong><span class="wave" aria-hidden="true">▂▆█▅▃</span> Inference Server</strong><span id="online">Connecting…</span><button hidden id="logout">Sign out</button></header>
+<main>
+<p role="alert" id="notice" hidden></p>
+<form hidden id="login">
+<small>PRIVATE CONSOLE</small><h1>Sign in</h1>
+<label for="password">Dashboard password</label>
+<input id="password" type="password" autocomplete="current-password" required maxlength="512">
+<p>Use the password from <code>admin.token</code> in the configuration folder, or the dashboard password you set at startup.</p>
+<button class="primary">Sign in</button>
+</form>
+<div id="console" hidden>
+<nav aria-label="Sections"><a href="#dashboard">Dashboard</a><a href="#models">Models</a><a href="#activity">Activity</a><a href="#settings">Settings</a></nav>
+<section id="dashboard">
+<h1>Dashboard</h1>
+<div class="grid">
+<article><small>AUDIO MODEL</small><h2>Community-1</h2><span id="loaded"></span></article>
+<article><small>DEVICE</small><h2 id="device"></h2><span id="memory"></span></article>
+<article><small>ELAPSED</small><h2 id="elapsed"></h2><span>Current request</span></article>
+</div>
+<article class="work">
+<small id="label"></small><h2 id="stage"></h2>
+<progress hidden max="100" aria-label="Stage progress"></progress>
+<p id="detail"></p><button id="cancel" hidden>Cancel analysis</button>
+</article>
+<h2>Latest activity</h2><div id="recent"></div>
+</section>
+<section hidden id="models"><h1>Models</h1><article>
+<small>SPEAKER IDENTIFICATION</small><h2>pyannote · Community-1</h2>
+<p id="version"></p><p id="help"></p>
+<p>This model groups voices by time. Subtitle Translator uses those timings to match speakers to characters.</p>
+<p>To change devices or replace the model, wait for the current request to finish, stop the service and restart with your new settings.</p>
+</article></section>
+<section hidden id="activity"><h1>Activity</h1><p>Last 60 stage changes since startup. Times are local to this browser.</p><div id="events"></div></section>
+<section hidden id="settings"><h1>Settings</h1>
+<article><h2>Live updates</h2><label>Refresh this browser every <select id="interval"><option value="2">2 seconds</option><option value="5">5 seconds</option><option value="15">15 seconds</option></select></label></article>
+<article><h2>Service limits</h2><p id="limits"></p><p>Restarting clears results and signs everyone out. The subtitle server keeps its own saved timings.</p></article>
+<article><h2>Connection</h2><p>In Subtitle Translator, open Settings → Audio analysis. Enter the address reachable from that machine and the private service token. Keep your dashboard password separate.</p></article>
+</section>
+</div>
+</main>
+</html>

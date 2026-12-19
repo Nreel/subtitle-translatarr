@@ -90,7 +90,7 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 | `src/core/openai.js` | Base URL normalization and `OpenAIClient` specialization over `OpenAICompatibleClient` (direct base path, Bearer key, sequential requests). |
 | `src/core/model-presets.js` | Model-specific sampling presets (Gemma 4) and task defaults; public serialized preset list for the browser. |
 | `src/core/worker.js` | Single-job execution loop, backend failover/requeue, context/translation job execution, live progress relay, Bazarr scan trigger. |
-| `src/core/audio-speakers.js` and `audio-service/server.py` | Extract one audio stream, group voices on an optional external pyannote host, and align turns to cues. No Python dependency in the Node image. |
+| `src/core/audio-speakers.js` and [`inference-server/`](inference-server.md) | Extract one audio stream, group voices on an optional external pyannote host, and align turns to cues. No Python dependency in the Node image. |
 | `src/core/speakers.js` | Match explicit speaker labels, validate model assignments and key a job's map to its track, dialogue and cast. |
 | `src/core/russian-agreement.js` | Detect common first-person gender mismatches for a targeted correction before serialization. |
 | `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |

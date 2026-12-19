@@ -61,7 +61,7 @@ async function probeAudio({ url, token }, fetchImpl = fetch, signal) {
   }
 }
 
-async function analyzeAudio({ track, stream, tools, events, signal, progress, url, token, cache }) {
+async function analyzeAudio({ file: episode, track, stream, tools, events, signal, progress, url, token, cache }) {
   if (!Number.isInteger(stream.index)) throw new Error('Missing audio stream index');
   signal.throwIfAborted();
   const key = await cache?.key(track.videoPath, stream.index, url).catch(() => null);
@@ -90,6 +90,10 @@ async function analyzeAudio({ track, stream, tools, events, signal, progress, ur
       '-ac', '1', '-ar', '16000', '-c:a', 'flac', file], { signal, timeout: 600000 });
     progress('Grouping voices with pyannote');
     const headers = token ? { Authorization: 'Bearer ' + token } : {};
+    if (Number.isInteger(episode?.seasonNumber) && Number.isInteger(episode?.episodeNumber)) {
+      headers['X-Episode'] = 'S' + String(episode.seasonNumber).padStart(2, '0') +
+        'E' + String(episode.episodeNumber).padStart(2, '0');
+    }
     const body = await openAsBlob(file, { type: 'audio/flac' });
     const response = await fetch(endpoint, {
       method: 'POST', body, redirect: 'error',

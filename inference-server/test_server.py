@@ -1,0 +1,172 @@
+"""HTTP contract tests. No model downloads, third-party packages or GPU needed."""
+import http.client
+import json
+import threading
+import time
+import unittest
+
+from server import Server
+from tasks import TTL, MAX_RESULTS, InvalidAudio
+
+AUTH = {"Authorization": "Bearer service-test"}
+TASK = {**AUTH, "X-Task-Id": "demo", "X-Episode": "S01E02"}
+
+
+class Fake:
+    device = "cpu"
+    version = "test"
+    error = None
+
+    def __init__(self):
+        self.start = threading.Event()
+        self.resume = threading.Event()
+        self.count = 0
+
+    def memory(self):
+        return None
+
+    def decode(self, data):
+        if data == b"invalid":
+            raise InvalidAudio()
+        return data
+
+    def run(self, data, hook):
+        self.count += 1
+        for i in range(4):
+            hook("embeddings", completed=i, total=4)
+        self.start.set()
+        if data == b"slow":
+            self.resume.wait(3)
+        if data == b"secret":
+            raise ValueError("service-test private-audio")
+        if data == b"oom":
+            raise MemoryError()
+        hook("embeddings", completed=4, total=4)
+        return [dict(speaker="SPEAKER_00", start=0, end=1)]
+
+    def release(self):
+        pass
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        self.engine = Fake()
+        self.server = Server(("127.0.0.1", 0), self.engine, "service-test", "admin-test")
+        self.origin = {"Origin": "http://127.0.0.1:" + str(self.server.server_port),
+                       "X-Inference-UI": "1"}
+        threading.Thread(target=self.server.serve_forever, args=(.01,), daemon=True).start()
+
+    def tearDown(self):
+        self.engine.resume.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def call(self, path, method="GET", body=None, headers=AUTH, status=200):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=4)
+        try:
+            conn.request(method, path, body, headers)
+            response = conn.getresponse()
+            payload = response.read()
+            self.assertIn(response.status, status if isinstance(status, tuple) else (status,), payload[:200])
+            self.assertNotIn(b"service-test", payload)
+            self.assertNotIn(b"admin-test", payload)
+            self.assertNotIn(b"private-audio", payload)
+            self.cookie = response.getheader("Set-Cookie")
+            return json.loads(payload) if response.getheader("Content-Type") == "application/json" else payload
+        finally:
+            conn.close()
+
+    def wait(self, key="demo"):
+        for _ in range(100):
+            result = self.call("/v1/tasks/" + key)
+            if result["state"] not in ("running", "cancelling"):
+                return result
+            time.sleep(.01)
+        self.fail("Task did not finish")
+
+    def test_legacy(self):
+        self.assertEqual(self.call("/health", headers={**AUTH, "X-Audio-Probe":"1"}), b"ready")
+        self.call("/health", headers={}, status=401)
+        self.call("/diarize", "POST", b"input", {}, 401)
+        self.call("/diarize", "POST", b"invalid", status=422)
+        result = self.call("/diarize", "POST", b"valid")
+        self.assertEqual(result["turns"][0]["speaker"], "SPEAKER_00")
+        self.assertEqual(self.server.jobs.records, {})
+
+    def test_reconnect_and_serialization(self):
+        self.call("/v1/tasks", "POST", b"slow", TASK, 202)
+        self.assertTrue(self.engine.start.wait(1))
+        result = self.call("/v1/tasks/demo")
+        self.assertEqual(result["percent"], 75)
+        self.assertEqual(result["label"], "S01E02")
+        self.call("/v1/tasks/demo", headers={"Authorization":"Bearer other"}, status=401)
+        self.call("/v1/tasks", "POST", b"slow", TASK, 202)
+        self.call("/v1/tasks", "POST", b"different", TASK, 409)
+        self.call("/v1/tasks", "POST", b"slow", {**TASK, "X-Task-Id":"other"}, 409)
+        self.call("/diarize", "POST", b"valid", status=503)
+        self.engine.resume.set()
+        self.assertEqual(self.wait()["turns"][0]["end"], 1)
+        self.call("/v1/tasks", "POST", b"slow", TASK)
+        self.assertEqual(self.engine.count, 1)
+        stages = [r["stage"] for r in self.server.jobs.history]
+        self.assertEqual(stages.count("Comparing voices"), 1)
+        self.server.jobs.records["demo"].finished -= TTL
+        self.call("/v1/tasks/demo", status=404)
+
+    def test_cancel(self):
+        self.call("/v1/tasks", "POST", b"slow", TASK, 202)
+        self.assertTrue(self.engine.start.wait(1))
+        self.assertEqual(self.call("/v1/tasks/demo", "DELETE")["state"], "cancelling")
+        self.call("/diarize", "POST", b"valid", status=503)
+        self.engine.resume.set()
+        self.assertEqual(self.wait()["state"], "cancelled")
+        self.assertNotIn("turns", self.call("/v1/tasks/demo"))
+        self.call("/diarize", "POST", b"valid")
+
+    def test_error_codes_and_bounds(self):
+        self.call("/v1/tasks", "POST", b"x", {**TASK, "Content-Length":"500000000"}, 413)
+        self.call("/v1/tasks", "POST", b"x", {**TASK, "X-Operation":"speech"}, 422)
+        self.call("/v1/tasks", "POST", b"x", AUTH, 400)
+        self.engine.error = "missing_model"
+        self.call("/health", status=503)
+        self.assertFalse(self.call("/v1/capabilities")["loaded"])
+        self.call("/v1/tasks", "POST", b"x", TASK, 503)
+        self.engine.error = None
+        with self.assertLogs("voices", level="INFO") as logs:
+            for i in range(MAX_RESULTS + 1):
+                key = str(i)
+                audio = b"secret" if i % 2 else b"oom"
+                self.call("/v1/tasks", "POST", audio, {**TASK, "X-Task-Id":key}, (200,202))
+                self.assertEqual(self.wait(key)["error"], "analysis_failed" if i % 2 else "insufficient_memory")
+        self.assertNotIn("private-audio", str(logs.output))
+        self.call("/v1/tasks/0", status=404)
+
+    def test_dashboard(self):
+        self.call("/admin/status", status=401)
+        self.call("/admin/login", "POST", "admin-test", {}, 403)
+        self.call("/admin/login", "POST", "service-test", self.origin, 401)
+        self.call("/admin/login", "POST", "admin-test", self.origin)
+        self.assertIn("HttpOnly", self.cookie)
+        session = {**self.origin, "Cookie": self.cookie.split(";")[0]}
+        self.call("/v1/capabilities", headers=session, status=401)
+        self.call("/v1/tasks", "POST", b"slow", TASK, 202)
+        status = self.call("/admin/status", headers=session)
+        self.assertEqual(status["active"]["id"], "demo")
+        self.call("/admin/tasks/demo", "DELETE", headers=session, status=403)
+        session["X-CSRF"] = status["csrf"]
+        self.call("/admin/tasks/demo", "DELETE", headers={**session,"Origin":"http://example.org"}, status=403)
+        self.call("/admin/tasks/demo", "DELETE", headers=session)
+        self.engine.resume.set()
+        self.assertEqual(self.wait()["state"], "cancelled")
+        self.call("/admin/logout", "POST", headers=session)
+        self.call("/admin/status", headers=session, status=401)
+
+    def test_credentials(self):
+        with self.assertRaises(ValueError):
+            Server(("0.0.0.0", 0), self.engine, "", "admin")
+        with self.assertRaises(ValueError):
+            Server(("127.0.0.1", 0), self.engine, "same", "same")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,6 +2,8 @@
 
 ## Requirements
 
+For the separate Python companion, see [Linux image and checks](inference-server.md#linux-image-and-checks). Run its HTTP tests with `python -m unittest discover -s inference-server` and syntax-check `inference-server/ui.js` with Node.
+
 - Node.js 24 recommended (CI uses Node 24; `package.json` requires >=20).
 - ffmpeg and ffprobe on PATH for probing/extracting subtitles and integration tests.
 - No runtime npm dependencies; all core/server code uses Node built-ins. The browser UI is

@@ -27,6 +27,7 @@ Start here for details:
 - [`docs/deployment.md`](docs/deployment.md) — GHCR image, Docker Compose, deploy.sh, backups,
   release workflow, troubleshooting.
 - [`docs/development.md`](docs/development.md) — layout, conventions, recipes, testing.
+- For the optional Python companion, read [setup, API and tests](docs/inference-server.md). Keep its dependencies outside the Node image.
 - For planned audio translation work, read [design](docs/inference-service.md) and [progress](docs/implementation-plan.md). Update the handoff after each milestone.
 
 ## Commands

@@ -18,5 +18,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run tests
         run: node --test
+      - name: Test inference companion
+        run: |
+          python3 -m unittest discover -s inference-server
+          node --check inference-server/ui.js
+          docker build --target console -t subtitle-inference:ci inference-server
+          docker run --rm -i --network none --entrypoint python subtitle-inference:ci - < inference-server/smoke.py
       - name: Build Docker image
         run: docker build -t subtitle-translator:ci .

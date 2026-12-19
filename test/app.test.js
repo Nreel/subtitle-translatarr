@@ -4850,6 +4850,7 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
   const { video } = await makeVideoFixtures(dir);
   const mock = await startMockOpenAICompatible({ catalogue: false, behavior: 'gender' });
   let app = makeApp(dir);
+  let episodeLabel;
   let uploads = 0;
   let ready = false;
   let uploaded = '';
@@ -4859,6 +4860,7 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
     const body = [];
     for await (const chunk of req) body.push(chunk);
     uploaded = Buffer.concat(body).subarray(0, 4).toString();
+    episodeLabel = req.headers['x-episode'];
     uploads++;
     res.end(JSON.stringify({ turns: [{ start: 1, end: 3, speaker: 'SPEAKER_02' }] }));
   });
@@ -4882,6 +4884,7 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
     ready = true;
     assert.ok(await app.waitFor(() => active()?.audioMap?.voices?.[0], { timeoutMs: 12000 }));
     assert.equal(uploaded, 'fLaC');
+    assert.equal(episodeLabel, 'S01E02');
     await app.updateSettings({ backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }] });
     assert.ok(await app.waitFor(() => app.state.history.some((job) => job.id === jobId && job.state === 'done'), { timeoutMs: 20000 }));
     assert.equal(app.state.history.find((job) => job.id === jobId).audioMap, undefined);

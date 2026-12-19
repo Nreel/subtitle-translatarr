@@ -1,0 +1,35 @@
+:root { color-scheme: dark; font: 16px/1.55 system-ui,sans-serif; background:#0c1119; color:#eef4ff; --line:#2b394d; --accent:#70e2c0 }
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { margin:0 }
+header,nav,.row { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; border-bottom:1px solid var(--line) }
+header { padding:1rem 5%; background:#121b28 }
+strong { margin-right:auto; font-size:1.15rem }
+.wave { color:var(--accent); margin-right:.55rem; letter-spacing:2px; font-size:.9rem }
+main { width:min(90%,1180px); margin:auto; padding-bottom:4rem }
+nav { gap:clamp(.7rem,4vw,2.5rem); font-size:.94rem }
+a { color:#acbad1; padding:1rem 0; text-decoration:none; border-bottom:3px solid transparent }
+a[aria-current],a:hover { color:var(--accent); border-color:currentColor }
+h1 { font-size:1.8rem; margin:1.5rem 0 1rem }
+h2 { font-size:1.25rem; margin:.4rem 0 }
+p,article span,.row,time { color:#aabbd3 }
+small { color:#91b2d9; letter-spacing:.09em; font-weight:650 }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:1rem }
+article,form { border:1px solid var(--line); background:#141e2c; border-radius:14px; padding:clamp(1rem,3vw,1.6rem); margin-bottom:1rem; overflow-wrap:anywhere }
+form { max-width:440px; margin:10vh auto }
+form h1 { margin-top:.3rem }
+input,button,select { padding:.6rem .95rem; border-radius:8px; border:1px solid #425671; font:inherit; background:#1c2a3f }
+input { width:100%; margin:.4rem 0 }
+button,select { cursor:pointer }
+button:hover { border-color:var(--accent) }
+button:disabled { opacity:.6; cursor:default }
+.primary { background:var(--accent); color:#0b2a24; width:100%; font-weight:bold }
+.work { border-left:4px solid var(--accent); margin-bottom:2rem }
+.work h2 { font-size:1.55rem }
+progress { width:100%; accent-color:var(--accent) }
+.row { padding:.85rem 0; overflow-wrap:anywhere }
+.row b { color:#e7eef9; flex:1; min-width:8rem }
+time { font-variant-numeric:tabular-nums }
+#online { color:var(--accent); font-size:.9rem }
+#notice,.failed b,#cancel { color:#ffad9e }
+@media(max-width:600px){.grid {gap:0} nav {font-size:.83rem} .row span {width:100%}}

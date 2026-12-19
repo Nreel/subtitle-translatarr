@@ -1243,7 +1243,7 @@ class Worker {
       this.speakerProgress(job, 'fallback', 'Will retry subtitle extraction before translation', null, errorText(error));
     }
     if (profile.audioSpeakers && track) {
-      const result = await this.prepareAudio(job, track, profile, signal);
+      const result = await this.prepareAudio(job, track, profile, signal, file);
       if (result) return result;
     }
     if (profile.audioSpeakers) job.audioMap ??= { trackId: job.trackId };
@@ -1251,7 +1251,7 @@ class Worker {
     return { nextStep: 'Waiting for context and speaker identification' };
   }
 
-  async prepareAudio(job, track, profile, signal) {
+  async prepareAudio(job, track, profile, signal, file) {
     const streams = track.audioStreams || [];
     const code = languageProfileKey(trackLanguageCode(track, profile.sourceLangMode, profile));
     const match = streams.find((entry) => code && languageProfileKey(entry.code) === code);
@@ -1269,7 +1269,7 @@ class Worker {
       (match ? '' : ' without a subtitle language match'), 'pyannote');
     try {
       const { subtitle: source } = await this.loader.loadTrack(track, { signal });
-      const voices = await analyzeAudio({ track, stream, tools: this.tools, events: source.events,
+      const voices = await analyzeAudio({ track, stream, file, tools: this.tools, events: source.events,
         signal, progress, cache: this.audioCache, ...this.settings.getAudioConnection() });
       const count = Object.keys(voices).length;
       job.audioMap = { trackId: track.id, voices,

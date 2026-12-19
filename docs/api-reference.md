@@ -1,5 +1,7 @@
 # HTTP API reference
 
+The optional [companion API](inference-server.md#companion-http-api) runs on its own port and has separate authentication.
+
 The server listens on `HOST:PORT` (default `0.0.0.0:5760`). JSON bodies are limited to
 2 MiB; errors return JSON `{ "error": "..." }` with appropriate HTTP status (400, 401, 404,
 413, 429, 500). Responses include `Cache-Control: no-store` on API/webhook JSON and

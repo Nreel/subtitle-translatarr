@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!server.py
+!engine.py
+!tasks.py
+!ui.css
+!index.html
+!ui.js
+!requirements.txt

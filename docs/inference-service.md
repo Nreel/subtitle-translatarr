@@ -1,6 +1,6 @@
 # Inference Server design
 
-**Proposal for development.** For the working 2.13.0 setup, use the
+**Design and roadmap.** The [companion dashboard and API](inference-server.md) are implemented. Switching and transcription are planned. For the working 2.13.0 setup, use the
 [audio guide](audio-analysis.md). Track implementation in the [handoff](implementation-plan.md).
 
 ## Ownership
@@ -77,7 +77,7 @@ separately. Health checks must never wake a sleeping model.
 ## Service contract and WebUI
 
 Preserve GET `/health` and authenticated POST `/diarize` for existing clients.
-Proposed versioned routes under `/v1` on the companion service include
+Implemented versioned routes under `/v1` on the companion service include
 `GET /capabilities` for engine versions, devices and supported operations,
 `POST /tasks` for idempotent submission, `GET /tasks/{id}` for progress and
 results, and `DELETE /tasks/{id}` for cancellation. Bind task IDs to clients

@@ -18,10 +18,21 @@ before editing. This is a development record. Only checked items are complete.
   upload. Verified the per-file confirmation and success notice in a browser
   with synthetic data. ESM syntax and diff checks passed. No Ubuntu deployment
   or live GPU run for this milestone. See [limitations and manual revision](audio-analysis.md#saved-voice-timings).
-- [ ] 2. **Next task** — add companion WebUI and versioned API. Test legacy clients, auth,
-  reconnect, cancellation, redaction and native Windows startup. Include a
-  Linux image smoke test before expanding the inference dependencies.
-- [ ] 3. Exercise PolyStrata switching on an idle test machine. Verify status,
+- [x] 2. [Companion WebUI and API](inference-server.md) on top of 2decb6d.
+  Dashboard, Models, Activity and Settings, single-client bearer auth, separate
+  admin sessions, reconnectable in-memory tasks, cancellation and legacy API.
+  The Node app still uses /diarize and sends an optional season/episode label.
+  All 528 Node tests and six companion contract tests passed. Checked JS syntax,
+  browser sign-in, all four views and sign-out. Native Windows CPU preview used
+  installed Community-1 with synthetic speech. Both routes returned identical
+  four turns. A longer real CPU task cancelled and health returned ready.
+  Ctrl+C logged a clean stop (PowerShell reported exit code 1). Ubuntu isolated
+  Linux console smoke passed including first-run password generation. No
+  runtime image, GPU, actual episode or live deployment test. Existing installed
+  service files and Ubuntu app unchanged. No push or release. The companion
+  assumes one trusted API client. Task IDs survive disconnects only within the
+  retention window and current process. See the guide for upgrade steps.
+- [ ] 3. **Next task** — Exercise PolyStrata switching on an idle test machine. Verify status,
   busy rejection, deliberate standby, memory release, failure recovery and
   return to the original profile. Confirm that probes never reload Gemma.
 - [ ] 4. Add Qwen3-ASR-1.7B and cache Japanese speech. Compare cold and warm

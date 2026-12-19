@@ -27,7 +27,7 @@ Changes to the video path, file identity, size, timestamps, audio stream,
 extraction version, service URL or configured revision trigger a new analysis.
 File identity uses filesystem metadata to avoid reading the whole video.
 If a replacement preserves all those attributes, clear the file manually.
-The current service does not advertise model versions. When changing its
+The subtitle app still uses the legacy audio API and a manual model revision. When changing its
 model or analysis settings at the same URL, change `AUDIO_ANALYSIS_REVISION`
 on the subtitle server and restart it, or clear affected files individually.
 Unreadable or invalid entries follow the usual offline and fallback settings.
@@ -99,13 +99,16 @@ smaller context made room without forcing more experts off the GPU in this run.
 ## 2. Install pyannote on Windows
 
 Use PowerShell 7 with `uv` and the Hugging Face CLI (`hf`) available.
-From the repository root, copy the two files into a dedicated folder.
+From the repository root, copy the companion files into a dedicated folder.
 Use your own folder and PC address throughout this guide.
 
 ```powershell
 $audioDir = 'E:\Personal\AI\pyannote-audio'
 New-Item -ItemType Directory -Force -Path $audioDir
-Copy-Item -LiteralPath '.\audio-service\server.py', '.\audio-service\start.ps1' -Destination $audioDir
+$files = 'server.py','tasks.py','engine.py','ui.css','ui.js','index.html','requirements.txt','start.ps1'
+foreach ($file in $files) {
+  Copy-Item -LiteralPath ".\inference-server\$file" -Destination $audioDir
+}
 Set-Location -LiteralPath $audioDir
 ```
 
@@ -118,7 +121,7 @@ packages separately. The same installation supports CPU mode.
 hf auth login
 uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe --index-url https://download.pytorch.org/whl/cu128 torch==2.10.0 torchaudio==2.10.0
-uv pip install --python .venv\Scripts\python.exe pyannote.audio==4.2.0 soundfile torch==2.10.0 torchcodec==0.10.0
+uv pip install --python .venv\Scripts\python.exe -r .\requirements.txt
 hf download pyannote/speaker-diarization-community-1 --local-dir model
 if (!(Test-Path -LiteralPath service.token)) {
   [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) | Set-Content -Encoding ascii service.token
@@ -145,9 +148,13 @@ Without `-Listen` only the same PC can connect. Keep the terminal open.
 Use another terminal to check readiness and follow progress.
 
 ```powershell
-Invoke-RestMethod 'http://192.168.1.10:5761/health'
+$headers = @{Authorization = 'Bearer ' + (Get-Content -Raw service.token).Trim()}
+Invoke-RestMethod 'http://192.168.1.10:5761/health' -Headers $headers
 Get-Content .\progress.log -Tail 15 -Wait
 ```
+
+Open the same address without /health to [sign in to the dashboard](inference-server.md).
+Use the separate generated admin.token password. Keep both tokens private.
 
 A healthy service returns `ready`. Press Ctrl+C in the log viewer to stop
 watching. In the service window, Ctrl+C waits for the active request and then
