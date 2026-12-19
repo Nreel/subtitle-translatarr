@@ -3,6 +3,30 @@
 Read [the design](inference-service.md) and [the running setup](audio-analysis.md)
 before editing. This is a development record. Only checked items are complete.
 
+## Recommendations to carry forward
+
+Read this section when resuming. Phase 8 remains the next milestone.
+These follow-ups are separate from packaging and are still open.
+
+1. **First translation experiment — confirm uncertain listeners before translation.**
+   A correct speaker can still leave a directional relationship rule unused.
+   In the [Phase 7 comparison](scene-evaluation.md), supplying Basen as
+   Jinshi's listener changed вы to ты. Test a targeted check using nearby
+   turns and cast relationships. Allow an unknown listener when evidence is
+   weak. Compare against the current pipeline across several scenes, including
+   groups and internal thoughts. Count both corrected and newly wrong forms
+   of address. Check gender agreement separately. Defer general scene rewrites.
+2. **Keep subtitle cues as the baseline.** Preserve ASS labels and formatting.
+   Use Pyannote for voice continuity and optional Qwen speech as supporting
+   evidence. Names can be wrong even with vocabulary hints. Leave speech off
+   by default until broader comparisons show consistent gains. Revisit audio-only
+   output after testing segmentation and alignment on short and overlapping turns.
+3. **Before unattended shared-GPU use**, implement opt-in PolyStrata reservation
+   and recovery through its supported API. Check for busy clients, restore the
+   original profile after failure or restart and test a full episode and a
+   multi-episode queue. Phase 3 verified manual switching only. Phase 6 groups
+   work but does not free Gemma's VRAM. See [model control](inference-service.md#model-control).
+
 ## Current checkpoint
 
 - [x] 0. Agree on architecture and inspect the installed PolyStrata controls.
