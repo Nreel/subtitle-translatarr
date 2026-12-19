@@ -577,6 +577,16 @@ before extraction and realigns hits to the current cues without uploading audio.
 The Russian agreement check handles explicit singular “ты” using the listener's
 gender, leaving plural or polite “вы” untouched.
 
+With [Japanese speech](audio-analysis.md#japanese-speech-for-translation)
+enabled, eligible lines carry `japanese` in addition to the original `text`.
+A multi-line cue shares one transcript and uses `cuePart` such as `1/2`.
+The prompt asks for the meaning from speech and uses subtitles for boundaries,
+ambiguity and unreliable recognition. Speech follows the original line through
+request splits and correction retries. It is source material even in no-context
+mode, which still excludes cast and relationship hints. Translation history
+uses the printed subtitle and translation. The speech step does not change
+subtitle language detection or serialization.
+
 In context modes system and window the translation request may include a `speakers`
 dictionary and optional `speaker`, `to` and unverified `label` on lines. History carries
 the same hints. The plain fallback includes hints separately. Output remains numbered

@@ -1289,6 +1289,9 @@ class App {
     const afterTargetLang = after.languageProfile?.targetLang ?? null;
     const afterProfile = JSON.stringify(normalizeLanguageProfile(after.languageProfile));
     const profileChanged = beforeProfile !== afterProfile;
+    if (profileChanged) {
+      for (const job of this.state.queue) delete job.audioRetryAt;
+    }
     const afterAutoContext = after.queue?.autoContext !== false;
     const targetLangChanged = beforeTargetLang !== afterTargetLang;
     const autoContextEnabled = !beforeAutoContext && afterAutoContext;

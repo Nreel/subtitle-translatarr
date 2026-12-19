@@ -222,13 +222,19 @@ function buildLanguageEntries(entries) {
     ...[
       ['url', 'Service URL', 'Address of your pyannote service. Test connection checks availability and shows CPU or GPU mode.'],
       ['token', 'Authentication token', 'Use the token from service.token. Leave blank to keep it for the same address.'],
-      ['interval', 'Check interval (seconds)', 'Check whether pyannote is online every 300 seconds by default. The header shows audio status when audio identification is on. Use 0 to disable or 60 to 86400 seconds.'],
+      ['interval', 'Check interval (seconds)', 'Check whether pyannote is online every 300 seconds by default. The header shows audio status when either audio option is on. Speech recognition is checked separately during a job. Use 0 to disable or 60 to 86400 seconds.'],
       ['environment', 'Use Docker settings', 'Restore the service address and token supplied by Docker.'],
     ].map(([id, label, description]) => makeEntry({
       id: 'audio.' + id, section: 'audio', label, description,
       keywords: ['audio', 'pyannote', 'connection', 'service', 'availability', 'gpu', 'cpu'],
       selector: idSelector('audio-' + id),
     })),
+    makeEntry({
+      id: 'audio.japaneseSpeech', section: 'audio', label: 'Use Japanese speech for translation',
+      description: 'Off by default. Send Japanese audio and saved Japanese names and terms to Qwen3-ASR before translation. Keep subtitles for timing and backup. See both sources in Active jobs. Clear audio analysis removes transcripts.',
+      keywords: ['transcription', 'qwen', 'speech recognition', 'audio', 'Japanese', 'ASR'],
+      selector: idSelector('lp-japanese-speech'),
+    }),
     makeEntry({
       id: 'audio.audioSpeakers', section: 'audio', label: 'Use audio to identify speakers',
       description: 'Off by default. Sends audio to your pyannote service. Reuses cached voice timings for up to 90 days. Choose Clear audio analysis on a file to start fresh. Include the spoken language in Source languages. Matching subtitles come first. Includes text speaker checks with saved characters and context.',
@@ -243,7 +249,7 @@ function buildLanguageEntries(entries) {
     }),
     makeEntry({
       id: 'audio.audioOffline', section: 'audio', label: 'If the audio service is offline',
-      description: 'Continue with text only by default, or wait and retry at the backend check interval.',
+      description: 'Fall back to subtitles by default, or retry the failed audio step at the backend check interval, including speech model errors.',
       keywords: ['offline', 'audio', 'wait', 'pyannote', 'fallback'],
       selector: idSelector('lp-audio-offline'),
     }),
@@ -251,7 +257,7 @@ function buildLanguageEntries(entries) {
       id: 'language.sourceLanguages',
       section: 'language',
       label: 'Source languages (priority order)',
-      description: 'Include the spoken language for audio identification. Matching tracks override the usual priority order. Used to choose which source subtitle track to translate for each file.',
+      description: 'Include the spoken language for audio identification. Matching tracks override the usual priority order. Japanese speech recognition also works with English subtitles. Used to choose which source subtitle track to translate for each file.',
       keywords: ['source', 'languages', 'priority', 'library', 'detection', 'fallback'],
       selector: idSelector('lp-add-select'),
     }),

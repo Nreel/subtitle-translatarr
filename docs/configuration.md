@@ -424,6 +424,7 @@ Defaults (normalized on load/save):
     "untaggedSubtitleMode": "guess",
     "identifySpeakers": false,
     "audioSpeakers": false,
+    "japaneseSpeech": false,
     "audioMismatch": "analyze",
     "audioOffline": "text",
     "sourceLangLlmConfirm": false,
@@ -547,6 +548,11 @@ sending audio. The device badge shows the mode selected on the service PC.
 Set the subtitle server environment variable `AUDIO_ANALYSIS_REVISION` (default
 `community-1`) to a new identifier after changing models or analysis options at
 the same address. Restart the app to use the new [voice cache revision](audio-analysis.md#saved-voice-timings).
+
+**Use Japanese speech for translation** (`languageProfile.japaneseSpeech`, default false)
+uses [Qwen on the audio service](audio-analysis.md#japanese-speech-for-translation).
+Existing subtitles supply timings. The first tagged Japanese audio supplies speech.
+The same `audioOffline` policy controls retries. Enabled independently of voice matching.
 
 **Use audio to identify speakers** (`languageProfile.audioSpeakers`, default false)
 includes dialogue identification. Add the audio language to **Source languages**.

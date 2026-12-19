@@ -70,10 +70,33 @@ before editing. This is a development record. Only checked items are complete.
   differences were about 140 ms at starts and 350 ms at ends (14 each,
   excluding one continuous internal cut). No missing cue justified another
   alignment model yet. Revisit on overlaps, long lines and poor timings.
-- [ ] 5. **Next task** — Add opt-in Japanese audio plus subtitle translation, visible source
-  evidence and per-stage retry. Test subtitle-only regression, missing audio,
-  conflicting source languages, overlaps, songs, signs and ASS round trips.
-- [ ] 6. Add automatic grouping. Test one episode, two compatible episodes,
+- [x] 5. Japanese speech plus subtitles on top of d04580d. Independent
+  languageProfile.japaneseSpeech switch, off by default. See the
+  [queue setup](audio-analysis.md#japanese-speech-for-translation).
+  Serialized speech preparation uses existing season vocabulary when available.
+  Wait retries failed recognition while keeping completed voice work. The live
+  batch shows speech or subtitle-only use. Restart rechecks the disk cache.
+  533 Node tests passed, none skipped (Windows temporary rename denied once,
+  full rerun passed). 15 companion tests passed. FFmpeg integration with mock
+  services covered English ASS with Japanese audio, outage, independent retry,
+  cached retranslation and disabling. Unit checks covered missing audio,
+  overlaps, signs, songs and no-context requests. Browser ESM syntax and
+  diff checks passed. Headless Chrome rendered audio settings and live batches
+  with sample data, including draft retention and the save payload.
+  Live local comparison on the same 65-second S03E12 excerpt with the pinned
+  CUDA Qwen model and three name hints. All 15 windows returned text and
+  a fresh Node process reused them offline. Used those rows with the real
+  translation pipeline, Gemma on PolyStrata, the two relevant cast entries,
+  both directional rules, ASS labels and a model listener pass. Both variants
+  got masculine self-reference and both directions of address right. Speech
+  improved one stiff reply. Initial speech-assisted draft reversed a subject
+  and object. After prompt clarification that line improved, but adjacent
+  phrasing still overstated discomfort as dislike and the courtship nuance
+  remained weak. No general quality win established. Kept speech off by default.
+  No automatic model switching tested. Gemma ready afterward. Temporary
+  inputs and output deleted. No live full queue or full episode test, no
+  changes to Ubuntu deployment, installed companion or release.
+- [ ] 6. **Next task** — Add automatic grouping. Test one episode, two compatible episodes,
   mixed cache hits, arrivals during work, priority, starvation, removal,
   restart and one failed member. Confirm serialized execution.
 - [ ] 7. Evaluate scene-level review and audio-only creation separately.

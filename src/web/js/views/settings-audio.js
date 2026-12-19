@@ -30,7 +30,7 @@ export function collectAudioSettings() {
   const r = state.settingsRefs.audio;
   audio.draft = {
     url: r.url.value.trim(), token: r.token.value, reset: r.reset.input.checked,
-    interval: r.interval.value, enabled: r.audioSpeakersBox.input.checked,
+    interval: r.interval.value, enabled: r.audioSpeakersBox.input.checked, speech: r.speech.input.checked,
     mismatch: r.audioMismatch.value, offline: r.audioOffline.value,
   };
 }
@@ -40,9 +40,10 @@ export function renderAudioSettings(host, sctx) {
   refs.section = 'audio';
   const { audio, languageProfile } = state.settingsDraft;
   const draft = audio.draft;
-  const profile = draft ? { audioSpeakers: draft.enabled, audioMismatch: draft.mismatch,
+  const profile = draft ? { audioSpeakers: draft.enabled, japaneseSpeech: draft.speech, audioMismatch: draft.mismatch,
     audioOffline: draft.offline } : languageProfile;
   const audioSpeakersBox = checkboxWrap('lp-audio-speakers', 'Use audio to identify speakers', profile.audioSpeakers);
+  const speech = checkboxWrap('lp-japanese-speech', 'Use Japanese speech for translation', profile.japaneseSpeech);
   const audioMismatch = makeSelect([
     { value: 'analyze', label: 'Translate the usual subtitles and analyze audio' },
     { value: 'text', label: 'Translate the usual subtitles using text only' },
@@ -63,7 +64,7 @@ export function renderAudioSettings(host, sctx) {
   const status = h('div', { class: 'form-actions', role: 'status' });
   const feedback = h('span', { class: 'hint', role: 'status' });
   const test = h('button', { type: 'button', class: 'btn btn-secondary' }, 'Test connection');
-  refs.audio = { url, token, interval, reset, status, audioSpeakersBox, audioMismatch, audioOffline };
+  refs.audio = { url, token, interval, reset, status, speech, audioSpeakersBox, audioMismatch, audioOffline };
   function connection() {
     if (reset.input.checked) return { useEnvironment: true };
     return { url: url.value.trim(), ...(token.value.trim() ? { token: token.value.trim() } : {}) };
@@ -95,30 +96,32 @@ export function renderAudioSettings(host, sctx) {
     if (!interval.value || !interval.checkValidity()) throw new Error('Enter a check interval from 0 to 86400 seconds.');
     await sctx.saveSettingsPayload({
       audio: { ...connection(), checkIntervalSeconds: Number(interval.value) },
-      languageProfile: { audioSpeakers: audioSpeakersBox.input.checked,
+      languageProfile: { japaneseSpeech: speech.input.checked, audioSpeakers: audioSpeakersBox.input.checked,
         audioMismatch: audioMismatch.value, audioOffline: audioOffline.value },
     }, 'Audio settings saved');
   });
   host.append(
-    sectionHead('Audio analysis', 'Use pyannote to group voices before translation. Your translation model matches them to saved characters.'),
+    sectionHead('Audio analysis', 'Choose voice matching, Japanese speech recognition, or both. Each runs before translation.'),
     h('div', { class: 'card settings-panel' },
       h('div', { class: 'field' }, audioSpeakersBox.label,
-        h('span', { class: 'hint' }, 'Off by default. Sends one audio track per file to your service. Reuses saved voice timings for up to 90 days. Choose Clear audio analysis on a file to start fresh. Includes the speaker and listener check when context and a character list are available.'))),
+        h('span', { class: 'hint' }, 'Off by default. Sends one audio track per file to your service. Reuses saved voice timings for up to 90 days. Choose Clear audio analysis on a file to start fresh. Includes the speaker and listener check when context and a character list are available.')),
+      h('div', { class: 'field' }, speech.label,
+        h('span', { class: 'hint' }, 'Off by default. Requires Qwen3-ASR on the audio service. Sends the first Japanese audio track and Japanese names and terms from saved context. Your translator uses recognized speech first and keeps the selected subtitles for timing and backup. English subtitles work too. See both sources in Active jobs. Clear audio analysis removes saved transcripts.'))),
     h('div', { class: 'card settings-panel' },
-      h('h3', null, 'Pyannote service'), status,
+      h('h3', null, 'Audio service'), status,
       h('div', { class: 'form-grid' },
         fieldWrap('Service URL', url, { hint: 'Use the address your subtitle server can reach. Use plain HTTP only on a trusted network.' }),
         fieldWrap('Authentication token', token, { hint: 'Copy from service.token. Leave blank to keep the token for the same address. Enter it again for a new address.' })),
       audio.environmentUrl ? h('div', { class: 'field' }, reset.label,
         h('span', { class: 'hint' }, audio.fromEnvironment ? 'Currently using ' + audio.environmentUrl + ' from Docker.' : 'Restore ' + audio.environmentUrl + ' and its Docker token on save.')) : null,
       h('div', { class: 'form-actions' }, test, feedback),
-      fieldWrap('Check interval (seconds)', interval, { hint: 'Check the saved service every 300 seconds by default. Use 0 to stop automatic checks or 60–86400 seconds. Tests do not send audio. The header shows audio status when speaker identification with audio is on.' })),
+      fieldWrap('Check interval (seconds)', interval, { hint: 'Check the saved service every 300 seconds by default. Use 0 to stop automatic checks or 60–86400 seconds. Tests do not send audio. The header shows audio status when either option is on. Test checks the service. The queue checks Qwen separately.' })),
     h('div', { class: 'card settings-panel' },
       h('h3', null, 'Track selection and queue'),
-      h('p', { class: 'hint' }, 'Include the spoken language in Language profile → Source languages for better timing. Matching subtitles take priority for translation, starting with the default audio track. Manual picks still win.'),
+      h('p', { class: 'hint' }, 'For voice matching, include the spoken language in Language profile → Source languages for better timing. Matching subtitles take priority for translation, starting with the default audio track. Manual picks still win.'),
       h('div', { class: 'form-grid' },
-        fieldWrap('If no subtitle matches the audio language', audioMismatch, { hint: 'By default voices are still checked. Timing may differ across languages.' }),
-        fieldWrap('If the audio service is offline', audioOffline, { hint: 'By default the job continues with text only. Wait retries at the backend check interval.' }))),
+        fieldWrap('If no subtitle matches the audio language', audioMismatch, { hint: 'Applies to voice matching. Speech recognition always needs Japanese audio.' }),
+        fieldWrap('If the audio service is offline', audioOffline, { hint: 'By default a failed step falls back to subtitles. Wait retries the failed audio step at the backend check interval, including speech model errors.' }))),
     h('div', { class: 'settings-save-row' }, save));
   updateAudioHealth(audio.health);
 }

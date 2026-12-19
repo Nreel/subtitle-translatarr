@@ -150,6 +150,7 @@ async function runTranslation(options) {
     batchLines = null,
     historyLines = 12,
     speakerMap = null,
+    speech = null,
     sourceLangMode = 'tag',
     sourceLangLlmConfirm = false,
     sourceLangLlmPrompt = '',
@@ -336,6 +337,8 @@ async function runTranslation(options) {
     const mapping = speakerMap && speakerMap.key === speakerKey(track.id, units, profile.characters, loaded.subtitle.events) ? speakerMap.rows : {};
     const russian = /^ru(?:-ru)?$/i.test(targetLang);
     const { cast, hints } = speakerHints(units, profile.characters, mapping, russian ? profile.addressRules : []);
+    const evidence = speech?.byEvent && speech.key === speakerKey(track.id, units, [], loaded.subtitle.events)
+      ? speech.byEvent : null;
     const totalLines = units.length;
     // Continuity history is per track: each track is its own conversation, and
     // 'window' mode needs batches in order, so they run one at a time. Scene
@@ -355,6 +358,13 @@ async function runTranslation(options) {
     let translatedChars = 0;
     const history = [];
     const contextDisabled = client.contextMode === 'none';
+    const lineHints = units.map(({ eventIndex, lineIndex }, index) => {
+      const hint = contextDisabled ? {} : hints[index];
+      const japanese = evidence?.[eventIndex];
+      if (!japanese) return hint;
+      const count = loaded.subtitle.events[eventIndex].lines.length;
+      return { ...hint, japanese, ...(count > 1 ? { cuePart: (lineIndex + 1) + '/' + count } : {}) };
+    });
     const historyWindow = Number.isFinite(historyLines) && historyLines > 0 ? Math.floor(historyLines) : 0;
     let historySceneIndex = null;
 
@@ -393,7 +403,8 @@ async function runTranslation(options) {
           }
           const request = {
             texts: sourceTexts,
-            ...(!contextDisabled ? { cast, hints: hints.slice(batch.startIndex, batch.endIndexExclusive) } : {}),
+            ...(!contextDisabled ? { cast } : {}),
+            ...(!contextDisabled || evidence ? { hints: lineHints.slice(batch.startIndex, batch.endIndexExclusive) } : {}),
             targetLang,
             sourceLang,
             context: batchContext,
@@ -410,6 +421,7 @@ async function runTranslation(options) {
                 return {
                   line: batch.startIndex + offset + index + 1,
                   source: options.texts[index],
+                  ...(speech ? { japanese: hint?.japanese || '' } : {}),
                   speaker: hint?.speakerName || cast[hint?.speaker]?.source || hint?.label || '',
                   gender: hint?.speakerGender || '',
                 };
@@ -553,6 +565,7 @@ async function runTranslation(options) {
             results: response.texts.map((target, index) => ({
               line: batch.startIndex + index + 1,
               source: sourceTexts[index],
+              ...(speech ? { japanese: request.hints?.[index]?.japanese || '' } : {}),
               target,
             })),
           });

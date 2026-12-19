@@ -448,6 +448,13 @@ Valid [saved voice timings](audio-analysis.md#saved-voice-timings) bypass the
 audio service wait. The queue reports reuse in History.
 Waiting on audio leaves other eligible work runnable. Audio fallback uses dialogue
 identification. The job discards the voice map on completion.
+The separate [Japanese speech option](audio-analysis.md#japanese-speech-for-translation)
+runs after any voice preparation. `speakers-speech-started` leads to
+`speakers-speech-done`, `-skipped`, `-fallback` or `-waiting`. Model progress
+updates the active card. Wait retries the speech operation without rerunning
+completed voice matching. A restart checks the transcript cache again.
+On a cache miss the worker starts a fresh task. Neither job completion
+nor History retains the live batch. Active progress may appear in state backups.
 Local subtitle preparation can run before the backend or season context is ready.
 The model pass waits for context and a healthy backend. The same job then returns to the
 queue for translation. Completed mappings are stored on the active job, keyed by track,

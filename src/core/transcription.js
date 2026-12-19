@@ -27,9 +27,9 @@ async function request(endpoint, headers, signal, init = {}) {
     if (size > 5000000) throw new Error('Speech response too large');
     chunks.push(chunk);
   }
-  const body = JSON.parse(Buffer.concat(chunks).toString());
   if (!response.ok) throw new Error('Speech service HTTP ' + response.status);
-  return body;
+  try { return JSON.parse(Buffer.concat(chunks).toString()); }
+  catch { throw new Error('Invalid speech service response'); }
 }
 
 // Times are source windows in milliseconds, never inferred word boundaries.
@@ -110,4 +110,40 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
   return rows;
 }
 
-module.exports = { transcribe, REVISION };
+// Keep original event indices even for out-of-order ASS layers. A whole cue
+// can span several printed lines, but cannot safely describe two speakers.
+function speechPlan(events) {
+  const cues = [];
+  events.forEach(({ start, end, style, lines, speakers, rawText }, index) => {
+    if (/(?:^|[\s_.-])(?:signs?|titles?|text|op|ed|songs?|lyrics?|karaoke|credits?|typeset)(?:$|[\s_.-]|\d)/i.test(style)
+        || /[♪♫♬]/u.test(lines.join('')) || /\\(?:pos|move|k[fo]?)\d*[(\d]/i.test(rawText)
+        || lines.every(line => /^\s*(?:\[.*\]|【.*】)\s*$/u.test(line))) return;
+    cues.push({ start: Math.round(start / 1000), end: Math.round(end / 1000), index,
+      mixed: new Set(speakers?.filter(Boolean)).size > 1 ||
+        (lines.length > 1 && lines.some(line => /^\s*[-–—]/u.test(line))) });
+  });
+  cues.sort((a, b) => a.start - b.start);
+  let lastEnd = 0;
+  const windows = [];
+  const indices = [];
+  for (const [i, { start, end, index, mixed }] of cues.entries()) {
+    const overlaps = start < lastEnd || cues[i + 1]?.start < end;
+    lastEnd = Math.max(lastEnd, end);
+    if (mixed || overlaps || !(start >= 0 && start < end && end <= 14400000 && end - start <= 30000)) continue;
+    windows.push([start, end]);
+    indices.push(index);
+  }
+  return { windows, indices };
+}
+
+function vocabularyFor(profile) {
+  const terms = new Set();
+  for (const { source } of [...(profile?.characters || []), ...(profile?.glossary || [])]) {
+    if (typeof source !== 'string' || !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー・]{1,64}$/u.test(source)) continue;
+    if (terms.size === 64 || Buffer.byteLength([...terms, source].join('、')) > 2048) break;
+    terms.add(source);
+  }
+  return [...terms];
+}
+
+module.exports = { transcribe, REVISION, speechPlan, vocabularyFor };

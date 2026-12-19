@@ -44,7 +44,7 @@ Sto bene, grazie.
  * Builds `video.mkv`: h264 + AAC + an ASS track tagged "eng" + an untagged SRT
  * track, so tests exercise both labelled and undefined-language streams.
  */
-async function makeVideoFixtures(dir, tools = resolveTools()) {
+async function makeVideoFixtures(dir, tools = resolveTools(), audioLanguage = null) {
   fs.mkdirSync(dir, { recursive: true });
   const assPath = path.join(dir, 'fixture-eng.ass');
   const srtPath = path.join(dir, 'fixture-und.srt');
@@ -88,6 +88,7 @@ async function makeVideoFixtures(dir, tools = resolveTools()) {
     'aac',
     '-metadata:s:s:0',
     'language=eng',
+    ...(audioLanguage ? ['-metadata:s:a:0', 'language=' + audioLanguage] : []),
     ...(tools.supportsCopyTs ? ['-copy_ts'] : []),
     path.join(dir, 'video.mkv'),
   ]);

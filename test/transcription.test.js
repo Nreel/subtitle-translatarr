@@ -75,3 +75,46 @@ test('Japanese transcription validates results and caches only complete matching
   assert.equal(deletes, 1);
   assert.equal(await cache.clear(video), 0);
 });
+
+test('speech windows exclude overlapping dialogue, signs, songs and mixed voices without reordering the script', () => {
+  const { speechPlan, vocabularyFor } = require('../src/core/transcription');
+  const cue = (start, end, style = 'Default', lines = ['Hello']) =>
+    ({ start: start * 1000000, end: end * 1000000, style, lines });
+  assert.deepEqual(speechPlan([
+    cue(10, 12), cue(1, 2), cue(1, 8, 'Signs'), cue(2, 6), cue(3, 4), cue(5, 7),
+    cue(7, 8, 'Song'), cue(8, 9, 'Default', ['♪ la']), cue(9, 10, 'Default', ['- A', '- B']),
+    cue(12, 44), { ...cue(44, 45), rawText: '{\\pos(210,50)}shop' },
+    cue(45, 46, 'Default', ['[door opens]']),
+  ]), { indices: [1, 0], windows: [[1000, 2000], [10000, 12000]] });
+  assert.deepEqual(vocabularyFor({ characters: [{ source: 'Ken' }, { source: '花' }],
+    glossary: [{ source: '花' }, { source: 'カナ', target: 'Secret' }, { source: 'あ\nい' }] }), ['花', 'カナ']);
+});
+
+test('speech survives context-off requests without exposing character information', async () => {
+  const { OpenAIClient } = require('../src/core/openai');
+  const client = new OpenAIClient({ baseUrl: 'http://localhost', model: 'test', contextMode: 'none' });
+  let messages;
+  client.chat = async input => { messages = input; return { content: '{"1":"Hello"}' }; };
+  await client.translate({ texts: ['Hi'], sourceLang: 'EN', targetLang: 'DE',
+    hints: [{ japanese: 'こんにちは', speakerName: 'Private' }], context: 'Private' });
+  assert.match(JSON.stringify(messages), /こんにちは/);
+  assert.doesNotMatch(JSON.stringify(messages), /Private/);
+});
+
+test('missing or non-Japanese audio uses subtitles even under the wait policy', async () => {
+  const { Worker } = require('../src/core/worker');
+  for (const audioStreams of [[], [{ code: 'EN', index: 1 }], [{ code: null, index: 2 }]]) {
+    const stages = [];
+    const job = { titleId: 't', trackId: 's', filePath: '/example' };
+    const file = { path: job.filePath, tracks: [{ id: 's', audioStreams }] };
+    const worker = {
+      state: { titles: { t: { files: { f: file } } } }, speech: new WeakMap(),
+      settings: { getLanguageProfile: () => ({ audioOffline: 'wait' }), getAudioConnection: () => ({}) },
+      speakerProgress: (_, stage) => stages.push(stage),
+    };
+    await Worker.prototype.prepareSpeech.call(worker, job, new AbortController().signal);
+    assert.deepEqual(stages, ['speech-started', 'speech-skipped']);
+    assert.deepEqual(worker.speech.get(job), { trackId: 's' });
+    assert.equal(job.audioRetryAt, undefined);
+  }
+});

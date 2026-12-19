@@ -528,7 +528,7 @@ async function saveContextForm() {
 function renderFiles(d) {
   if (!refs) return;
   const files = Array.isArray(d.files) ? d.files : [];
-  const audio = state.overview?.languageProfile?.audioSpeakers;
+  const audio = state.overview?.languageProfile?.audioSpeakers || state.overview?.languageProfile?.japaneseSpeech;
   const sig = JSON.stringify([audio, files]);
   if (sig === refs.filesSig) return;
 
@@ -555,7 +555,7 @@ function renderFiles(d) {
 
 async function clearAudio(file, button) {
   if (state.activeView?.type !== 'title') return;
-  if (!window.confirm('Clear saved voice timings for this file? The next translation will check the audio again. Your subtitles and character rules will stay unchanged.')) return;
+  if (!window.confirm('Clear saved voice timings and Japanese transcripts for this file? The next translation will check the audio again. Your subtitles and character rules will stay unchanged.')) return;
   button.disabled = true;
   try {
     const result = await api(`/api/titles/${encodeURIComponent(state.activeView.id)}/files/${encodeURIComponent(file.id)}/audio-cache`, {

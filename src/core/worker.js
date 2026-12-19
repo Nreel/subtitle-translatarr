@@ -69,6 +69,7 @@ const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
 const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
+const { transcribe, speechPlan, vocabularyFor } = require('./transcription');
 const { analyzeAudio } = require('./audio-speakers');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
@@ -121,6 +122,7 @@ class Worker {
     this.fetchImpl = fetchImpl;
     this.library = library;
     this.audioCache = audioCache;
+    this.speech = new WeakMap();
     this.notifyBazarr = notifyBazarr;
 
     this.runningJobs = new Map();
@@ -263,13 +265,15 @@ class Worker {
       while (!this.closed && this.runningJobs.size < limit) {
         // Local preparation may run while a context job waits for the PC.
         const profile = this.settings.getLanguageProfile();
-        const isWaiting = (item) => profile.audioSpeakers && profile.audioOffline === 'wait'
+        const isWaiting = (item) => (profile.audioSpeakers || profile.japaneseSpeech) && profile.audioOffline === 'wait'
           && item.audioRetryAt > Date.now();
-        const prepare = this.state.queue.find((item) =>
+        const needsLabels = (item) =>
           (profile.audioSpeakers || profile.identifySpeakers || item.identifySpeakers) &&
+          (item.preparedTrack !== item.trackId || (profile.audioSpeakers && item.audioMap?.trackId !== item.trackId));
+        const prepare = this.state.queue.find((item) =>
           item.type === 'translate' && item.state === 'queued' && !item.recovery && !item.cancelRequested
-          && item.trackId && !isWaiting(item) && (item.preparedTrack !== item.trackId ||
-            (profile.audioSpeakers && item.audioMap?.trackId !== item.trackId)));
+          && item.trackId && !isWaiting(item) && (needsLabels(item) ||
+            (profile.japaneseSpeech && this.speech.get(item)?.trackId !== item.trackId)));
         const job = prepare || this.queue.pickNext({
           isWaiting,
           isTitleBlocked: (titleId) => this.queue.hasActiveContext(titleId),
@@ -325,7 +329,7 @@ class Worker {
             resolved = { ok: false, errors: [{ backendId: null, name: 'Backend', error: errorText(error) }] };
           }
         } else {
-          resolved = { ok: true, prepare: Boolean(prepare), backend: { id: null, name: 'App detection' }, client: null };
+          resolved = { ok: true, prepare: Boolean(prepare), speech: prepare && !needsLabels(job), backend: { id: null, name: 'App detection' }, client: null };
         }
         if (this.closed) break;
         if (verifyNeedsBackend && (!resolved || !resolved.ok)) {
@@ -385,6 +389,7 @@ class Worker {
           })
           .finally(() => {
             this.runningJobs.delete(job.id);
+            if (job.state !== 'queued') this.speech.delete(job);
             if (this.workerState.currentJobId === job.id) {
               this.workerState.currentJobId = [...this.runningJobs.keys()][0] ?? null;
             }
@@ -430,7 +435,9 @@ class Worker {
     const backend = resolved.backend;
     try {
       let outcome;
-      if (resolved.prepare) {
+      if (resolved.speech) {
+        outcome = await this.prepareSpeech(job, controller.signal);
+      } else if (resolved.prepare) {
         outcome = await this.prepareSpeakers(job, controller.signal);
       } else if (job.type === 'context') {
         outcome = await this.runContextJob(job, resolved, controller);
@@ -1214,6 +1221,66 @@ class Worker {
     });
   }
 
+  async prepareSpeech(job, signal) {
+    delete job.audioRetryAt;
+    const title = this.state.titles[job.titleId];
+    const file = Object.values(title?.files ?? {}).find(entry => entry.path === job.filePath);
+    if (!file) return { skip: true, reason: 'File is no longer part of the library' };
+    const profile = this.settings.getLanguageProfile();
+    const connection = this.settings.getAudioConnection();
+    const report = (stage, message, error = null, percent = null) =>
+      this.speakerProgress(job, stage, message, 'Qwen3-ASR', error, percent ?? 0, percent == null ? null : 100);
+    const finish = (data = {}) => {
+      this.speech.set(job, { trackId: job.trackId, ...data });
+      return { nextStep: 'Waiting for translation' };
+    };
+    let canRetry = false;
+    report('speech-started', 'Checking Japanese speech and saved transcript');
+    try {
+      if (!file.tracks?.some(track => track.audioStreams)) await this.library.reprobeFile(file);
+      const track = file.tracks?.find(entry => entry.id === job.trackId);
+      const stream = track?.audioStreams?.find(entry => languageProfileKey(entry.code) === 'JA');
+      if (!stream) {
+        report('speech-skipped', 'No tagged Japanese audio. Using subtitles');
+        return finish();
+      }
+      const { subtitle: source } = await this.loader.loadTrack(track, { signal });
+      const { windows, indices } = speechPlan(source.events);
+      if (!windows.length) {
+        report('speech-skipped', 'No clear dialogue windows. Using subtitles');
+        return finish();
+      }
+      const season = this.library.seasonNumberForFile(title, file);
+      const vocabulary = vocabularyFor(this.library.contextForSeason(title, season)?.profile);
+      canRetry = true;
+      const mediaKey = await this.audioCache.key(file.path, stream.index, connection.url);
+      let lastStage;
+      const rows = await transcribe({ video: file.path, index: stream.index, tools: this.tools,
+        ...connection, windows, vocabulary, cache: this.audioCache, signal,
+        progress: (message, percent) => {
+          if (percent == null && lastStage === message) return;
+          lastStage = message;
+          report('progress', message, null, percent);
+        } });
+      const byEvent = {};
+      rows.forEach(({ text }, i) => {
+        if (text.trim()) byEvent[indices[i]] = text.trim();
+      });
+      report('speech-done', 'Japanese speech available for ' + Object.keys(byEvent).length +
+        ' of ' + source.events.length + ' subtitle cues');
+      return finish({ key: speakerKey(track.id, subtitle.toUnits(source), [], source.events),
+        byEvent, mediaKey, index: stream.index });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const wait = canRetry && profile.audioOffline === 'wait';
+      const message = wait ? 'Waiting to retry Japanese speech' : 'Japanese speech unavailable. Using subtitles';
+      report(wait ? 'speech-waiting' : 'speech-fallback', message, errorText(error));
+      if (!wait) return finish();
+      job.audioRetryAt = Date.now() + this.settings.getQueueSettings().backendCheckSeconds * 1000;
+      return { nextStep: message };
+    }
+  }
+
   async prepareSpeakers(job, signal) {
     const title = this.state.titles[job.titleId];
     const file = Object.values(title?.files ?? {}).find((entry) => entry.path === job.filePath);
@@ -1258,7 +1325,9 @@ class Worker {
     if (!match && !job.manual && profile.audioMismatch === 'skip') {
       return { skip: true, reason: 'No audio matches the source subtitle language' };
     }
-    const stream = match || ((profile.audioMismatch ?? 'analyze') === 'analyze' && streams[0]);
+    const analyze = (profile.audioMismatch ?? 'analyze') === 'analyze';
+    const japanese = profile.japaneseSpeech && analyze && streams.find(entry => languageProfileKey(entry.code) === 'JA');
+    const stream = japanese || match || (analyze && streams[0]);
     if (!stream) {
       this.speakerProgress(job, 'audio-skipped', 'No matching audio available. Using subtitle text');
       return;
@@ -1266,7 +1335,7 @@ class Worker {
     const language = stream.code || 'untagged';
     const progress = (message) => this.speakerProgress(job, 'progress', message, 'pyannote');
     this.speakerProgress(job, 'audio-started', 'Checking saved analysis for ' + language + ' audio' +
-      (match ? '' : ' without a subtitle language match'), 'pyannote');
+      (match === stream ? '' : ' without a subtitle language match'), 'pyannote');
     try {
       const { subtitle: source } = await this.loader.loadTrack(track, { signal });
       const voices = await analyzeAudio({ track, stream, file, tools: this.tools, events: source.events,
@@ -1385,6 +1454,18 @@ class Worker {
     if (profile.audioSpeakers && job.audioMap?.trackId !== track.id) {
       job.trackId = track.id;
       return this.prepareSpeakers(job, signal);
+    }
+    const speech = profile.japaneseSpeech ? this.speech.get(job) : null;
+    if (speech?.mediaKey && speech.mediaKey !== await this.audioCache.key(
+      file.path, speech.index, this.settings.getAudioConnection().url)) {
+      this.speech.delete(job);
+      delete job.audioMap;
+      delete job.speakerMap;
+      return { nextStep: 'Audio changed. Checking the new source' };
+    }
+    if (profile.japaneseSpeech && speech?.trackId !== track.id) {
+      job.trackId = track.id;
+      return this.prepareSpeech(job, signal);
     }
     if (identifySpeakers && client.contextMode !== 'none' && contextProfile.characters.length) {
       const loaded = await this.loader.loadTrack(track, { signal });
@@ -1575,6 +1656,7 @@ class Worker {
         result = await runTranslation({
           jobs: [{ track: translationTrack, sourceLang: sourceCode }],
           speakerMap: identifySpeakers ? job.speakerMap : null,
+          speech,
           targetLang,
           contextProfile,
           fileContextProfiles: null,

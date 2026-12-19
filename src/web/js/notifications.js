@@ -37,7 +37,7 @@ export function notify(message, variant) {
 // The active row already reports these transitions. Keep every event in History.
 const routineSteps = new Set([
   'queued', 'started', 'updated', 'stage-ready', 'speakers-preparing',
-  'speakers-prepared', 'speakers-progress', 'speakers-audio-started', 'speakers-audio-done', 'language-confirm-started',
+  'speakers-prepared', 'speakers-speech-started', 'speakers-progress', 'speakers-audio-started', 'speakers-audio-done', 'language-confirm-started',
   'language-confirm-done', 'verify-verified', 'agreement-started', 'agreement-done', 'address-started', 'address-done',
 ]);
 

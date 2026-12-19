@@ -90,6 +90,10 @@ test('audio badge and retry timer require audio identification and reflect the s
   };
   assert.equal(audioStatus(overview), null);
   assert.equal(audioRetry(overview), null);
+  overview.languageProfile.japaneseSpeech = true;
+  assert.match(audioStatus(overview).label, /GPU/);
+  assert.deepEqual(audioRetry(overview), { count: 2, at: 10 });
+  overview.languageProfile.japaneseSpeech = false;
   overview.languageProfile.audioSpeakers = true;
   assert.deepEqual(audioRetry(overview), { count: 2, at: 10 });
   overview.languageProfile.audioOffline = 'text';

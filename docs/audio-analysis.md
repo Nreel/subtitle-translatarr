@@ -2,7 +2,40 @@
 
 Keep your translation model running. A separate [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
 service groups voices on a PC. CPU mode leaves video memory available to the LLM.
-The feature is off by default. It does not transcribe speech.
+Voice matching is off by default. Speech recognition has its own switch.
+
+## Japanese speech for translation
+
+1. Install the [Inference Server with Qwen3-ASR-1.7B](inference-server.md#japanese-transcription-preview).
+   Keep enough memory free for recognition. Automatic model switching is still planned.
+2. Save its URL and service token under **Settings → Audio analysis** and turn on
+   **Use Japanese speech for translation**. Voice matching is optional. The
+   header checks the base service, so Online alone cannot confirm Qwen availability.
+3. Keep an existing subtitle in the language profile. English subtitles work
+   with Japanese dialogue. Manual subtitle picks still win. Voice matching
+   can still change automatic subtitle priority or skip a file under its mismatch
+   policy. In the default Analyze mode both audio steps prefer the first tagged
+   Japanese stream when speech recognition is on. Without that tag the speech
+   step skips the file and translation continues from subtitles.
+4. Queue a translation. Before the translation model runs, the app sends
+   audio, eligible cue times and up to 64 Japanese source names and terms from
+   any already saved season context to the companion. No matching context is
+   required. The app may send the audio twice if both audio steps need fresh results.
+5. In **Queue → Active jobs** look for **JA** below a subtitle in the current
+   or last completed batch. **Subtitles only** means no speech evidence for that
+   line. Overlaps, detected sign and song styles, mixed speakers, long cues
+   over 30 seconds and empty results use subtitle text. Unmarked signs, music,
+   cuts and incorrect timing can still confuse recognition.
+6. By default a model failure falls back to subtitles. Choose **Wait and retry
+   automatically** to retry the failed audio step at the backend check interval.
+   Check History for setup or memory errors if retries continue. Fix the cause
+   or switch to text fallback. Voice and speech results are cached separately.
+   Changes to the timing windows or vocabulary require new recognition. Editing
+   only a form of address allows both audio results to be reused.
+
+The speech model transcribes dialogue. It cannot establish character identity
+or relationships. Keep checking names and ambiguous wording against the scene.
+This option requires existing subtitles and does not generate new cue timings.
 
 ## Saved voice timings
 
@@ -14,20 +47,22 @@ audio analysis** in Queue history. Translation still needs an available LLM.
 Episodes processed before this feature need one new analysis.
 
 To force another analysis, open the episode and choose **Clear audio analysis**
-while audio identification is enabled and no translation for the file is queued
-or running. Confirm, then queue translation as usual. This clears timings for
+while either audio option is enabled and no translation for the file is queued
+or running. Confirm, then queue translation as usual. This clears transcripts and timings for
 all audio streams of that file and leaves subtitles and character rules intact.
 
 The server stores the results under `DATA_DIR/cache/voices`. Each record expires
 after 90 days. After writes the server removes expired records and trims older
-entries to a 256 MiB budget. These limits apply to saved timings. The cache
-contains no audio, dialogue, credentials or character names.
+entries to a 256 MiB budget. Both audio steps share these limits. Voice records contain
+only anonymous timings. Speech records contain private dialogue, which may
+include names. Protect the data directory and backups. Neither record stores
+audio or credentials.
 
 Changes to the video path, file identity, size, timestamps, audio stream,
 extraction version, service URL or configured revision trigger a new analysis.
 File identity uses filesystem metadata to avoid reading the whole video.
 If a replacement preserves all those attributes, clear the file manually.
-The subtitle app still uses the legacy audio API and a manual model revision. When changing its
+Voice matching still uses the legacy audio API and a manual model revision. When changing its
 model or analysis settings at the same URL, change `AUDIO_ANALYSIS_REVISION`
 on the subtitle server and restart it, or clear affected files individually.
 Unreadable or invalid entries follow the usual offline and fallback settings.
@@ -221,12 +256,12 @@ Tags may be incorrect and dubbed speech can differ from subtitle wording.
   the backend check interval. Extraction errors and invalid results fall back to text.
   Check Queue history for details.
 
-When audio identification is enabled, the header shows a separate audio badge.
+When either audio option is enabled, the header shows a separate audio badge.
 Hover over it for the last result and when the next check is due. Online services
 can report CPU or GPU mode. With automatic checks off, use **Test connection**.
 The idle status bar shows when an offline service is due for another check.
 Jobs set to wait show their own retry countdown, which can differ from the health
-check interval. Disabling audio identification hides both indicators.
+check interval. Disabling both audio options hides both indicators.
 
 Queue one episode. In **Queue → History**, check how many timed cues matched
 voices. Confirm that the dialogue pass used the correct season cast. In the

@@ -3,7 +3,7 @@
 This optional Python companion runs pyannote Community-1 and serves a browser dashboard
 on the same port. It groups voices. The Node application still owns media, subtitle
 timings, character matching, translation and the durable queue. PolyStrata stays
-under your control. [Japanese transcription](#japanese-transcription-preview) is an optional API preview.
+under your control. [Japanese transcription](#japanese-transcription-preview) is an optional translation step.
 Automatic translation from speech and automatic PolyStrata switching are still planned.
 
 ## Windows setup and upgrades
@@ -54,8 +54,13 @@ Do not expose the Python server to the public internet.
 ## Japanese transcription preview
 
 This checkout can transcribe Japanese audio within supplied time windows.
-The normal queue does not yet request this operation. The dashboard displays
-its live progress. Use the capabilities API to check the speech model.
+To try it on this checkout, install the optional model below. In the subtitle
+app open **Settings → Audio analysis**, save the companion URL and service
+token, then enable **Use Japanese speech for translation**. Leave this off
+for the legacy pyannote service. The connection test checks the base service.
+The queue checks Qwen support on a cache miss. Follow the
+[translation guide](audio-analysis.md#japanese-speech-for-translation)
+for track choice, evidence and retries. The dashboard displays live progress.
 
 For Windows, use a separate Python 3.12 environment with the same PyTorch
 and Community-1 setup as in the [audio guide](audio-analysis.md). From the
@@ -146,8 +151,9 @@ Invoke-RestMethod "$base/tasks/$id" -Headers $headers
 The last 12 completed versioned tasks expire after one hour at the latest.
 A restart drops them. A 404 unknown_task means the client can resubmit.
 Legacy results go straight to the caller. The [Node cache](audio-analysis.md#saved-voice-timings)
-is separate. The Node client still uses the legacy endpoints and sends only
-the season and episode number as a label when known.
+is separate. Voice matching uses the legacy endpoints with the season and
+episode number as a label when known. Speech recognition uses the task API
+with cue windows and optional Japanese vocabulary.
 
 ## Check PolyStrata standby
 

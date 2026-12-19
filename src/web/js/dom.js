@@ -143,6 +143,11 @@ export function baseName(filePath) {
   return parts[parts.length - 1] || String(filePath);
 }
 
+function speechEvidence(entry) {
+  if (typeof entry.japanese !== 'string') return null;
+  return h('div', { class: 'live-speaker' }, entry.japanese ? 'JA · ' + entry.japanese : 'Subtitles only');
+}
+
 function buildLivePreview(live) {
   if (!live || typeof live !== 'object') return null;
   const active = live.active && typeof live.active === 'object' ? live.active : null;
@@ -170,7 +175,7 @@ function buildLivePreview(live) {
         h('span', { class: 'live-text live-source' },
           entry.speaker ? h('span', { class: 'live-speaker' },
             [entry.speaker, entry.gender].filter(Boolean).join(' · ') + ' ') : null,
-          entry.source || '…')));
+          entry.source || '…', speechEvidence(entry))));
     }
     box.appendChild(group);
   }
@@ -181,7 +186,7 @@ function buildLivePreview(live) {
     for (const entry of results) {
       group.appendChild(h('div', { class: 'live-row live-result' },
         h('span', { class: 'live-tag' }, entry.line ?? '–'),
-        h('span', { class: 'live-text live-source' }, entry.source),
+        h('span', { class: 'live-text live-source' }, entry.source, speechEvidence(entry)),
         h('span', { class: 'live-text live-target' }, entry.target || '…')));
     }
     box.appendChild(group);

@@ -4910,3 +4910,80 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
     await mock.close();
   }
 });
+
+test('Japanese speech retries independently, preserves English ASS cues and can be switched off', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-speech-');
+  const { video } = await makeVideoFixtures(dir, tools, 'jpn');
+  const { REVISION } = require('../src/core/transcription');
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  let voices = 0, checks = 0, uploads = 0, id, options;
+  const server = http.createServer(async (req, res) => {
+    const reply = data => res.end(JSON.stringify(data));
+    if (req.url === '/health') return res.end('ready');
+    if (req.url === '/v1/capabilities') {
+      if (++checks === 1) return res.writeHead(503).end();
+      return reply({ operations: ['transcribe'], speech: { language: 'ja', revision: REVISION } });
+    }
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    if (req.url === '/diarize') {
+      voices++;
+      return reply({ turns: [{ start: 1, end: 3, speaker: 'SPEAKER_01' }] });
+    }
+    if (req.method === 'POST') {
+      id = req.headers['x-task-id'];
+      uploads++;
+      options = JSON.parse(Buffer.concat(body).subarray(0, Number(req.headers['x-options-bytes'])));
+      return reply({ id });
+    }
+    reply({ id, operation: 'transcribe', state: 'finished',
+      segments: options.windows.map(([start, end]) => ({ start, end, text: 'ここで待って' })) });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    assert.equal(app.settings.getLanguageProfile().japaneseSpeech, false);
+    await app.updateSettings(baseSettings({
+      audio: { url: 'http://127.0.0.1:' + server.address().port, token: 'test-token', checkIntervalSeconds: 0 },
+      languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], audioSpeakers: true,
+        japaneseSpeech: true, audioOffline: 'wait' },
+      library: { monitorMode: 'none' }, queue: { autoContext: false, backendCheckSeconds: 5 },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const title = 'sonarr:101';
+    assert.ok(await app.waitFor(() => app.titleView(title).files[0]?.selectedTrackId, { timeoutMs: 15000 }));
+    const file = app.titleView(title).files[0];
+    const run = async replaceTarget => {
+      const { jobId } = app.queueTranslation(title, file.id, file.selectedTrackId, { replaceTarget });
+      const finished = () => app.state.history.find(j => j.id === jobId);
+      assert.ok(await app.waitFor(finished, { timeoutMs: 16000 }), JSON.stringify(app.state.events.slice(-4)));
+      assert.equal(finished().state, 'done', finished().error);
+      return finished();
+    };
+    const job = await run(false);
+    assert.ok(app.state.events.some(e => e.jobId === job.id && e.eventType === 'speakers-speech-waiting' && !e.ok));
+    assert.equal(voices, 1);
+    assert.equal(checks, 2);
+    assert.deepEqual(options.windows, [[6000, 8000]]);
+    const request = mock.requests.find(r => r.lastUser.includes('ここで待って'));
+    assert.match(request.system, /primary source/);
+    const lines = JSON.parse(request.lastUser).lines;
+    assert.deepEqual(lines.filter(r => r.japanese).map(r => r.cuePart), ['1/2', '2/2']);
+    const ass = fs.readFileSync(job.outputPath, 'utf8');
+    assert.match(ass, /0:00:06\.00,0:00:08\.00,Default,.*\\N/);
+    assert.doesNotMatch(ass, /ここで待って/);
+    await run(true);
+    assert.equal(uploads, 1);
+    await app.updateSettings({ languageProfile: { japaneseSpeech: false } });
+    mock.requests.length = 0;
+    await run(true);
+    assert.ok(mock.requests.length);
+    assert.ok(mock.requests.every(r => !r.lastUser.includes('ここで待って')));
+    assert.equal(checks, 2);
+  } finally {
+    await app.stop();
+    server.close();
+    await mock.close();
+  }
+});
