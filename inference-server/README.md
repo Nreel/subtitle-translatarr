@@ -12,7 +12,7 @@ machine that will process audio. Your library stays on the subtitle server.
    preconfigured **Start GPU.cmd**, double-click that instead. On Linux run
    `docker compose up -d` with the same Compose files you installed.
 3. Wait for **Listening**. Open the address printed in the window. Sign in
-   with the contents of `admin.token`. Check **Models**. A speech model that
+   with the contents of `admin.token`. Check **Models**. An audio model that
    says **Ready to load on request** is normal.
 4. Leave the service running. The subtitle app starts work automatically
    when the relevant audio option is enabled and an episode is queued.
@@ -100,8 +100,10 @@ is on another computer, use the PC's actual private IPv4 address from
 .\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr -PolyStrataModel gemma-4-26b-a4b-qat-ud-q4_k_xl -PolyStrataPort 8780
 ~~~
 
-The last command temporarily unloads an idle translation model for automatic
-speech recognition. It restores a previously loaded model afterwards.
+The last command allows local standby for audio work according to the
+[selected memory mode](#model-memory). The service restores a previously
+loaded translator afterwards. For voice matching alone omit `-AsrModel`
+and its path, then select Memory saving.
 Check the exact local model ID and port with
 `(Invoke-RestMethod http://127.0.0.1:8780/v1/status).model`.
 Use the same PC for both services and reserve this endpoint for the subtitle
@@ -112,6 +114,51 @@ If needed set `POLYSTRATA_API_KEY` privately for this process. Without
 If your voice weights already exist elsewhere, append
 `-Model 'E:\path\to\model'` to any command. Use `-Port` for the audio
 service port. It is separate from the translation backend port.
+
+## Model memory
+
+If your translator and voice model cannot fit together, start the shared
+GPU command above with `-MemoryMode saving` appended. This also works on
+first launch before you can open the dashboard. With the explicit local
+profile, one uncached episode can run in the following order.
+
+1. Check the profile and put an idle translator in standby.
+2. Load Community-1 and group voices. Release it before loading speech.
+3. Recognize speech and release the speech model.
+4. Restore the translator if this server put it in standby.
+
+Cached and disabled steps are skipped. A group of up to four episodes
+can share one standby period. The queue sends one request at a time.
+Keep other clients idle during analysis. A separate client can wake the
+translator independently.
+
+To change the mode in the browser, omit launch overrides. Open **Settings →
+Model memory**, select a mode and click **Save mode** when idle. This
+releases idle audio models and saves `memory-mode.txt` in the configuration
+folder. Dashboard shows the last decision, free space and recovery status.
+
+| Choice | When to use it |
+| --- | --- |
+| Automatic (`automatic`) | Starts conservatively. Once a voice peak is known, allows voices alongside translation if there is room. Separates voice and speech models. |
+| Memory saving (`saving`) | Load one audio model at a time. Request standby for either step when a local profile was supplied. |
+| Performance (`performance`) | Keep voices loaded. Only speech recognition requests local standby. Allow room for voices plus the larger of speech and translation. |
+| External (`external`) | Release audio after each request and never control the translator. Useful for CPU, another GPU or a separate machine. |
+
+From highest priority to lowest, the mode comes from `-MemoryMode` (Python
+`--memory-mode`), `INFERENCE_MEMORY_MODE`, then the saved file. The first
+two lock dashboard editing. A new managed configuration without an existing
+admin file, log or recovery marker starts in Automatic. Older installations
+without a saved setting and unmanaged launches default to Performance.
+Choose Performance to revert. Finish recovery before changing profiles,
+rolling back or choosing External. Keep the original configuration folder.
+
+In Compose, use `INFERENCE_MEMORY_MODE=saving` in the Compose environment
+or leave it blank for dashboard control. Standard containers manage only
+their own audio weights. Without an explicit local profile **every** mode
+leaves translation alone. CPU mode needs no GPU. A smaller card must still
+fit the largest individual model and its working space. On Windows ensure
+the NVIDIA driver provides `nvidia-smi.exe` in System32. If GPU memory
+cannot be checked, GPU tasks fail safely. Try CPU or a smaller model.
 
 ## Linux Compose
 

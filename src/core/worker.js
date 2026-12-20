@@ -71,7 +71,10 @@ const subtitle = require('./subtitle');
 const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
 const { providerCast, episodeCast } = require('./episode-cast');
 const { transcribe, speechPlan, vocabularyFor } = require('./transcription');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
+const { releaseGroup } = require('./audio-service');
+
+const serviceKey = url => createHash('sha256').update(url || '').digest('hex');
 const { analyzeAudio } = require('./audio-speakers');
 const { cleanupMediaTempFiles } = require('./temp');
 const { toSourceCode, languageName, filenameCode, detectLanguage, resolveSourceLanguage } = require('./lang');
@@ -306,6 +309,38 @@ class Worker {
     return { job: next(item => isWaiting(item) || (audio && !this.audioGroup.has(item))) };
   }
 
+  groupFor(job, url) {
+    if (!this.audioGroup.has(job)) return null;
+    if (!this.speechGroup) {
+      const id = randomUUID();
+      this.speechGroup = { id, members: new Set(this.audioGroup), url, owner: job, register: () => {
+        if (this.state.audioReservation?.id === id) return;
+        this.state.audioReservation = { id, service: serviceKey(url), jobId: job.id };
+        this.persistNow();
+      } };
+    }
+    return this.speechGroup.members.has(job) ? this.speechGroup : null;
+  }
+
+  // A crash can leave a warm group even if every episode is now cached.
+  recoverAudioReservation() {
+    const saved = this.state.audioReservation;
+    if (!saved || this.speechGroup) return;
+    const { url, token } = this.settings.getAudioConnection();
+    const owner = { id: saved.jobId };
+    if (!url || !token || serviceKey(url) !== saved.service || !/^[a-f0-9-]{36}$/.test(saved.id)) {
+      this.queue.emitQueueEvent(owner, 'speakers-restore-unconfirmed', {
+        summary: 'Check GPU recovery on the previous audio service after restart',
+        ok: false, error: 'The audio connection changed.',
+      });
+      delete this.state.audioReservation;
+      this.persistNow();
+      return;
+    }
+    this.speechGroup = { owner, url, members: new Set(),
+      release: () => releaseGroup(saved.id, { Authorization: 'Bearer ' + token }, url) };
+  }
+
   async pump() {
     if (this.closed || this.pumping) return;
     this.pumping = true;
@@ -317,14 +352,15 @@ class Worker {
         const profile = this.settings.getLanguageProfile();
         const isWaiting = (item) => (profile.audioSpeakers || profile.japaneseSpeech) && profile.audioOffline === 'wait'
           && item.audioRetryAt > Date.now();
+        this.recoverAudioReservation();
         const { job, prepare, speech } = this.pickStage(profile, isWaiting);
-        if (this.speechGroup && (!speech || !this.speechGroup.members.has(job)
+        if (this.speechGroup && (!prepare || this.speechGroup.failed || !this.speechGroup.members.has(job)
             || this.settings.getAudioConnection().url !== this.speechGroup.url)) {
           const group = this.speechGroup;
           // A lost response must not pin the entire queue to a retired service.
           // Allow for both the polling lease (90s) and idle expiry (60s).
           const changed = this.settings.getAudioConnection().url !== group.url;
-          if (group.failed && (changed || Date.now() >= group.deadline)) {
+          if (group.failed && (changed || (!group.pending && Date.now() >= group.deadline))) {
             this.queue.emitQueueEvent(group.owner, 'speakers-restore-unconfirmed', {
               summary: 'Resuming the queue without confirmation from the previous audio service',
               ok: false, error: 'Check GPU memory and PolyStrata recovery on the previous audio service.',
@@ -334,12 +370,14 @@ class Worker {
             try {
               await group.release();
               this.queue.emitQueueEvent(group.owner, 'speakers-restored', {
-                summary: 'Speech model released. Translation can continue.', ok: true,
+                summary: 'Audio released. Translation can continue.', ok: true,
               });
-            } catch {
+            } catch (error) {
+              group.pending = Boolean(error.pending);
+              if (group.pending) group.deadline = Date.now() + 150000;
               if (!group.failed) this.queue.emitQueueEvent(group.owner, 'speakers-restore-waiting', {
                 summary: 'Waiting for the audio service to release GPU memory', ok: false,
-                error: 'Unable to confirm speech model release. Check Inference Server and PolyStrata.',
+                error: 'Unable to confirm audio release. Check Inference Server and PolyStrata.',
               });
               group.failed = true;
               if (changed || Date.now() >= group.deadline) continue;
@@ -348,6 +386,10 @@ class Worker {
             }
           }
           this.speechGroup = null;
+          if (this.state.audioReservation) {
+            delete this.state.audioReservation;
+            this.persistNow();
+          }
           continue;
         }
         if (!job) {
@@ -1345,12 +1387,9 @@ class Worker {
       canRetry = true;
       const mediaKey = await this.audioCache.key(file.path, stream.index, connection.url);
       let lastStage;
-      if (this.audioGroup.has(job) && this.audioGroup.size > 1) {
-        this.speechGroup ??= { id: randomUUID(), members: new Set(this.audioGroup), url: connection.url, owner: job };
-      }
       const rows = await transcribe({ video: file.path, index: stream.index, tools: this.tools,
         ...connection, ...this.speechModel, language, windows, vocabulary, cache: this.audioCache, refresh: job.refreshAudio, signal, episode: file,
-        group: this.speechGroup?.members.has(job) ? this.speechGroup : null,
+        group: this.groupFor(job, connection.url),
         progress: (message, percent) => {
           if (percent == null && lastStage === message) return;
           lastStage = message;
@@ -1422,7 +1461,7 @@ class Worker {
       return;
     }
     const language = stream.code || 'untagged';
-    const progress = (message) => this.speakerProgress(job, 'progress', message, 'pyannote');
+    const progress = (message, percent) => this.speakerProgress(job, 'progress', message, 'pyannote', null, percent ?? 0, percent == null ? null : 100);
     this.speakerProgress(job, 'audio-started', (job.refreshAudio ? 'Preparing fresh analysis for ' : 'Checking saved analysis for ') + language + ' audio' +
       (match === stream ? '' : ' without a subtitle language match'), 'pyannote');
     try {
@@ -1430,7 +1469,8 @@ class Worker {
       const connection = this.settings.getAudioConnection();
       const mediaKey = await this.audioCache?.key(file.path, stream.index, connection.url).catch(() => null);
       const voices = await analyzeAudio({ track, stream, file, tools: this.tools, events: source.events,
-        signal, progress, cache: this.audioCache, refresh: job.refreshAudio, ...connection });
+        signal, progress, group: this.audioGroup?.has(job) ? this.groupFor(job, connection.url) : null,
+        cache: this.audioCache, refresh: job.refreshAudio, ...connection });
       const count = Object.keys(voices).length;
       job.audioMap = { trackId: track.id, voices, mediaKey, index: stream.index,
         key: speakerKey(track.id, subtitle.toUnits(source), [], source.events) };

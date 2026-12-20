@@ -58,12 +58,12 @@ class Standby:
             raise Busy("Concurrent generation")
         self.count = count
         self.last_check = time.monotonic()
-        self.state = "Standby during speech recognition"
+        self.state = "Standby during audio analysis"
 
     def check(self, force=False):
         if force or time.monotonic() - self.last_check >= 10:
             if self.client.status() != (False, self.count):
-                raise Busy("PolyStrata woke during transcription")
+                raise Busy("PolyStrata woke during audio analysis")
             self.last_check = time.monotonic()
 
     def release(self):

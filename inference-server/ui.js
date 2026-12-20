@@ -57,17 +57,30 @@ function render(data) {
     : s.speech.error ? advice[s.speech.error] || 'Unavailable'
     : s.speech.loaded ? 'Loaded' : 'Ready to load on request');
   put('switching', s.switching || 'Automatic switching off');
+  const modes = { saving: 'Memory saving', performance: 'Performance', automatic: 'Automatic', external: 'External' };
+  const locked = !s.modeEditable || !!data.active || s.reserved || s.recoveryPending;
+  if (el('mode').dataset.saved !== s.memoryMode) {
+    el('mode').value = s.memoryMode;
+    el('mode').dataset.saved = s.memoryMode;
+  }
+  el('mode').disabled = el('save-mode').disabled = locked;
+  const decision = modes[s.memoryMode] + ' · ' + modes[s.effectiveMode] + ' in use. ' + s.modeReason;
+  put('decision', decision + ' ' + (s.switching || 'Translator control off.'));
+  put('mode-status', 'Saved mode: ' + modes[s.memoryMode] + '. ' + (s.switching || 'Translator control off.'));
+  put('mode-hint', !s.modeEditable ? 'Set at startup. Remove the launch override to edit here.'
+    : locked ? 'Wait for analysis and recovery to finish before changing modes.'
+    : 'Saving releases idle audio models. They reload on demand.');
   csrf = data.csrf;
   active = data.active;
-  put('online', s.loaded ? '● Online' : 'Model unavailable');
-  put('loaded', s.loaded ? 'Loaded' : 'Needs attention');
+  put('online', s.recoveryPending ? 'Recovery pending' : !s.error ? '● Online' : 'Model unavailable');
+  put('loaded', s.error ? 'Needs attention' : s.loaded ? 'Loaded' : 'Ready to load');
   put('device', s.device === 'cuda' ? 'GPU · CUDA' : 'CPU');
   const gib = bytes => (bytes / 2 ** 30).toFixed(1);
   put('memory', s.memory ? gib(s.memory.free) + ' of ' + gib(s.memory.total) + ' GiB free'
     : s.device === 'cpu' ? 'Uses system memory' : 'GPU memory unavailable');
   put('elapsed', active ? Math.floor(active.elapsed / 60) + ':' + String(active.elapsed % 60).padStart(2,'0') : '—');
   put('label', active?.label || 'SPEAKER IDENTIFICATION');
-  put('stage', active?.stage || (s.loaded ? 'Ready for audio' : 'Check model setup'));
+  put('stage', active?.stage || (s.recoveryPending ? 'Waiting for PolyStrata recovery' : s.error ? 'Check model setup' : s.reserved ? 'Waiting for the next audio request' : 'Ready for audio'));
   const bar = document.querySelector('progress');
   bar.hidden = !active;
   if (active?.percent == null) bar.removeAttribute('value');
@@ -77,7 +90,7 @@ function render(data) {
   show('cancel', active?.state === 'running');
   el('cancel').disabled = false;
   put('version', s.engine ? 'pyannote.audio ' + s.engine : 'Engine unavailable');
-  put('help', advice[s.error] || 'Loaded and available for requests.');
+  put('help', advice[s.error] || (s.loaded ? 'Loaded and available for requests.' : 'Ready to load on request.'));
   put('limits', 'Up to ' + s.uploadBytes / 2 ** 20 + ' MiB or four hours per upload. One analysis at a time. The API keeps the last '
     + s.maxResults + ' task results for up to ' + s.retentionSeconds / 60 + ' minutes.');
   activity('recent', history.slice(0,3));
@@ -129,6 +142,7 @@ el('login').onsubmit = event => {
   request('login','POST',el('password').value);
   el('password').value = '';
 };
+el('save-mode').onclick = () => request('memory', 'POST', el('mode').value);
 el('logout').onclick = () => request('logout','POST');
 el('cancel').onclick = () => {
   if (active && confirm('Stop this analysis? The subtitle app may continue without voice timings.')) {

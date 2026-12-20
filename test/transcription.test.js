@@ -201,3 +201,59 @@ test('non-Japanese speech retains its language on wrapped dialogue without leaki
   assert.doesNotMatch(JSON.stringify(messages), /Private|japanese/i);
   assert.deepEqual(JSON.parse(messages.at(-1).content).cues, [{ lines: [1, 2], transcript: 'Wait here', speechLanguage: 'en' }]);
 });
+
+test('voice grouping requires authenticated capability, caches first and registers recovery before upload', async t => {
+  const { analyzeAudio } = require('../src/core/audio-speakers');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'voice-group-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const videoPath = path.join(dir, 'sample.flac');
+  const ff = spawnSync('ffmpeg', ['-v','error','-f','lavfi','-i','sine=duration=1',videoPath]);
+  if (ff.error?.code === 'ENOENT') return t.skip('Needs FFmpeg');
+  assert.equal(ff.status, 0);
+  let mode = 'group', id, uploads = 0;
+  const group = { id: 'group' };
+  const turns = [{ speaker: 'SPEAKER_00', start: 0, end: 1 }];
+  const server = http.createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer private');
+    const reply = value => res.end(JSON.stringify(value));
+    if (req.url === '/health') {
+      if (mode !== 'legacy') res.setHeader('X-Audio-Groups', '1');
+      return res.end('ready');
+    }
+    if (req.method === 'DELETE') return reply({ released: true });
+    if (req.method === 'POST') {
+      uploads++;
+      for await (const chunk of req) assert.ok(chunk.length);
+      if (mode === 'legacy') {
+        assert.equal(req.url, '/diarize');
+        assert.equal(req.headers['x-speech-group'], undefined);
+        return reply({ turns });
+      }
+      assert.equal(req.headers['x-speech-group'], 'group');
+      assert.equal(typeof group.release, 'function');
+      if (mode === 'lost') return res.destroy();
+      id = req.headers['x-task-id'];
+      return reply({ id });
+    }
+    return reply({ id, operation: 'diarize', state: 'finished', turns });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const opts = { group, cache: new AudioCache(path.join(dir,'cache')), track: { videoPath },
+    stream: { index: 0 }, tools: { ffmpeg: 'ffmpeg' }, signal: AbortSignal.timeout(30000),
+    progress() {}, events: [{ start: 0, end: 1000000, lines: ['x'] }],
+    token: 'private', url: 'http://127.0.0.1:' + server.address().port };
+  assert.deepEqual(await analyzeAudio(opts), { 0: 'SPEAKER_00' });
+  await group.release();
+  delete group.release;
+  await analyzeAudio(opts);
+  assert.equal(uploads, 1);
+  assert.equal(group.release, undefined);
+  mode = 'legacy';
+  await analyzeAudio({ ...opts, refresh: true });
+  assert.equal(group.release, undefined);
+  mode = 'lost';
+  await assert.rejects(analyzeAudio({ ...opts, refresh: true }), { audioOffline: true });
+  await group.release();
+  assert.equal(uploads, 3);
+});

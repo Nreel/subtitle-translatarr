@@ -88,11 +88,16 @@ The worker checks the selected track between passes and checks saved media
 fingerprints before using the results. After a restart it rebuilds groups from
 the saved jobs, checks for completed output and reuses valid cached audio.
 Follow each episode in **Queue → Active jobs**. With [managed standby](inference-server.md#speech-groups)
-the worker asks the companion to release the speech model before translation. Watch
-recovery on its dashboard and check Queue history for the result. If release
-cannot be confirmed the worker retries at the backend check interval. After
-150 seconds from the first attempt, or if the connection address changes
-after failure, it reports the uncertainty and resumes on the next check.
+the worker can reserve one group for voices and speech even for a single
+episode. Each stage checks its own cache before contacting the service. The
+worker records the group ID, job ID and service address hash before upload.
+After restart it requests cleanup using current credentials at the same
+address. Release runs before unrelated work, including when the last stage
+is cached or the episode disappears. Watch recovery on the dashboard.
+Explicit busy and recovery replies keep translation waiting. The worker
+retries at the backend check interval. After 150 seconds without confirmation
+from an unreachable service, or on a changed address after failure, it logs
+the uncertainty and resumes on the next check.
 Confirm that the old service recovered before using its GPU for other work.
 
 ### When settings changes take effect

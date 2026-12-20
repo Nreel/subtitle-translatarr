@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { request, joinGroup } = require('./audio-service');
 const { withAudio } = require('./audio-speakers');
 
 const REVISION = '7278e1e70fe206f11671096ffdd38061171dd6e5';
@@ -34,20 +35,6 @@ function validate(rows, windows) {
         row.text.length > 4096) throw new Error('Invalid transcript');
     return { start, end, text: row.text };
   });
-}
-
-async function request(endpoint, headers, signal, init = {}) {
-  const response = await fetch(endpoint, { redirect: 'error', headers, signal, ...init });
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > 5000000) throw new Error('Speech response too large');
-    chunks.push(chunk);
-  }
-  if (!response.ok) throw new Error('Speech service HTTP ' + response.status);
-  try { return JSON.parse(Buffer.concat(chunks).toString()); }
-  catch { throw new Error('Invalid speech service response'); }
 }
 
 function transcriptKey({ cache, video, index, url, model = MODEL, revision = REVISION }, options) {
@@ -113,16 +100,7 @@ async function transcribe({ video, index, tools, windows, language = 'ja', vocab
       if (Number.isInteger(episode?.seasonNumber) && Number.isInteger(episode?.episodeNumber)) {
         headers['X-Episode'] = 'S' + String(episode.seasonNumber).padStart(2, '0') + 'E' + String(episode.episodeNumber).padStart(2, '0');
       }
-      if (group && capabilities.speechGroups === true) headers['X-Speech-Group'] = group.id;
-      // The server can accept the upload even when its reply is lost.
-      if (headers['X-Speech-Group']) {
-        group.release = async () => {
-          const reply = await request(new URL('/v1/groups/' + group.id, url), auth,
-            AbortSignal.timeout(140000), { method: 'DELETE' });
-          if (reply?.released !== true) throw new Error('Speech group release unconfirmed');
-          return reply;
-        };
-      }
+      if (group && capabilities.speechGroups === true) joinGroup(group, headers, auth, url);
       submitted = true;
       const task = await request(tasks, headers, deadline, { method: 'POST', body: new Blob([prefix, audio]) });
       if (task.id !== id) throw new Error('Unexpected speech task');
@@ -152,7 +130,7 @@ async function transcribe({ video, index, tools, windows, language = 'ja', vocab
           { permanent: task.error === 'invalid_audio' });
       }
       const stages = ['Loading speech model', 'Checking PolyStrata and freeing GPU memory',
-        'Releasing speech model and restoring PolyStrata'];
+        'Releasing speech model and restoring PolyStrata', 'Releasing voice model', 'Releasing audio and restoring PolyStrata'];
       progress(stages.includes(task.stage) ? task.stage : 'Transcribing ' + language.toUpperCase() + ' speech', task.percent);
       await delay(pollMs, undefined, { signal: deadline });
     }

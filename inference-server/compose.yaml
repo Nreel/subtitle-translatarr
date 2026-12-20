@@ -3,6 +3,8 @@ services:
     build:
       context: .
       target: runtime
+    environment:
+      INFERENCE_MEMORY_MODE: "${INFERENCE_MEMORY_MODE:-}"
     ports:
       - "${INFERENCE_BIND:-127.0.0.1}:${INFERENCE_PORT:-5761}:5761"
     volumes:

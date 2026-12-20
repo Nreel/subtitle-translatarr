@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from engine import Engine
 from standby import Standby
 from speech import Speech, LANGUAGES, MODEL, parse_options
-from tasks import Tasks, Problem, MAX_UPLOAD, MAX_RESULTS, TTL, log
+from tasks import MODES, Tasks, Problem, MAX_UPLOAD, MAX_RESULTS, TTL, log
 
 ROOT = Path(__file__).resolve().parent
 KEY = r"[A-Za-z0-9_-]{1,80}"
@@ -83,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
         if cookie:
             self.send_header("Set-Cookie", cookie + "; HttpOnly; SameSite=Strict; Path=/")
         if self.path == "/health" and status == 200:
+            if self.server.jobs.audio_groups and self.server.token:
+                self.send_header("X-Audio-Groups", "1")
             self.send_header("X-Audio-Device", self.server.jobs.engine.device)
         self.end_headers()
 
@@ -158,7 +160,8 @@ class Handler(BaseHTTPRequestHandler):
         raise Problem(404, "unknown_route")
 
     def capabilities(self):
-        engine = self.server.jobs.engine
+        jobs = self.server.jobs
+        engine = jobs.engine
         speech = self.server.jobs.speech
         operations = ["diarize"]
         info = None
@@ -170,10 +173,13 @@ class Handler(BaseHTTPRequestHandler):
             if not info["error"]:
                 operations.append("transcribe")
         return dict(version=1, operations=operations, speech=info, model="Community-1",
-                    switching=self.server.jobs.standby.state if self.server.jobs.standby else None,
-                    speechGroups=bool(self.server.jobs.standby),
+                    switching=jobs.standby.state if jobs.managed else None,
+                    speechGroups=jobs.managed, audioGroups=jobs.audio_groups,
+                    memoryMode=jobs.mode, effectiveMode=jobs.effective, modeReason=jobs.reason,
+                    modeEditable=bool(jobs.mode_file), reserved=bool(jobs.group),
+                    recoveryPending=bool(jobs.standby and jobs.standby.state == "Recovery needed"),
                     engine=engine.version, device=engine.device, error=engine.error,
-                    loaded=engine.error is None, memory=engine.memory(),
+                    loaded=engine.error is None and engine.model is not None, memory=engine.memory(),
                     uploadBytes=MAX_UPLOAD, retentionSeconds=TTL, maxResults=MAX_RESULTS)
 
     def submit(self, legacy):
@@ -184,7 +190,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(400, "invalid_task")
         operation = self.headers.get("X-Operation", "diarize")
         group = self.headers.get("X-Speech-Group", "")
-        if group and (legacy or not jobs.standby or operation != "transcribe" or not re.fullmatch(KEY, group)):
+        if group and (legacy or not jobs.managed or not re.fullmatch(KEY, group)
+                      or (operation != "transcribe" and not jobs.audio_groups)):
             raise Problem(400, "invalid_group")
         offset = 0
         if operation == "transcribe" and not legacy and jobs.speech:
@@ -264,6 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {}, cookie="inference=" + sid)
         cookies = SimpleCookie(self.headers.get("Cookie", ""))
         sid = cookies["inference"].value if "inference" in cookies else ""
+        mode = self.read_body(32).decode("ascii", "replace") if method == "POST" and path == "/admin/memory" else None
         with jobs.lock:
             expires, csrf = server.sessions.get(sid, (0, ""))
             if expires <= now:
@@ -274,6 +282,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/admin/status":
                 result = dict(csrf=csrf, active=jobs.active.view() if jobs.active else None,
                               history=list(reversed(jobs.history)))
+            elif mode is not None:
+                jobs.configure(mode, save=True)
+                result = {}
             elif method == "POST" and path == "/admin/logout":
                 del server.sessions[sid]
                 result = {}
@@ -293,14 +304,28 @@ def main(base=ROOT):
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--model", type=Path, default=base / "model")
     parser.add_argument("--asr-model", type=Path)
+    parser.add_argument("--memory-mode", choices=MODES)
     parser.add_argument("--polystrata-model")
     parser.add_argument("--polystrata-port", type=int, default=8780)
     parser.add_argument("--asr-revision")
     parser.add_argument("--config", type=Path, default=base)
     args = parser.parse_args()
-    if args.polystrata_model and (not args.asr_model or args.device != "cuda" or not 1 <= args.polystrata_port <= 65535):
-        parser.error("PolyStrata control needs CUDA, an ASR model and a valid local port")
+    if args.polystrata_model and (args.device != "cuda" or not 1 <= args.polystrata_port <= 65535):
+        parser.error("PolyStrata control needs CUDA and a valid local port")
     args.config.mkdir(parents=True, exist_ok=True)
+
+    mode_file = args.config / "memory-mode.txt"
+    override = args.memory_mode or os.getenv("INFERENCE_MEMORY_MODE")
+    # Only initialize a new local managed installation. Preserve pre-mode launchers.
+    new_managed = args.polystrata_model and not any((args.config / name).exists() for name in
+                                                   ("progress.log", "admin.token", "restore-polystrata.json"))
+    if new_managed and not override and not mode_file.exists():
+        mode_file.write_text("automatic", encoding="ascii")
+    mode = override or (mode_file.read_text().strip() if mode_file.exists() else "performance")
+    if mode not in MODES:
+        parser.error("Unknown memory mode")
+    if (args.config / "restore-polystrata.json").exists() and (not args.polystrata_model or mode == "external"):
+        parser.error("Restart with the original local profile and managed mode to complete recovery")
 
     def secret(name, variable):
         path = args.config / name
@@ -325,14 +350,17 @@ def main(base=ROOT):
     try:
         server.stop_file = args.config / "stop.request"
         server.stop_file.unlink(missing_ok=True)
+        server.jobs.mode_file = None if override else mode_file
+        server.jobs.configure(mode)
         if args.polystrata_model:
             server.jobs.standby = Standby(args.config, args.polystrata_port, args.polystrata_model)
             try:
                 server.jobs.standby.recover()
             except Exception:
-                log.error("PolyStrata recovery pending. Will retry before speech recognition.")
-        log.info("Loading Community-1 on %s", args.device)
-        server.jobs.engine = Engine(args.model, args.device)
+                log.error("PolyStrata recovery pending. Will retry before audio analysis.")
+        log.info("Preparing Community-1 on %s (%s)", args.device, mode)
+        recovering = server.jobs.standby and server.jobs.standby.state == "Recovery needed"
+        server.jobs.engine = Engine(args.model, args.device, eager=mode == "performance" and not recovering)
         if args.asr_model:
             server.jobs.speech = Speech(args.asr_model, args.device, args.asr_revision)
         if server.jobs.engine.error:

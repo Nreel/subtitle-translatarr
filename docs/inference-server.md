@@ -64,7 +64,7 @@ Do not expose the Python server to the public internet.
   queue job in Subtitle Translator to stop translation.
 * **Models** shows the installed engine, device readiness and recovery advice.
   **Activity** keeps the last 60 transitions in memory. **Settings** controls
-  browser refresh and explains limits. Change model location, device and port
+  browser refresh and [model memory](../inference-server/README.md#model-memory). Change model location, device and port
   at startup. The dashboard cannot restart engines or change credentials.
 
 <a id="japanese-transcription-preview"></a>
@@ -110,7 +110,7 @@ append `--asr-model /speech` to the image command. This path needs Linux testing
 
 Community-1 must be ready. Qwen loads on demand. On CUDA it requires at least
 6 GiB free before loading, a conservative check for the tested setup.
-Free memory first and prevent competing inference. Without managed standby the companion leaves translation models alone and
+Free memory first and prevent competing inference. In unmanaged Performance mode the companion leaves translation models alone and
 releases the speech model after 60 idle seconds or before the next voice job. With
 standby enabled it releases the speech model before restoring the local profile. Cancellation takes effect between windows.
 Loading and a single window can take time.
@@ -143,15 +143,44 @@ weights set --asr-revision on the Python command and pass the same revision
 to Node. This is an operator declaration. The server does not hash weights.
 Clear old results when replacing a model in place.
 
+## GPU memory controls
+
+See [Model memory](../inference-server/README.md#model-memory) for commands,
+upgrade defaults and rollback. An authenticated dashboard session with a
+matching Origin and X-CSRF can POST the plain mode value to `/admin/memory`.
+Startup overrides, uploads, active jobs, held groups and pending recovery
+prevent editing. Capabilities expose `memoryMode`, `effectiveMode`,
+`modeReason`, `modeEditable`, `reserved`, `recoveryPending` and memory
+in bytes. The two `loaded` flags indicate resident weights. A healthy
+service with unloaded weights is ready to try loading on demand. A first
+load can still fail if the files are incomplete.
+
+Automatic initially separates the models. Later voice tasks may share
+with translation when free memory covers the higher of 2 GiB and the
+observed PyTorch voice peak plus a further 1 GiB margin. Existing standby
+continues across the group. Speech always gets a separate stage in
+Automatic. Before cold task loads the guards require 2 GiB for voices,
+1 GiB for Whisper Tiny and 6 GiB for either Qwen size. Warm stages check
+for 512 MiB of free working space. These thresholds cannot guarantee fit.
+Windows takes the lower of CUDA and driver-reported free memory by GPU UUID.
+A failed voice allocation resets Automatic's peak estimate. Retry or text
+fallback follows the subtitle app setting. There is no immediate retry loop.
+
 ## Speech groups
 
 With managed standby enabled, capabilities report `speechGroups: true` and
 `switching`. The subtitle worker can send the same random `X-Speech-Group`
-on consecutive transcribe tasks. Use the task ID character and length limits.
+on consecutive transcribe tasks. For managed Automatic and Memory saving,
+`audioGroups: true` and the authenticated health header `X-Audio-Groups: 1`
+also allow the same group on v1 diarize tasks. The worker checks the header
+before sending voice tasks and keeps legacy `/diarize` for other servers.
+Use the task ID character and length limits.
 Each task still needs its own ID. Poll the active task regularly. A grouped
 task checks for lost contact after 90 seconds at model progress callbacks.
-On success the service holds the speech model for the next member. Other groups and voice
-jobs must wait. Single ungrouped tasks restore immediately.
+When standby is reserved the service keeps it across successful members.
+Other owners must wait. Before recognition, sequential modes release voice
+weights. At group release they free audio before restoring translation.
+Ungrouped managed tasks restore immediately.
 
 After the last task, send authenticated `DELETE /v1/groups/{id}`. A successful
 release or an already idle service returns HTTP 200 with `{"released":true}`.
@@ -201,7 +230,7 @@ Invoke-RestMethod "$base/tasks/$id" -Headers $headers
 The last 12 completed versioned tasks expire after one hour at the latest.
 A restart drops them. A 404 unknown_task means the client can resubmit.
 Legacy results go straight to the caller. The [Node cache](audio-analysis.md#saved-voice-timings)
-is separate. Voice matching uses the legacy endpoints with the season and
+is separate. Voice matching labels both legacy and grouped requests with the season and
 episode number as a label when known. Speech recognition uses the task API
 with cue windows and optional Japanese vocabulary.
 

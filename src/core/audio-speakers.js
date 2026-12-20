@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const { openAsBlob } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { groupedVoices } = require('./audio-service');
 const { execFile } = require('./ffmpeg');
 
 // pyannote gives seconds; subtitle events use integer microseconds.
@@ -55,13 +56,13 @@ async function probeAudio({ url, token }, fetchImpl = fetch, signal) {
     }
     if (body.trim() !== 'ready') return { ok: false, error: 'Unexpected response. Check the pyannote service URL.' };
     const device = res.headers.get('x-audio-device');
-    return { ok: true, detail: ['cpu', 'cuda'].includes(device) ? device : 'legacy' };
+    return { ok: true, ...(res.headers.get('x-audio-groups') === '1' && { audioGroups: true }), detail: ['cpu', 'cuda'].includes(device) ? device : 'legacy' };
   } catch {
     return { ok: false, error: 'Cannot reach pyannote. Check the address and start the service.' };
   }
 }
 
-async function analyzeAudio({ file: episode, track, stream, tools, events, signal, progress, url, token, cache, refresh = false }) {
+async function analyzeAudio({ file: episode, track, stream, tools, events, signal, progress, url, token, cache, group, refresh = false }) {
   if (!Number.isInteger(stream.index)) throw new Error('Missing audio stream index');
   signal.throwIfAborted();
   const key = await cache?.key(track.videoPath, stream.index, url).catch(() => null);
@@ -90,29 +91,9 @@ async function analyzeAudio({ file: episode, track, stream, tools, events, signa
         'E' + String(episode.episodeNumber).padStart(2, '0');
     }
 
-    const response = await fetch(endpoint, {
-      method: 'POST', body, redirect: 'error',
-      headers,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(7200000)]),
-    }).catch((error) => { throw Object.assign(error, { audioOffline: true }); });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw Object.assign(new Error('Audio service returned HTTP ' + response.status), {
-        audioOffline: response.status >= 500 || [401, 403, 404, 429].includes(response.status),
-      });
-    }
-    // The service flushes headers and whitespace heartbeats during long CPU jobs.
-    let data = '';
-    try {
-      for await (const chunk of response.body) {
-        data += Buffer.from(chunk).toString('utf8');
-        if (data.length > 5000000) throw new Error('Speaker timeline too large');
-      }
-    } catch (error) {
-      if (error instanceof TypeError || error.name === 'TimeoutError') error.audioOffline = true;
-      throw error;
-    }
-    const { turns } = JSON.parse(data);
+    const turns = group && token && health.audioGroups
+      ? await groupedVoices({ group, url, headers, body, signal, progress })
+      : await legacyVoices(endpoint, headers, body, signal);
     const voices = alignVoices(events, turns);
     signal.throwIfAborted();
     if (key) {
@@ -128,6 +109,32 @@ async function analyzeAudio({ file: episode, track, stream, tools, events, signa
     signal.throwIfAborted();
     return voices;
   });
+}
+
+async function legacyVoices(endpoint, headers, body, signal) {
+  const response = await fetch(endpoint, {
+    method: 'POST', body, redirect: 'error',
+    headers,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(7200000)]),
+  }).catch((error) => { throw Object.assign(error, { audioOffline: true }); });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Object.assign(new Error('Audio service returned HTTP ' + response.status), {
+      audioOffline: response.status >= 500 || [401, 403, 404, 429].includes(response.status),
+    });
+  }
+  // The service flushes headers and whitespace heartbeats during long CPU jobs.
+  let data = '';
+  try {
+    for await (const chunk of response.body) {
+      data += Buffer.from(chunk).toString('utf8');
+      if (data.length > 5000000) throw new Error('Speaker timeline too large');
+    }
+  } catch (error) {
+    if (error instanceof TypeError || error.name === 'TimeoutError') error.audioOffline = true;
+    throw error;
+  }
+  return JSON.parse(data).turns;
 }
 
 async function withAudio(video, index, tools, signal, use) {

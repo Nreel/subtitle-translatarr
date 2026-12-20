@@ -4,7 +4,7 @@
 [Manual PolyStrata switching](inference-server.md#check-polystrata-standby) has passed a live test.
 [transcription and caching](inference-server.md#speech-recognition)
 are available in the queue when enabled. The Node worker [groups audio work](queue-and-backends.md#automatic-audio-groups)
-automatically. The companion can [manage local PolyStrata standby](model-setup.md#3-start-both-services) during speech recognition. For voices only, use the
+automatically. The companion can [manage local PolyStrata standby](model-setup.md#3-start-both-services) for voices and speech according to [memory mode](../inference-server/README.md#model-memory). For voices only, use the
 [audio guide](audio-analysis.md). Track implementation in the [handoff](implementation-plan.md).
 
 ## Ownership
@@ -72,7 +72,7 @@ The companion serializes tasks. When explicitly configured for a local
 PolyStrata profile, it checks for busy requests and records the profile and
 server identity before unloading an idle model. Qwen checks free GPU memory.
 An unrelated client can still wake Gemma. The service checks for this during
-transcription. A pending recovery marker survives restart. Keep it with the
+audio analysis. A pending recovery marker survives restart. Keep it with the
 original profile until recovery completes. See the [group protocol](inference-server.md#speech-groups)
 for the polling, release and recovery rules. Coordination assumes one trusted
 subtitle server. There is no GPU-wide lock on other applications.

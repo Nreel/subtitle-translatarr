@@ -209,3 +209,72 @@ test('replaced media invalidates voice-only preparation before translation', asy
   assert.equal(job.audioMap, undefined);
   assert.equal(job.speakerMap, undefined);
 });
+
+test('one lease spans voice and speech misses, even for one episode or a cached final stage', async t => {
+  for (const count of [1, 2]) {
+    for (const misses of ['v', 's', 'vs', '']) {
+      const { worker, add, drain, log } = setup(t);
+      worker.settings.getAudioConnection = () => ({ url: 'service' });
+      const ids = new Set();
+      for (const [stage, method] of [['v', 'prepareSpeakers'], ['s', 'prepareSpeech']]) {
+        const original = worker[method];
+        worker[method] = async job => {
+          const group = worker.groupFor(job, 'service');
+          ids.add(group.id);
+          if (misses.includes(stage)) group.release = async () => log.push('release');
+          return original(job);
+        };
+      }
+      add('A');
+      if (count === 2) add('B');
+      await drain();
+      assert.equal(ids.size, 1);
+      assert.equal(log.filter(x => x === 'release').length, misses ? 1 : 0);
+      if (misses) assert.equal(log.indexOf('release'), log.indexOf('tA') - 1);
+    }
+  }
+});
+
+test('an explicit recovery response blocks translation even after the lost-reply deadline', async t => {
+  const { worker, add, drain, log } = setup(t);
+  const owner = add('A');
+  worker.settings.getAudioConnection = () => ({ url: 'service' });
+  let pending = true;
+  const group = worker.speechGroup = { owner, url: 'service', members: new Set(), release: async () => {
+    log.push('release');
+    if (pending) throw Object.assign(new Error('restore pending'), { pending });
+  } };
+  await worker.pump();
+  group.deadline = 0;
+  await worker.pump();
+  assert.deepEqual(log, ['release', 'release']);
+  pending = false;
+  assert.equal(await drain(), 'release release release vA sA tA');
+});
+
+test('restart releases an interrupted audio lease before text even with no remaining members', async t => {
+  const http = require('node:http');
+  const { joinGroup } = require('../src/core/audio-service');
+  const original = setup(t);
+  const owner = original.add('A');
+  original.worker.audioGroup.add(owner);
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer current');
+    calls.push(req.method + ' ' + req.url);
+    res.end(JSON.stringify({ released: true }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const group = original.worker.groupFor(owner, url);
+  joinGroup(group, {}, { Authorization: 'Bearer old' }, url);
+  const saved = JSON.stringify(original.state.audioReservation);
+  assert.doesNotMatch(saved, /Bearer|old|127\.0\.0/);
+  const restarted = setup(t, structuredClone(original.state));
+  restarted.worker.settings.getAudioConnection = () => ({ url, token: 'current' });
+  restarted.profile.japaneseSpeech = restarted.profile.audioSpeakers = false;
+  assert.equal(await restarted.drain(), 'tA');
+  assert.deepEqual(calls, ['DELETE /v1/groups/' + group.id]);
+  assert.equal(restarted.state.audioReservation, undefined);
+});

@@ -1,6 +1,80 @@
 # Audio translation implementation and handoff
 
-## Resume here — plan task 9.5 before task 10
+## Resume here — task 9.5 complete locally, pause before task 10
+
+After compact start **task 10 only** using the scope below under
+“Deferred until after task 9.5 and compact”. Read AGENTS.md, this handoff,
+the related linked guides, recent commits and working tree first. Work
+without subagents. No release, push, deployment, installed service upgrade
+or profile edits. Latest published version and test deployment remain as
+described in earlier checkpoints. Use isolated tests, check service activity
+and queue first. Protect existing media, settings and credentials.
+
+### Implemented after a83bade
+
+* See [mode setup and upgrade](../inference-server/README.md#model-memory),
+  [protocol and thresholds](inference-server.md#gpu-memory-controls) and
+  [queue](queue-and-backends.md#automatic-audio-groups). The Python engine
+  can decode audio with voice weights unloaded. Managed Memory saving
+  separates Community-1, ASR and the local translator. Voice-only control
+  no longer needs ASR. Automatic uses measured peak plus headroom after a
+  conservative first run. Performance retains earlier behavior. External
+  never controls translation. No control without explicit local profile.
+* New managed directories default to Automatic. Existing launches retain
+  Performance unless saved or overridden. Save mode in authenticated
+  Settings when idle. Startup flags outrank environment and saved mode.
+  Companion reports readiness separately from residency. Preserve the
+  recovery marker and original endpoint. A separate client can still wake
+  a model. No system-wide GPU lock. A lost connection can delay recovery.
+* Node uses authenticated health negotiation for grouped voice tasks and
+  preserves legacy voice uploads. One through four episodes share a bounded
+  group across both stages. Cache hits skip uploads. Before a grouped upload
+  persist only a random ID, address hash and job ID. Recover after restart
+  using current credentials, even if remaining work is cached. Owner release
+  precedes unrelated work. Busy/recovery responses keep waiting. Preserve
+  the 150 s escape for unreachable services and warning on address change.
+  Companion retains poll timeout, idle expiry and recovery retry.
+* No profile tuning. Keep the current 32,768 context and 3,072 MiB reserve.
+  For strict separation after a future upgrade choose Memory saving in the
+  companion. Existing installed service and Ubuntu app still use old code.
+
+### Checks and findings
+
+* 604 Node and 29 Python tests passed. Coverage includes grouped and legacy
+  transport, lost replies, cache hits, fresh work, partial misses, removal,
+  priorities, restart cleanup, failed restore, owner checks, unowned standby,
+  cancellation, low memory doubles, new voice-only startup and stop.request.
+  Isolated Chrome checked saving mode and online/unloaded state plus prior
+  queue and inspection controls. UI syntax, all three Compose configurations
+  and rebuilt standalone ZIP integrity passed.
+* Live tests used isolated synthetic speech, FFmpeg, Node audio clients,
+  a separate temporary loopback companion with installed weights and the
+  supported local PolyStrata API. Verified idle queue and services first.
+  No episodes processed. Existing companion stayed idle but resident.
+  Four uncached Memory saving groups across two experiments, then two
+  voice-only Automatic cycles. Original profile loaded and idle at end,
+  request count unchanged, production queue empty.
+* **Windows finding** CUDA reported 15,037 MiB free while the driver showed
+  around 4,010 MiB. Rejected CUDA alone on Windows. Query System32
+  nvidia-smi by UUID at stage boundaries and take the lower reading. Keep
+  Qwen guard at 6 GiB. With the fix, two uncached groups each reserved
+  once across two voice and two ASR calls. A cached repeat took 0–1 ms
+  per call and no switches. First group voice calls 4.43/1.06 s and Qwen
+  1.7B calls 7.21/0.67 s including transport and polling. Restore 9.38
+  and 9.21 s. PyTorch peaks 246 MiB voices and 4,508 MiB speech for this
+  short clip. Driver free 3,194 MiB before, 12,862 during voice, 8,419
+  during ASR, 2,967 then 2,974 after restores. Small runtime overhead
+  remained while running. After test process exit 3,287 MiB free against
+  3,264 before the last test. Do not extrapolate short clips to episodes.
+* Voice-only Automatic selected saving twice, initially unmeasured and
+  then below the 3 GiB minimum sharing threshold. Restores 9.18 and 8.68 s.
+  Sharing decision at high headroom and small-card limits tested with
+  doubles only. No physical small card, Linux GPU, full episode, production
+  restart or quality test. During task 10 include stalled releases,
+  endpoint changes, unknown memory and interruptions across both services.
+  Do not treat the independent client tests as a full live queue run.
+
+## Previous checkpoint — plan task 9.5 before task 10
 
 **Next implementation target: task 9.5 only.** Tasks 5–9 are complete in
 8071a0f. This checkpoint adds planning notes only. No new memory modes exist

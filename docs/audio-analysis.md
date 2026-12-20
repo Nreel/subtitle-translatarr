@@ -174,9 +174,9 @@ the GPU, 5.4 GiB of pinned memory for offloaded experts and a 3,152 MiB effectiv
 reserve. The GPU expert count stayed at 2,366 of 3,840 after the change. The
 smaller context made room without forcing more experts off the GPU in this run.
 
-Managed standby frees the translator for speech recognition only. Community-1
-stays loaded and voice grouping can overlap with a resident translation model.
-Keep enough room for this step even when the queue runs requests one at a time.
+This example uses Performance mode. Community-1 stays loaded alongside
+translation. For a shared GPU with less room, use [Memory saving](../inference-server/README.md#model-memory)
+and explicit local PolyStrata control to load each model separately.
 If tuning, keep the context fixed, vary the reserve separately and compare
 uncached voice grouping, translation throughput and peak memory before adopting
 a change.

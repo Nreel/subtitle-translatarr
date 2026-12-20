@@ -4,6 +4,10 @@ import json
 import threading
 import time
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+from engine import Engine
 
 from server import Server
 from tasks import TTL, MAX_RESULTS, InvalidAudio
@@ -22,7 +26,19 @@ class Fake:
         self.resume = threading.Event()
         self.count = 0
 
-    def memory(self):
+    model = True
+    voice_peak = 0
+
+    def load(self):
+        self.model = True
+
+    def unload(self):
+        self.model = None
+
+    def begin_stage(self, speech):
+        pass
+
+    def memory(self, fresh=False):
         return None
 
     def decode(self, data):
@@ -144,6 +160,119 @@ class Contract(unittest.TestCase):
                 self.assertEqual(self.wait(key)["error"], "analysis_failed" if i % 2 else "insufficient_memory")
         self.assertNotIn("private-audio", str(logs.output))
         self.call("/v1/tasks/0", status=404)
+
+    def test_mode_auth_persistence_and_lazy_health(self):
+        jobs = self.server.jobs
+        self.call("/admin/login", "POST", "admin-test", self.origin)
+        headers = {**self.origin, "Cookie": self.cookie.split(";")[0]}
+        self.call("/admin/memory", "POST", "saving", headers, 403)
+        headers["X-CSRF"] = self.call("/admin/status", headers=headers)["csrf"]
+        self.call("/admin/memory", "POST", "saving", headers, 409)
+        with TemporaryDirectory() as directory:
+            jobs.mode_file = Path(directory) / "memory-mode.txt"
+            self.call("/admin/memory", "POST", "other", headers, 400)
+            self.call("/admin/memory", "POST", "saving", headers)
+            self.assertEqual(jobs.mode_file.read_text(), "saving")
+            self.assertEqual(self.call("/health"), b"ready")
+            status = self.call("/v1/capabilities")
+            self.assertFalse(status["loaded"] or status["audioGroups"])
+            self.assertEqual(status["memoryMode"], "saving")
+            self.call("/v1/tasks", "POST", b"slow", TASK, 202)
+            self.call("/admin/memory", "POST", "automatic", headers, 409)
+            self.engine.resume.set()
+            self.assertEqual(self.wait()["state"], "finished")
+            self.assertIsNone(self.engine.model)
+            self.assertEqual(jobs.mode_file.read_text(), "saving")
+
+    def test_shared_voices_then_asr_and_single_release(self):
+        jobs = self.server.jobs
+        calls = []
+        jobs.standby = Mock(state="Ready")
+        jobs.standby.reserve.side_effect = lambda: calls.append("standby")
+        jobs.standby.release.side_effect = lambda: calls.append("restore")
+        jobs.configure("saving")
+        self.assertTrue(self.call("/v1/capabilities")["audioGroups"])
+        self.engine.model = None
+        def load():
+            calls.append("voices")
+            self.engine.model = True
+
+        def unload():
+            if self.engine.model:
+                calls.append("free voices")
+            self.engine.model = None
+
+        self.engine.load, self.engine.unload = load, unload
+        headers = {**TASK, "X-Speech-Group":"batch"}
+        for key in ("one", "two"):
+            self.call("/v1/tasks", "POST", b"audio", {**headers, "X-Task-Id":key}, (200, 202))
+            self.assertEqual(self.wait(key)["state"], "finished")
+        self.call("/v1/groups/other", "DELETE", status=409)
+        jobs.speech = Mock(error=None, model=None, revision="test")
+        jobs.speech.name = "Qwen3-ASR-1.7B"
+        jobs.speech.run.side_effect = lambda *args: calls.append("speech") or []
+        jobs.speech.unload.side_effect = lambda: calls.append("free speech")
+        raw = json.dumps(dict(language="ja", windows=[[0, 900]], vocabulary=[])).encode()
+        self.call("/v1/tasks", "POST", raw+b"audio", {**headers, "X-Operation":"transcribe",
+                  "X-Options-Bytes":str(len(raw)), "X-ASR-Revision":"test"}, (200, 202))
+        self.assertEqual(self.wait()["state"], "finished")
+        self.call("/v1/groups/batch", "DELETE")
+        self.call("/v1/groups/batch", "DELETE")
+        self.assertEqual(calls, ["standby", "voices", "free voices", "speech", "free speech", "restore"])
+
+    def test_managed_voice_only_failed_load_cancel_and_restore_failure(self):
+        jobs = self.server.jobs
+        jobs.configure("saving")
+        jobs.standby = Mock(state="Ready")
+        self.engine.model = None
+        load = self.engine.load
+        self.engine.load = Mock(side_effect=MemoryError)
+        self.call("/v1/tasks", "POST", b"x", TASK, (200, 202))
+        self.assertEqual(self.wait()["error"], "insufficient_memory")
+        self.engine.load = load
+        self.call("/v1/tasks", "POST", b"slow", {**TASK, "X-Task-Id":"cancel", "X-Speech-Group":"g"}, 202)
+        self.assertTrue(self.engine.start.wait(2))
+        self.call("/v1/tasks/cancel", "DELETE")
+        self.engine.resume.set()
+        self.assertEqual(self.wait("cancel")["state"], "cancelled")
+        self.assertFalse(jobs.group)
+        self.assertIsNone(self.engine.model)
+        jobs.standby.release.side_effect = RuntimeError()
+        with self.assertLogs("voices", level="ERROR"):
+            self.call("/v1/tasks", "POST", b"x", {**TASK, "X-Task-Id":"failure"}, (200,202))
+            self.assertEqual(self.wait("failure")["state"], "failed")
+        self.assertTrue(self.call("/v1/capabilities")["recoveryPending"])
+        self.call("/v1/groups/g", "DELETE", status=503)
+        self.assertEqual(jobs.standby.reserve.call_count, 3)
+
+    def test_automatic_measured_headroom_and_external(self):
+        jobs = self.server.jobs
+        jobs.standby = Mock(state="Ready")
+        jobs.configure("automatic")
+        self.engine.memory = Mock(return_value={"free": 4 * 1024**3})
+        self.assertTrue(jobs.choose(False))
+        self.engine.voice_peak = 2 * 1024**3
+        self.assertFalse(jobs.choose(False))
+        self.assertTrue(jobs.choose(True))
+        self.engine.memory.return_value = {"free": 2 * 1024**3}
+        self.assertTrue(jobs.choose(False))
+        jobs.configure("external")
+        self.call("/diarize", "POST", b"audio")
+        jobs.standby.reserve.assert_not_called()
+        jobs.standby.release.assert_not_called()
+        self.assertIsNone(self.engine.model)
+        self.assertFalse(self.call("/v1/capabilities")["speechGroups"])
+
+    def test_low_memory_guards_before_load(self):
+        e = Engine.__new__(Engine)
+        e.device, e.model, e.torch = "cuda", None, Mock()
+        e.memory = Mock(return_value={"free": 1024**3})
+        with self.assertRaises(MemoryError):
+            e.begin_stage(None)
+        with self.assertRaises(MemoryError):
+            e.begin_stage(Mock(whisper=False, model=None))
+        e.begin_stage(Mock(whisper=True, model=None))
+        e.torch.cuda.reset_peak_memory_stats.assert_called_once()
 
     def test_dashboard(self):
         self.call("/admin/status", status=401)
@@ -328,6 +457,36 @@ class Contract(unittest.TestCase):
         for windows in [[], [[False, 4]], [[4, 3]], [[0, 30001]], [[1, 5],[0, 7]], [[0, 1]]*5001]:
             with self.assertRaises(ValueError):
                 parse_options(json.dumps(dict(windows=windows, language="ja", vocabulary=[])).encode())
+
+    def test_voice_only_launcher_defaults_override_and_shutdown(self):
+        import subprocess
+        import sys
+        import os
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {k: v for k, v in os.environ.items() if k not in
+                   ("INFERENCE_MEMORY_MODE", "AUDIO_ANALYSIS_TOKEN", "INFERENCE_ADMIN_PASSWORD")}
+            for override in ([], ["--memory-mode", "external"]):
+                proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("server.py")),
+                                         "--config", directory, "--port", "0", "--device", "cuda",
+                                         "--model", directory, "--polystrata-model", "test", *override],
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                try:
+                    for _ in range(150):
+                        log = root / "progress.log"
+                        if log.exists() and log.read_text().count("Listening on") == (2 if override else 1):
+                            break
+                        time.sleep(.03)
+                    (root / "stop.request").touch()
+                    output = proc.communicate(timeout=5)[0]
+                    self.assertEqual(proc.returncode, 0, output)
+                    self.assertIn(b"Service stopped", output)
+                    self.assertIn(b"(external)" if override else b"(automatic)", output)
+                    self.assertEqual((root / "memory-mode.txt").read_text(), "automatic")
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=5)
 
     def test_credentials(self):
         with self.assertRaises(ValueError):

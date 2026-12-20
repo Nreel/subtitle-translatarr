@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from engine import InvalidAudio
 from check_polystrata import Busy, CheckError
 
+MODES = ("automatic", "performance", "saving", "external")
 MAX_UPLOAD = 384 * 1024**2
 TTL = 3600
 MAX_RESULTS = 12
@@ -55,6 +56,10 @@ class Tasks:
               "embeddings": "Comparing voices", "discrete_diarization": "Finalizing timeline"}
 
     def __init__(self, engine):
+        self.mode = "performance"
+        self.effective = "performance"
+        self.reason = "Keep the voice model loaded."
+        self.mode_file = None
         self.engine = engine
         self.speech = None
         self.standby = None
@@ -67,9 +72,62 @@ class Tasks:
         self.history = deque(maxlen=60)
         self.upload = threading.Lock()
 
+    @property
+    def managed(self):
+        return self.standby is not None and self.mode != "external"
+
+    @property
+    def audio_groups(self):
+        return self.managed and self.mode != "performance"
+
+    def configure(self, mode, save=False):
+        with self.lock:
+            if mode not in MODES:
+                raise Problem(400, "invalid_mode")
+            if self.active or self.group or self.upload.locked() or (
+                    self.standby and self.standby.state == "Recovery needed"):
+                raise Problem(409, "busy")
+            if save:
+                if not self.mode_file:
+                    raise Problem(409, "fixed_mode")
+                temp = self.mode_file.with_suffix(".tmp")
+                temp.write_text(mode, encoding="ascii")
+                temp.replace(self.mode_file)
+                self.free_audio(force=True)
+                # A failed eager CUDA load can be retried after reserving memory.
+                if self.engine.error == "insufficient_memory" and hasattr(self.engine, "pipeline"):
+                    self.engine.error = None
+            self.mode = self.effective = mode
+            self.reason = {
+                "automatic": "Measure voice memory before sharing the GPU.",
+                "performance": "Keep voices loaded after first use.",
+                "saving": "Release audio after each stage or group.",
+                "external": "Release audio without controlling the translator."
+            }[mode]
+
+    def choose(self, speech):
+        if self.mode == "automatic":
+            memory = self.engine.memory(fresh=True)
+            peak = self.engine.voice_peak
+            share = (not speech and not self.group and peak and memory
+                     and memory["free"] >= max(2 * 1024**3, peak) + 1024**3)
+            self.effective = "performance" if share else "saving"
+            self.reason = ("Voice peak plus safety margin fits." if share else
+                           "Separate models for speech recognition." if speech else
+                           "Using one model while space is uncertain or reserved.")
+        return self.managed and (speech or self.effective == "saving" or bool(self.group))
+
+    def free_audio(self, force=False):
+        if self.speech:
+            self.speech.unload()
+        if force or self.mode != "performance":
+            self.engine.unload()
+        else:
+            self.engine.release()
+
     def release_group(self, owner):
         with self.lock:
-            if self.active:
+            if self.active or self.upload.locked():
                 raise Problem(409, "busy")
             if not self.group:
                 if self.standby and self.standby.state == "Recovery needed":
@@ -84,15 +142,13 @@ class Tasks:
         # Reserve the slot while still under lock, then release it for HTTP polling.
         task = Task("", "GPU recovery", True, operation="restore", state="restoring")
         self.active = task
-        self.update(task, "Releasing speech model and restoring PolyStrata")
+        self.update(task, "Releasing audio and restoring PolyStrata")
         return task
 
     def restore(self, task):
         failed = False
         try:
-            if self.speech:
-                self.speech.unload()
-            self.engine.release()
+            self.free_audio()
             self.standby.release()
         except Exception:
             failed = True
@@ -107,7 +163,7 @@ class Tasks:
             self.group = ""
             self.release_retry = 0
             task.state = "finished"
-            self.update(task, "Speech model released")
+            self.update(task, "Audio released")
 
     def restore_idle(self, task):
         try:
@@ -176,6 +232,8 @@ class Tasks:
                 return existing
             if self.active or (self.group and self.group != group):
                 raise Problem(503 if legacy else 409, "busy")
+            if self.standby and self.standby.state == "Recovery needed":
+                raise Problem(503, "restore_pending")
             if self.engine.error:
                 raise Problem(503, self.engine.error)
             task = Task(key, label, legacy, digest, operation, group=group)
@@ -194,7 +252,7 @@ class Tasks:
                 state, error, result = "cancelled", None, None
             task.state, task.error, task.result = state, error, result
             task.finished = time.monotonic()
-            if task.operation == "transcribe":
+            if task.operation == "transcribe" or self.group:
                 self.last_speech = task.finished if state == "finished" else 0
             self.update(task, error or state.capitalize())
             self.active = None
@@ -219,27 +277,40 @@ class Tasks:
                 heartbeat()
 
         state, error, result = "failed", None, None
-        managed = False
+        managed = bool(self.group)
         try:
             if not options and self.speech and self.speech.model is not None:
                 self.speech.unload()
                 self.engine.release()
             samples = self.engine.decode(data[offset:])
             del data
+            if task.state == "cancelling":
+                raise Cancelled()
+            managed = self.choose(bool(options))
+            if options and self.mode != "performance" and self.engine.model is not None:
+                self.update(task, "Releasing voice model")
+                self.engine.unload()
+            if managed:
+                if self.group:
+                    self.standby.check(force=True)
+                else:
+                    self.update(task, "Checking PolyStrata and freeing GPU memory")
+                    self.standby.reserve()
+                if task.state == "cancelling":
+                    raise Cancelled()
+            self.engine.begin_stage(self.speech if options else None)
+            if task.state == "cancelling":
+                raise Cancelled()
             if options:
-                if self.standby:
-                    managed = True
-                    if self.group:
-                        self.standby.check(force=True)
-                    else:
-                        self.update(task, "Checking PolyStrata and freeing GPU memory")
-                        self.standby.reserve()
-                    if task.state == "cancelling":
-                        raise Cancelled()
                 turns = self.speech.run(samples, options, hook)
             else:
+                if self.engine.model is None:
+                    self.update(task, "Loading voice model")
+                    self.engine.load()
                 hook("segmentation")
                 turns = self.engine.run(samples, hook)
+            if managed:
+                self.standby.check(force=True)
             result = json.dumps(turns, allow_nan=False).encode()
             if len(turns) > 50000 or len(result) > 4_990_000:
                 result, error = None, "result_too_large"
@@ -254,25 +325,31 @@ class Tasks:
         except (Cancelled, ConnectionError, TimeoutError):
             state = "cancelled"
         except Exception as exc:
+            if self.mode == "automatic" and not options:
+                self.engine.voice_peak = 0
             error = ("insufficient_memory" if isinstance(exc, MemoryError)
                      or type(exc).__name__ == "OutOfMemoryError" else "analysis_failed")
         finally:
             try:
-                if managed and task.group and state == "finished" and task.state != "cancelling":
+                hold = managed and task.group and state == "finished" and task.state != "cancelling"
+                if hold:
                     self.group = task.group
-                    managed = False
-                if managed:
-                    self.update(task, "Releasing speech model and restoring PolyStrata")
-                    self.speech.unload()
-                self.engine.release()
-                if managed:
+                    self.engine.release()
+                elif managed:
+                    self.update(task, "Releasing audio and restoring PolyStrata")
+                    self.free_audio()
                     self.standby.release()
                     self.group = ""
+                elif self.mode in ("saving", "external") or error == "insufficient_memory" or (
+                        self.mode == "automatic" and (options or self.effective == "saving")):
+                    self.free_audio(force=True)
+                else:
+                    self.engine.release()
             except Exception:
                 if managed:
                     self.standby.state = "Recovery needed"
                     log.error("PolyStrata recovery pending. Check the profile and retry.")
-                    error = "restore_pending"
+                    state, error, result = "failed", "restore_pending", None
                 else:
                     state, error, result = "failed", "analysis_failed", None
             finally:

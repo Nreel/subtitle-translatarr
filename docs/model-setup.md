@@ -71,6 +71,12 @@ exact value from step 1.
 .\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr -PolyStrataModel gemma-4-26b-a4b-qat-ud-q4_k_xl -PolyStrataPort 8780
 ~~~
 
+To guarantee one model at a time on a shared GPU, append `-MemoryMode saving`.
+To use the dashboard instead, omit that argument and choose **Settings →
+Model memory** while idle. For voices alone omit `-AsrModel` and its path.
+See [memory modes, defaults and recovery](../inference-server/README.md#model-memory).
+Use the matching companion build. Older versions keep voices resident.
+
 For dedicated devices or other translation servers omit both PolyStrata
 arguments. See [other launch modes](../inference-server/README.md#choose-one-launch-command).
 The supplied containers leave external models alone. Switching uses the
