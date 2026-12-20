@@ -1,7 +1,7 @@
 'use strict';
 
-const { addressIssue, validAddressEdit } = require('./russian-address');
-const { agreementIssue } = require('./russian-agreement');
+const { addressIssue, validAddressEdit, groupOrQuote, recentAddress } = require('./russian-address');
+const { agreementIssue, confirmedPastAction } = require('./russian-agreement');
 const { speakerHints, speakerKey } = require('./speakers');
 
 const fs = require('node:fs');
@@ -27,12 +27,95 @@ const { normalizeDetectedLanguage } = require('./language-check');
 const { trackLabel, isBackendUnavailableError } = require('./util');
 const subtitle = require('./subtitle');
 
+// Reuse a short translated phrase or suggest an established Russian register.
+// Never carry listener identities or address rules over a scene boundary.
+function sceneContinuity(units, subtitle, gapSeconds) {
+  const repeats = new Map();
+  const sceneStart = [];
+  const recent = new Map();
+  for (const scene of groupIntoScenes(units, subtitle, gapSeconds)) {
+    const questions = new Map();
+    for (const i of scene) {
+      sceneStart[i] = scene[0];
+      const { text, eventIndex } = units[i];
+      const source = text.trim();
+      const key = source.replace(/^(?:um+|uh+|well|oh|so)[,….\s]+/iu, '')
+        .replace(/[?!.…,]+$/u, '').trim().toLowerCase();
+      const previous = questions.get(key);
+      if (previous != null && i - previous <= 16) repeats.set(i, previous);
+      // Personal questions can reverse speaker/listener on repetition.
+      if (subtitle.events[eventIndex].lines.length === 1 && source.length <= 60 &&
+          /^[\p{L}-]+(?: [\p{L}-]+){1,3}\?$/u.test(source) &&
+          !/\b(?:I|you|he|she|we|they|my|your|our|his|her|their|who|what|how|why|where|when|can|do|are|did|is)\b/iu.test(source)) {
+        questions.set(source.slice(0, -1).toLowerCase(), i);
+      }
+    }
+  }
+  const wanted = new Set(repeats.values());
+  const translations = new Map();
+  return {
+    hints(start, hints) {
+      return hints.map((hint, offset) => {
+        const previousWording = translations.get(repeats.get(start + offset));
+        return previousWording ? { ...hint, previousWording } : hint;
+      });
+    },
+    address(batch, hints, mapping) {
+      const { startIndex: start, endIndexExclusive: end } = batch;
+      if (sceneStart[start] !== sceneStart[end - 1] ||
+          hints.some(h => h.addressForm || h.speaker || h.label || h.to) ||
+          !batch.units.some(u => /\b(?:you|your|yours|yourself)\b/iu.test(u.text))) return null;
+      const cues = new Map();
+      for (let i = Math.max(sceneStart[start], start - 12); i < end; i++) {
+        const unit = units[i];
+        if (mapping[i]?.addressException || groupOrQuote(unit.text)) return null;
+        if (i >= start || !recent.has(i)) continue;
+        cues.set(unit.eventIndex, ((cues.get(unit.eventIndex) || '') + ' ' + recent.get(i)).trim());
+      }
+      return recentAddress(cues.values());
+    },
+    remember(start, texts) {
+      texts.forEach((text, offset) => {
+        const i = start + offset;
+        recent.set(i, text);
+        recent.delete(i - 12);
+        if (!wanted.has(i)) return;
+        const translation = text.trim().replace(/[?!.…]+$/u, '');
+        if (translation.length <= 80 && /^[\p{L}-]+(?: [\p{L}-]+){0,4}$/u.test(translation)) {
+          translations.set(i, { source: units[i].text.trim().slice(0, -1), translation });
+        }
+      });
+    },
+  };
+}
+
+// Repair boundaries without changing subtitle timing, numbering, or request
+// count. A lone final line otherwise loses even Window mode's model history.
+function balanceDialogue(chunks, events, maxBytes, maxLines) {
+  for (let i = chunks.length - 1; i > 0; i--) {
+    const left = chunks[i - 1], right = chunks[i];
+    const last = left.at(-1).unit, next = right[0].unit;
+    if (last.eventIndex === next.eventIndex || right.length >= maxLines) continue;
+    const gap = events[next.eventIndex].start - events[last.eventIndex].end;
+    if (!(gap >= 0 && gap <= 3_000_000)) continue;
+    const continuation = gap <= 1_000_000 && last.speaker === next.speaker
+      && !/[.!?…]$/u.test(last.text.trim()) && /^\p{Ll}/u.test(next.text.trim());
+    if (!continuation && (right.length !== 1 || i !== chunks.length - 1)) continue;
+    const start = left.length - last.lineIndex - 1;
+    if (start < 2 || right.length + left.length - start > maxLines) continue;
+    const candidate = [...left.slice(start), ...right];
+    if (candidate.reduce((n, row) => n + Buffer.byteLength(JSON.stringify(row.text)) + 1, 0) > maxBytes) continue;
+    chunks[i] = candidate;
+    left.length = start;
+  }
+}
+
 /**
  * Build the batch list with global unit ranges.
  * Scene gaps split batches only when continuity history needs a reset at scene
  * boundaries; otherwise lines pack continuously to avoid tiny per-scene requests.
  */
-function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds = null, evidence = null) {
+function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds = null) {
   const scenes = sceneGapSeconds == null
     ? [units.map((_, index) => index)]
     : groupIntoScenes(units, loadedSubtitle, sceneGapSeconds);
@@ -47,8 +130,10 @@ function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds
       .filter((index) => Number.isInteger(index) && index >= 0 && index < units.length)
       .map((index) => ({ unit: units[index], index, text: units[index].text }));
     if (keyed.length === 0) continue;
-    const speechCue = ({ unit }) => evidence?.[unit.eventIndex] ? unit.eventIndex : null;
-    for (const chunk of chunkUnits(keyed, maxBytes, maxLines, evidence ? speechCue : null)) {
+    // A display break is not a sentence boundary, even without audio.
+    const chunks = chunkUnits(keyed, maxBytes, maxLines, entry => entry.unit.eventIndex);
+    balanceDialogue(chunks, loadedSubtitle.events, maxBytes, maxLines);
+    for (const chunk of chunks) {
       batches.push({
         units: chunk.map((entry) => entry.unit),
         startIndex: chunk[0].index,
@@ -354,7 +439,6 @@ async function runTranslation(options) {
       batchBytes ?? 96_000,
       batchLines ?? Infinity,
       splitScenes ? (window.sceneGapSeconds ?? 3) : null,
-      evidence,
     );
     const totalChars = loaded.chars;
     let translatedChars = 0;
@@ -387,6 +471,8 @@ async function runTranslation(options) {
       ? 1
       : (Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1);
 
+    const continuity = !contextDisabled && batchLimit === 1 && sourceLang === 'EN'
+      ? sceneContinuity(units, loaded.subtitle, window.sceneGapSeconds ?? 3) : null;
     let texts;
     try {
       emit({ type: 'state', state: 'translating' });
@@ -413,10 +499,18 @@ async function runTranslation(options) {
             }
             historySceneIndex = batch.sceneIndex;
           }
+          const batchHints = lineHints.slice(batch.startIndex, batch.endIndexExclusive);
+          const register = russian && !profile.addressRules.length
+            && continuity?.address(batch, batchHints, mapping);
+          if (register) {
+            const note = 'Recent dialogue consistently used ' + register +
+              '. Maintain that form of address if this exchange continues. Current speaker and relationship rules take priority.';
+            batchContext = batchContext ? batchContext + '\n' + note : note;
+          }
           const request = {
             texts: sourceTexts,
             ...(!contextDisabled ? { cast } : {}),
-            ...(!contextDisabled || evidence ? { hints: lineHints.slice(batch.startIndex, batch.endIndexExclusive) } : {}),
+            ...(!contextDisabled || evidence ? { hints: continuity?.hints(batch.startIndex, batchHints) ?? batchHints } : {}),
             targetLang,
             sourceLang,
             context: batchContext,
@@ -524,6 +618,13 @@ async function runTranslation(options) {
               });
               report('started', 'Checking Russian gender agreement on line ' + line);
               const { expected, ...genderCorrection } = issue;
+              const unit = batch.units[index];
+              if (sourceLang === 'EN' && confirmedPastAction(issue, unit, loaded.subtitle.events[unit.eventIndex], hint, cast[hint.speaker])
+                  && !validateGlossary(profile, [sourceTexts[index]], [expected]).length) {
+                response.texts[index] = expected;
+                report('done', 'Corrected first-person agreement for ' + hint.speakerName + ' on line ' + line);
+                continue;
+              }
               const addressed = /^\s*[-—–]?\s*ты\s+/iu.test(issue.draft);
               const person = addressed ? cast[hint.to]?.source : hint.speakerName;
               genderCorrection.subject = addressed ? 'listener' : 'speaker';
@@ -559,6 +660,7 @@ async function runTranslation(options) {
             }
           }
 
+          continuity?.remember(batch.startIndex, response.texts);
           // Progress is measured against the same character count as totalChars,
           // not the engine's billed amount (which can differ from source length).
           translatedChars += batch.units.reduce((sum, unit) => sum + subtitle.countChars(unit.text), 0);

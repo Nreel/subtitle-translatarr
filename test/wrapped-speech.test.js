@@ -65,7 +65,7 @@ test('a wrapped cue moves intact to the next batch with one transcript and separ
   assert.equal(JSON.stringify(requests).split('行こう').length, 2);
   assert.doesNotMatch(JSON.stringify(requests), /speechCue|cuePart/);
   assert.deepEqual(active.map(rows => rows.map(r => r.line)), [[1], [2, 3], [4, 5]]);
-  assert.deepEqual((await translate(t, { speech: false })).requests.map(r => r.lines.length), [2, 2, 1]);
+  assert.deepEqual((await translate(t, { speech: false })).requests.map(r => r.lines.length), [1, 2, 2]);
 });
 
 test('split fragments and conflicting voices fall back to subtitles', async t => {

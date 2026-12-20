@@ -7,6 +7,38 @@ function speakerKey(trackId, units, characters, events = []) {
   return createHash('sha256').update(JSON.stringify([trackId, units, characters, events.map(({ start, end }) => [start, end])])).digest('hex');
 }
 
+// Recover only explicit vocatives with a saved directional rule. A mention
+// elsewhere in the text, a voice match or rank alone cannot identify a listener.
+function directListeners(units, mapped, names, cast, rules) {
+  const listeners = new Map();
+  if (!rules.length) return listeners;
+  for (let first = 0, end; first < units.length; first = end) {
+    end = first + 1;
+    const unit = units[first];
+    if (Number.isInteger(unit.eventIndex)) {
+      while (end < units.length && units[end].eventIndex === unit.eventIndex) end++;
+    }
+    const speaker = names.get(unit.speaker?.trim().toLowerCase());
+    if (!speaker || !unit.text?.includes(',')) continue;
+    const parts = units.slice(first, end);
+    const text = parts.map(p => p.text).join(' ').trim();
+    const match = /^([^,]{1,80}),\s+(?:(?:have|can|could|will|would|are|were|do|did|should|must|may|won't|don't|can't|how are|what do|why did)\s+)?you\b/iu.exec(text);
+    if (!match || groupOrQuote(text) || /\byou\s+(?:and|as a group|three|four|two|lot|guys|people|all|both|yourselves)\b/iu.test(text)) continue;
+    const to = names.get(match[1].trim().toLowerCase());
+    if (!to || to === speaker || !rules.some(rule =>
+      rule.speaker === cast[speaker].source && rule.listener === cast[to].source)) continue;
+    if (parts.some((part, i) => {
+      const guess = mapped[first + i];
+      return part.speaker !== unit.speaker || /^\s*[-—–]/u.test(part.text) || guess?.addressException
+        || (guess?.to && guess.to !== to) || (guess?.speaker && guess.speaker !== speaker);
+    })) continue;
+    parts.forEach((part, i) => {
+      if (/\b(?:you|your|yourself|yours)\b/iu.test(part.text)) listeners.set(first + i, to);
+    });
+  }
+  return listeners;
+}
+
 function speakerHints(units, characters, mapped = {}, addressRules = []) {
   const names = new Map();
   const cast = {};
@@ -21,6 +53,7 @@ function speakerHints(units, characters, mapped = {}, addressRules = []) {
       else if (names.get(key) !== id) names.set(key, null);
     }
   });
+  const explicit = directListeners(units, mapped, names, cast, addressRules);
   const hints = units.map((unit, index) => {
     const label = unit.speaker?.trim();
     const match = names.get(label?.toLowerCase());
@@ -33,6 +66,7 @@ function speakerHints(units, characters, mapped = {}, addressRules = []) {
       const id = guess?.[field];
       if (!hint[field] && typeof id === 'string' && Object.hasOwn(cast, id)) hint[field] = id;
     }
+    if (!hint.to && explicit.has(index)) hint.to = explicit.get(index);
     if (hint.to === hint.speaker) delete hint.to;
     const speaker = cast[hint.speaker];
     if (speaker?.gender) {
@@ -41,6 +75,9 @@ function speakerHints(units, characters, mapped = {}, addressRules = []) {
     }
     const listener = cast[hint.to];
     if (listener?.gender) hint.listenerGender = listener.gender;
+    if (listener?.source && /\b(?:you|your|yours|yourself)\b/iu.test(unit.text)) {
+      hint.listenerName = listener.source;
+    }
     if (speaker && listener && !guess?.addressException && !groupOrQuote(unit.text)) {
       const rule = addressRules.find((row) => row.speaker === speaker.source && row.listener === listener.source);
       if (rule) {

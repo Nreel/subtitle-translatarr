@@ -144,3 +144,45 @@ test('audio badge and retry timer require audio identification and reflect the s
   overview.audioHealthCheck.configured = false;
   assert.equal(audioStatus(overview).label, 'Audio setup needed');
 });
+
+test('automatic Russian verb inflection needs explicit speaker and direct first person', () => {
+  const { agreementIssue, confirmedPastAction } = require('../src/core/russian-agreement');
+  const check = (text, draft, speaker = 'Lee', lineIndex = 0, hint = {}) =>
+    confirmedPastAction(agreementIssue(draft, 'male', 'male'),
+      { text, speaker, lineIndex }, { lines: [text] }, hint, { source: 'Lee' });
+  assert.equal(check('I did hear the stories,', 'Я слышала рассказы,'), true);
+  assert.equal(check('I heard it.', 'Я слышала.', ''), false);
+  assert.equal(check('I heard it.', 'Я слышала.', 'Lee', 0, { label: 'Lee' }), false);
+  assert.equal(check('I heard it.', 'Я слышала.', 'Other'), false);
+  assert.equal(check('I heard it.', 'Я слышала.', 'Lee', 1), false);
+  assert.equal(check('She heard it.', 'Я слышала.'), false);
+  assert.equal(check('I heard it.', 'Ты слышала.'), false);
+  assert.equal(check('I said "yes".', 'Я сказала да.'), false);
+  assert.equal(check('I was ready.', 'Я была готова.'), false);
+});
+
+test('a named direct question recovers a missing listener only with a matching saved rule', () => {
+  const cast = [{ source: 'Jin', gender: 'male' }, { source: 'Aya', gender: 'female' }, { source: 'Ren' }];
+  const rules = [{ speaker: 'Jin', listener: 'Aya', form: 'ты' }, { speaker: 'Aya', listener: 'Jin', form: 'вы' }];
+  const make = (text, speaker = 'Jin') => ({ text, eventIndex: 2, speaker });
+  const hints = (parts, mapped = {}, people = cast) => speakerHints(parts, people, mapped, rules).hints;
+  const question = make('Aya, have you ever been');
+  const [a, b] = hints([question, make('to the sea?')]);
+  assert.equal(a.to, 'C2');
+  assert.equal(a.listenerGender, 'female');
+  const noRule = speakerHints([make('Are you sure?')], cast, { 0: { to: 'C2' } }).hints[0];
+  assert.equal(noRule.listenerName, 'Aya');
+  assert.equal(noRule.addressForm, undefined);
+  assert.equal(a.addressForm, 'ты');
+  assert.equal(b.to, undefined);
+  assert.equal(hints([make('Jin,', 'Aya'), make('are you sure?', 'Aya')])[1].addressForm, 'вы');
+  for (const line of ['Aya, are you both ready?', 'Aya, you and Ren should go.', 'I asked Aya, have you seen her?',
+    'Aya, did you say “yes”?', 'Ren, did you agree?', 'Aya, they said you should go.']) {
+    assert.equal(hints([make(line)])[0].to, undefined);
+  }
+  assert.equal(hints([question, make('ready?', 'Ren')])[0].to, undefined);
+  assert.equal(hints([question], { 0: { addressException: 'register' } })[0].to, undefined);
+  assert.equal(hints([question], { 0: { to: 'C3' } })[0].to, 'C3');
+  assert.equal(hints([question], {}, [...cast, { source: 'Aya' }])[0].to, undefined);
+  assert.equal(hints([make('Aya, are you sure?', '')], { 0: { speaker: 'C1' } })[0].to, undefined);
+});

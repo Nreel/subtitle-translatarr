@@ -121,3 +121,59 @@ and timings. The verb, causal connector and final comparison did not restart
 at the three reported wraps. The same ambiguous term changed sense across
 batches. Review continuity and ASR errors separately from line wrapping.
 See the [handoff](implementation-plan.md) for runtime and recovery checks.
+
+## Dialogue checks across titles
+
+These are qualitative spot checks on local Gemma. Timings identify the
+English clips, not universal episode timestamps. Existing Russian tracks
+were for human comparison only. Some were sidecars of unknown provenance.
+Use context from the corresponding season when available. No new character
+details, reference translations or rules were supplied. The four additional
+titles used subtitles alone with no explicit speaker labels. Each clip used
+12 cues, eight lines per batch and temperature zero. Both System and Window
+were tried during development. The last comparison used System.
+
+| Scene | Finding |
+| --- | --- |
+| Andor S02E01, 37:00 | A formal exchange switched to informal at a request boundary. Keeping cues intact moved the error. The recent form reminder kept formal address through the last request. |
+| Erased S01E01, 12:34 | A change of addressee at a dinner invitation still confused formality. An earlier hospital clip also had uncertain gender. More identities are needed. |
+| Fate/Zero S01E04, 14:06 | The duel included gender reversals. The saved season cast did not include Saber or Lancer. Do not assign the closest cast entry to fill that gap. |
+| Violet Evergarden S01E01, 17:28 | A relative clause in a new timed cue had the wrong grammatical gender. Moving the preceding cue corrected agreement. A reminder helped preserve informal address. The reference itself varied. |
+
+The Apothecary Diaries S03E11 line 113 has an explicit male speaker and
+first-person English. A controlled regression test injects the wrong
+Russian past verb because live replays did not always reproduce that error.
+A separate risk appeared on the following line. The transcript omits the
+subject and the previous thought concerns a third person. Even a known
+listener ID did not always prevent a perspective change. Listener names and
+a prompt reminder help convey the distinction. Results varied on repeated
+runs. S03E12 repeated-term checks compared the same mapping with and without
+the reminder. Consistency improved in some runs, with no guarantee that the
+first term captured the intended romantic subtext.
+
+These tests do not establish an overall accuracy rate. Do not infer speaker
+identity, gender or a relationship from formality alone. Check titles with
+missing cast members and new scenes before broadening automatic corrections.
+
+## Plain dialogue versus numbered lines
+
+Short S03E11 and S03E12 trials used English subtitles only, the same
+Gemma profile at temperature zero, the season brief and one speaker map per
+trial. Compared the normal eight-line System batches, one JSON request
+with one entry per timed cue, whole cues in plain text with speaker labels,
+and one continuous paragraph. Joined the printed lines of each cue before
+the last three trials. Plain text used a simpler instruction. Both the
+batch size and prompt changed, so these are exploratory comparisons.
+
+* S03E11 had 18 printed lines across 13 cues. Plain labelled dialogue
+  returned 13 lines, addressed the right person in the interrupted response
+  and phrased the dance invitation naturally. Whole-cue JSON kept all 13
+  but added a third-person reference and sounded awkward in the invitation.
+* S03E12 had 21 lines across 15 cues. Whole-cue JSON kept 15 entries.
+  The plain variants were smoother in places but still had stiff phrasing,
+  missed nuances and introduced dialogue dashes on internal thoughts.
+  The single paragraph lost turn boundaries in both scenes.
+* Keep the current default. Next compare whole cues and display fragments
+  at the same batch size with identical cast hints. Keep stable cue IDs,
+  separate speakers and timing. Validate returned line counts and styling
+  before considering any reflow. Include unlabelled and overlapping turns.

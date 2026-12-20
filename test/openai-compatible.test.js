@@ -1437,3 +1437,25 @@ test('gender retry sends inline speaker and listener gender with zero temperatur
     assert.match(request.system, /first-person singular/);
   } finally { await mock.close(); }
 });
+
+test('repeated phrase guidance is local to the actual request and respects disabled context', async () => {
+  const { OpenAIClient } = require('../src/core/openai');
+  for (const contextMode of ['none', 'system', 'window']) {
+    const client = new OpenAIClient({ baseUrl: 'http://localhost', model: 'test', contextMode });
+    const requests = [];
+    client.chat = async messages => {
+      requests.push(JSON.parse(messages.at(-1).content));
+      if (requests.length === 1) throw Object.assign(new Error('overflow'), { contextOverflow: true });
+      return { content: '{"1":"Здесь.","2":"Там."}' };
+    };
+    const hint = { previousWording: { source: 'Secret passage', translation: 'Тайный ход' } };
+    await client.translate({ texts: ['Where?', 'There.', 'Secret passage?', 'Yes.'],
+      targetLang: 'RU', hints: [{}, {}, hint, {}] });
+    assert.equal(requests[1].repeatedTerms, undefined);
+    if (contextMode === 'none') assert.doesNotMatch(JSON.stringify(requests), /Тайный ход/);
+    else {
+      assert.equal(requests[0].repeatedTerms[0].n, 3);
+      assert.deepEqual(requests[2].repeatedTerms, [{ n: 1, source: 'Secret passage', target: 'Тайный ход' }]);
+    }
+  }
+});

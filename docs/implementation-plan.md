@@ -1,6 +1,38 @@
 # Audio translation implementation and handoff
 
-## Resume here — wrapped subtitle validation
+## Resume here — dialogue quality after a88d84b
+
+Work without subagents. Read [the broader tests](scene-evaluation.md#dialogue-checks-across-titles)
+and [plain dialogue trial](scene-evaluation.md#plain-dialogue-versus-numbered-lines).
+The new translation work is local. No Ubuntu deployment, push or release.
+The Inference Server icon is committed separately in 68c4f69. Backed up the
+installed index and server files, updated just the icon and its route on
+Windows and restarted the idle service. Verified SVG delivery and a request
+from headless Chrome. The installed task scheduler still predates 4d395a2.
+
+* English to Russian now has a narrow direct past-verb check for labelled
+  speakers, conservative named listener recovery with saved rules, inline
+  listener name hints, scene-local repeated terms and a recent address
+  reminder for anonymous exchanges. Text-only batches now keep cues together
+  and can move a cue at a continuation or a lone final line. See the
+  [pipeline](translation-pipeline.md#dialogue-boundaries-and-forms-of-address).
+* Isolated full episodes via the translation pipeline on Ubuntu, cached
+  speech and saved System settings (temperature 1, reasoning off), no voice
+  clustering in these trials. S03E11 returned 354 units and S03E12 370
+  with no pipeline warnings. The first full S03E11 pass changed second
+  person to third after correctly using masculine agreement. Subsequent
+  prompt, listener name, batching and register edits were tested on clips,
+  not full episodes. Last focused runs returned 18/18 and 21/21 lines,
+  masculine first person, second person in the interrupted response and
+  both saved directions of address. S03E12 still overstated dislike and
+  had redundant wording. Do not treat lack of warnings as quality proof.
+* 563 Node and 21 Python tests passed. Verified the 20-entry companion ZIP
+  against source. Scratch copies only. No library or persisted settings
+  changes. Additional short tests on Andor, Erased, Violet Evergarden and
+  Fate/Zero exposed coverage gaps. Check cast completeness and test a
+  reversible whole-cue translation experiment next. Keep production defaults.
+
+## Wrapped subtitle validation
 
 Work without subagents. The last pushed checkpoint was 4f4519f. Recovery
 work is in local commit 4d395a2. This trial used a private Ubuntu process

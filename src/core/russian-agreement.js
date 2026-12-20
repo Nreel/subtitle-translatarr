@@ -53,4 +53,19 @@ function agreementIssue(text, gender, listenerGender) {
     expected: text.slice(0, offset) + replacement + text.slice(offset + word.length) };
 }
 
-module.exports = { agreementIssue };
+// A labelled first-person past action has a known subject on both sides.
+// Copulas and adjectives can require other edits ("была готова"), so leave
+// those, inferred identities, quotes and second person to the normal check.
+function confirmedPastAction(issue, unit, event, hint, person) {
+  if (!person || !unit.speaker || unit.lineIndex !== 0 || hint.label) return false;
+  const label = unit.speaker.trim().toLowerCase();
+  if (![person.source, person.target].some(name => name?.trim().toLowerCase() === label)) return false;
+  if (/[‘’]([^‘’]+)[‘’]/u.test(event.lines.join(' ')) || /(?:^|\s)'[^']+'/.test(event.lines.join(' '))) return false;
+  if (!/^I(?:\s|['’](?:ve|d)\b)/iu.test(unit.text.trim()) ||
+      !/^я\s/iu.test(issue.draft.trim()) ||
+      /[«»"„“”「」『』]|(?:^|\n)\s*[-–—]/u.test(event.lines.join('\n'))) return false;
+  return /^(?:хотел|смог|мог|знал|сказал|сделал|думал|видел|слышал|понял|решил|забыл|устал)а?$/iu.test(issue.replace)
+    || /^(?:пришёл|пришел|пришла|ушёл|ушел|ушла|волновался|волновалась|боялся|боялась|ошибся|ошиблась)$/iu.test(issue.replace);
+}
+
+module.exports = { agreementIssue, confirmedPastAction };

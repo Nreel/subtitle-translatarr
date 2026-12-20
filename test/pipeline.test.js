@@ -1314,3 +1314,112 @@ test('Russian address rules survive batch boundaries, reject rewrites and respec
     assert.equal(result.warnings.length, mode === 'rewrite' ? 1 : 0);
   }
 });
+
+test('labelled English first-person past actions correct only the Russian verb before history', async t => {
+  for (const [gender, draft, expected] of [
+    ['male', 'Я слышала рассказы,', 'Я слышал рассказы,'],
+    ['female', 'Я уже слышал рассказы,', 'Я уже слышала рассказы,'],
+  ]) {
+    const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'I heard the stories,\nbut I had doubts.'));
+    t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+    const loaded = await ctx.scan.loadTrack(ctx.track);
+    loaded.subtitle.events[0].speaker = 'Kai';
+    const requests = [], events = [];
+    const client = {
+      sequential: true, contextMode: 'window',
+      async translate(req) {
+        requests.push(req);
+        return { texts: [requests.length === 1 ? draft : 'но были сомнения.'] };
+      },
+    };
+    const result = await runTranslation({
+      jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'RU', batchLines: 1,
+      contextProfile: { characters: [{ source: 'Kai', gender }] },
+      outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client, tools, emit: e => events.push(e),
+    });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].history[0].target, expected);
+    assert.ok(events.some(e => e.type === 'agreement:done'));
+    assert.equal(events.find(e => e.type === 'lines:done').results[0].target, expected);
+    assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(expected));
+  }
+});
+
+test('short recurring terms use only matching recent translations inside a scene', async t => {
+  for (const mode of ['system', 'window', 'none']) {
+    const lines = ['Secret passage?', 'A tunnel.', 'Um, secret passage...', 'Are you ready?', 'Are you ready?',
+      'Secret passages?', 'Secret passage?'];
+    const ctx = makeSyntheticTrack(lines.map((line, i) => {
+      const second = i === 6 ? 30 : i;
+      const stamp = n => String(n).padStart(2, '0');
+      return (i + 1) + '\n00:00:' + stamp(second) + ',000 --> 00:00:' + stamp(second + 1) + ',000\n' + line;
+    }).join('\n\n'));
+    t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+    const requests = [];
+    const client = {
+      sequential: true, contextMode: mode,
+      async translate(req) {
+        requests.push(req);
+        return { texts: req.texts.map(text => text === 'Secret passage?' ? 'Тайный ход?' : 'Ответ.') };
+      },
+    };
+    const result = await runTranslation({
+      jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'RU', batchLines: 2,
+      outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client, tools,
+    });
+    assert.deepEqual(result.errors, []);
+    const hints = requests.flatMap(req => req.texts.map((_, i) => req.hints?.[i]?.previousWording));
+    assert.equal(hints.length, 7);
+    assert.deepEqual(hints.filter(Boolean), mode === 'none' ? [] : [{ source: 'Secret passage', translation: 'Тайный ход' }]);
+    if (mode !== 'none') assert.equal(hints[2].translation, 'Тайный ход');
+    if (mode === 'system') assert.ok(requests.every(r => !r.history));
+  }
+});
+
+test('an anonymous Russian exchange can carry register but never guesses from one cue or across scenes', async t => {
+  for (const mode of ['system', 'window', 'none', 'mixed', 'gap', 'quoted', 'group', 'labelled']) {
+    const source = ['This is for you.', 'Your turn.', mode === 'group' ? 'Are you both ready?' : 'Are you ready?', 'Good.'];
+    const script = source.map((text, i) => {
+      const sec = i + (mode === 'gap' && i >= 2 ? 5 : 0);
+      return (i + 1) + '\n00:00:0' + sec + ',000 --> 00:00:0' + (sec + 1) + ',000\n' + text;
+    }).join('\n\n');
+    const ctx = makeSyntheticTrack(script);
+    t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+    const { subtitle } = await ctx.scan.loadTrack(ctx.track);
+    if (mode === 'labelled') subtitle.events[2].speaker = 'Other';
+    const requests = [];
+    const client = {
+      contextMode: mode === 'none' || mode === 'window' ? mode : 'system', sequential: true,
+      async translate(req) {
+        requests.push(req);
+        return { texts: ['Это для вас.', mode === 'mixed' ? 'Твоя очередь.' : mode === 'quoted' ? '«Ваша очередь»' : 'Ваша очередь.'] };
+      },
+    };
+    const result = await runTranslation({
+      jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'RU', batchLines: 2,
+      outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client, tools,
+    });
+    assert.deepEqual(result.errors, []);
+    assert.equal(requests.length, 2);
+    assert.equal(/consistently used вы/.test(requests[1].context), ['system','window'].includes(mode), mode);
+  }
+});
+
+test('a lowercase continuation stays with its preceding cue within the line limit', async t => {
+  const ctx = makeSyntheticTrack(['Look.', 'There.', 'I see a flame', 'that burns.', 'Run.'].map((line, i) =>
+    (i+1) + '\n00:00:0' + i + ',000 --> 00:00:0' + (i+1) + ',000\n' + line).join('\n\n'));
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  const batches = [];
+  const client = { contextMode: 'system', sequential: true, async translate({ texts }) {
+    batches.push(texts);
+    return { texts };
+  } };
+  const result = await runTranslation({
+    jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'RU', batchLines: 3,
+    outputMode: 'sidecar', format: 'srt', scan: ctx.scan, client, tools,
+  });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(batches, [['Look.', 'There.'], ['I see a flame','that burns.', 'Run.']]);
+});

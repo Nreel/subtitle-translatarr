@@ -450,12 +450,23 @@ the retry resolves everything. Warnings are logged at job completion.
 
 When a character is recognized, each line can include `speakerName`,
 `speakerGender` and `listenerGender` alongside its IDs. Use the speaker for
-first-person agreement and the listener for direct address.
+first-person agreement and the listener for direct address. When a known listener is addressed directly
+in English, the hint can include their name even without a saved form of
+address. If Japanese speech omits a subject, the model is asked to keep
+the grammatical person in the subtitle.
 
 For Russian targets with context enabled, the pipeline checks common first-person
 forms after glossary retries, including “Я хочу побыть один/одна”. Explicit labels
 can trigger this check without the optional mapping pass. Unknown genders and quoted
-speech are skipped. One targeted retry requests only the flagged line at temperature
+speech are skipped. For a small set of first-person past verbs the app can
+apply just the inflection without another model call. This needs an English
+cue starting with “I”, a Russian draft starting with “Я”, a unique explicit
+speaker label matching the cast, and no glossary conflict. For example, a
+male speaker's “Я слышала” becomes “Я слышал”. Quoted or mixed turns,
+unknown speakers, inferred identities and second person cannot trigger
+this direct edit. The corrected text goes into the preview, history and file.
+
+For the remaining checks one targeted retry requests only the flagged line at temperature
 zero, with the original text, draft and requested inflection. Only the expected change
 is accepted, preserving punctuation and glossary terms. Unresolved lines keep the
 draft and produce a warning in Queue history. Backend outages follow normal requeue
@@ -564,9 +575,48 @@ subtitles**, off by default) adds a third queue job type, `verify` (language che
   modified; a correct sidecar is written alongside), the file is reprobed, and a fresh
   verification is scheduled.
 
+## Dialogue boundaries and forms of address
+
+The batcher keeps a timed cue together whenever it fits, with or without
+speech recognition. At a request boundary it can move a preceding cue
+alongside a nearby lowercase continuation or give a lone final line some
+context. This keeps the original numbering, timing and byte and line caps.
+A model context overflow can still split the request.
+
+For sequential English-to-Russian translation in System and Window modes,
+an anonymous exchange can get a short reminder of a consistent recent
+ты or вы. The worker checks up to 12 preceding lines in the same scene.
+Two distinct cues must agree. A conflict, recognized group, quote, marked
+exception, identified participant in the current batch, or saved address
+rules disable this suggestion. The reminder goes in the translation brief.
+It does not establish an identity or trigger mandatory address corrections.
+An unmarked speaker change can still make it wrong.
+
+## Repeated terms in dialogue
+
+In System and Window modes, the sequential translator can reuse a short
+English question as a terminology hint in a later batch. For example,
+“Secret passage?” followed by “Um, secret passage...” gives the second line
+the earlier translation of “secret passage”. This requires a standalone
+two-to-four-word question and a matching phrase within 16 lines of the same
+scene. The app skips common personal questions. Hints expire at scene gaps
+even when general history continues. No-context mode disables them.
+
+The JSON request lists these under `repeatedTerms`, with request-local
+`n`, `source` and `target`. The plain-text fallback uses `previousWording`.
+These suggestions may be declined or adapted for case. The saved glossary
+and directed address rules take priority. A consistent term can still
+be a poor translation, so use the season glossary for known terminology.
+
 ## Speaker and listener hints
 
 ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra model pass.
+When a listener is missing, an explicitly labelled speaker can activate a
+saved Russian address rule with a direct English opening like “Basen, have
+you ever…”. Both names must be unique in the cast. The check considers the
+whole timed cue and only annotates parts addressing the listener. Conflicting
+assignments, dialogue dashes, recognized group speech, quotations and
+register exceptions prevent this recovery. A passing mention is insufficient.
 With speaker identification enabled, the model reviews 24 lines at a time plus up to three
 neighboring lines on each side. It can only assign saved cast IDs. Missing evidence, duplicate
 line assignments and conflicts with recognized labels are discarded. Dialogue alone may

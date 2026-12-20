@@ -58,4 +58,20 @@ function validAddressEdit(issue, candidate) {
     (singular ? pairedInflection(after[i], word) : pairedInflection(word, after[i])));
 }
 
-module.exports = { groupOrQuote, addressIssue, validAddressEdit };
+// Advisory only. Two different cues must agree, and even a single conflicting
+// form or obvious group address cancels the suggestion.
+function recentAddress(cues) {
+  const counts = [0, 0];
+  for (const cue of cues) {
+    if (groupOrQuote(cue)) return null;
+    const tokens = words(cue);
+    sides.forEach((side, index) => {
+      if (tokens.some(word => side.has(word))) counts[index]++;
+    });
+  }
+  if (counts[0] >= 2 && !counts[1]) return 'ты';
+  if (counts[1] >= 2 && !counts[0]) return 'вы';
+  return null;
+}
+
+module.exports = { groupOrQuote, addressIssue, validAddressEdit, recentAddress };
