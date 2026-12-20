@@ -363,3 +363,121 @@ independently confirmed clean anchors, separate held-out episodes, a minimum
 score and margin over competing voices, rejection of ambiguous samples,
 deletion controls and an explicit false-match assessment. No embedding
 comparison or persistent voice store was implemented.
+
+## Specialist model comparison
+
+Tested the [subtitle E4B GGUF](https://huggingface.co/17slever17/translate-gemma-4-sub-e4b-GGUF/tree/10d94e65ab684c0a6d22f3417604b6a7999aff3d)
+against the existing 26B QAT profile on the same GPU. The
+[author's evaluation](https://huggingface.co/17slever17/translate-gemma-4-sub-e4b)
+includes smaller baselines, with no direct comparison to this 26B setup.
+Use the [private replay procedure](dialogue-benchmark.md#native-specialist-replay).
+This was a small manual diagnostic, not a blinded or statistically
+representative preference study.
+
+### Inputs and controls
+
+Checked the queue, inference activity, 200 retained jobs, 100 events and
+actual embedded stream metadata. Only embedded source dialogue was used.
+The regression file had earlier translated sidecars, excluded throughout.
+No retained translation jobs matched the three other files. Finite history
+cannot establish provenance by itself. No reference translations, prior
+application outputs or recognition transcripts went into either prompt.
+
+| Scene | Cues / units | Mapping and evidence |
+| --- | --- | --- |
+| A · S03E12 conversation | 15 / 21 | Cached voices on 13 cues. Both directions of address recovered. |
+| B · duel | 12 / 13 | Full 255-unit mapping. Of 12 annotated units, 9 correct pairs, 2 missing, 1 reversed this run. |
+| C · family visit, new excerpt | 5 / 6 | A parent and child exchange jokes. Last two turns reversed by the mapper. |
+| D · reunion, new excerpt | 6 / 6 | No assignments from the short clip. Tests agreement and a military rank. |
+
+Ran each scene twice per identity condition. Automatic maps were generated
+once by 26B and held fixed. The controls used manually assigned speakers
+and listeners from scene context, leaving uncertain opening lines unassigned
+and thoughts without listeners. These are human interpretations, not studio
+annotations. Only the duel used a full episode map. The other scenes used
+local windows. Repeats measure variation, not independent evidence.
+
+The app used system context, up to eight units, the saved brief and normal
+checks including isolated retries. E4B received complete cues, local name,
+gender and directional rules where available, neutral style and up to
+12 preceding source and self-translated cues. It had no full cast brief or
+future text. No saved glossary terms matched these extracts. Both used
+temperature zero. This compares practical workflows. The separate single
+cue control removes history, future text and the brief from both.
+
+### Observations
+
+* Both workflows passed the three regression checks in all four core runs
+  per model (self agreement and both directions of address). Both still
+  leaned toward the literal reading of the courtship discussion. The smaller
+  model sometimes intensified mild aversion into hatred. Name inflection
+  varied on the larger model. Neither resolved all nuance.
+* In every duel batch the larger model initially used the wrong listener
+  agreement on the victory line. The existing isolated retry repaired all
+  four drafts. E4B got that cue right immediately and used a valid neutral
+  construction on the later decision. Neutral wording is no evidence of
+  correct gender identification. E4B misspelled a combatant's name, rendered
+  a realization as a conclusion and sometimes made the armor comparison
+  unclear. The larger model's final comparison was cumbersome too.
+* In the family scene E4B chose a drinking vessel for a slang reference to
+  someone's face, lost the distinction between a sole and an additional
+  reason for visiting in some variants, and missed female listener agreement
+  twice even with checked identities. The 26B workflow retained the joke and
+  agreement despite the poor automatic map.
+* In the reunion, the smaller model rendered a rank as a medical occupation
+  or generic leader. The next cue identified the rank, which the batched
+  model could already see. The template's default thinking marker also
+  coincided with the wrong agreement and an untranslated name. Turning it
+  off fixed those two symptoms but left the rank error.
+* With thinking disabled, across eight focal agreement checks per condition
+  (A self, B exposure/victory/decision, C visit/travel/final reply, D injury),
+  26B final outputs had zero clear conflicts and E4B had two, in both
+  automatic and checked runs, repeated twice. Count only explicit conflicts.
+  No whole cues were dropped in the 152 cue outputs per core workflow.
+  One checked E4B variant lost a hesitation. Cue counts do not measure
+  missing qualifiers, mistranslations or overstatement.
+* Stronger rules explicitly linked second person to listener gender and
+  pinned two names in the duel and one in the reunion. One additional
+  four-scene pass per condition fixed both family conflicts with checked
+  identities, only one with automatic identities. It improved the duel
+  spelling. The rank and joke still failed. Repeated checked B–D trials
+  agreed. This was a combined intervention, not an isolated spelling test.
+* With no history, 11 checked cues repeated twice took 2.82 seconds on
+  E4B and 6.78 seconds on 26B in total, excluding model loading. Both
+  recognized the slang in isolation. E4B now gave two female listeners
+  masculine wording in both repeats (exposure and injury), and still missed
+  the rank. The larger model used polite neutral wording for injury.
+  Removing history globally trades one failure for another.
+
+### Resource measurements
+
+| Workflow | Automatic first / repeat | Checked first / repeat | Peak device use |
+| --- | --- | --- | --- |
+| PolyStrata 26B | 8.55 / 6.33 s | 7.26 / 6.26 s | 13,379 MiB |
+| E4B template default | 5.37 / 4.78 s | 4.86 / 4.76 s | 6,598 MiB |
+| E4B thinking off | 5.07 / 4.66 s | 4.79 / 4.70 s | 6,744 MiB |
+
+Times sum translation work over 38 cues, excluding speaker mapping. Each
+repeat immediately followed its scene. App timing includes pipeline and
+scratch output overhead over LAN, specialist timing sums loopback requests.
+Peak values are whole-device samples every 200 ms, including desktop use
+and mapping for the larger model. Standby was about 2,960 MiB. Model-only
+allocations cannot be inferred exactly. The larger profile reserves a much
+longer context and uses a draft model. E4B used 1,344 tokens with 43/43
+layers on GPU. The longest measured core prompt was 459 tokens.
+
+E4B process launch to healthy took 3.13–3.77 seconds. The first main cue
+took another 0.23–0.37 seconds. The larger model started resident. Reload
+from standby took 8.50–10.35 seconds across four restorations. These are
+warm filesystem measurements, not a reboot. The runtimes, cache states,
+output formats and context budgets differ. Do not extrapolate to full
+episodes, identical-engine throughput or concurrent operation.
+
+### Decision
+
+Keep 26B and its constrained retries. E4B offers a smaller standalone
+option for experiments. Its speed advantage on short clips does not repay
+switching for isolated corrections. Disagreement would flag correct outputs
+as well as real problems. The native task generates text and supplies no
+calibrated verdict. No automatic replacement, voting, verification stage
+or production integration is recommended from these results.

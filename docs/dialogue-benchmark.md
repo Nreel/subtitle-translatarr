@@ -284,3 +284,56 @@ backend.
 3. Keep low reasoning out of automatic retries until false assignments and
    timeouts are measured. A small targeted retry can still cite bad evidence.
    Review false positives alongside improvements before enabling it.
+
+## Native specialist replay
+
+For an isolated trial of [E4B Q4_K_XL](https://huggingface.co/17slever17/translate-gemma-4-sub-e4b-GGUF),
+use a separate directory outside the checkout. Download the model and card
+together. Check the SHA-256 against
+`0b3d302f371fefa42945371635cbb2355a74c1c8a5ecf80670b21ccf421027d9`.
+
+```sh
+hf download 17slever17/translate-gemma-4-sub-e4b-GGUF translate_gemma4_sub-E4B-Q4_K_XL.gguf README.md --revision 10d94e65ab684c0a6d22f3417604b6a7999aff3d --local-dir /private/e4b
+llama-server --host 127.0.0.1 --port 18783 -m /private/e4b/translate_gemma4_sub-E4B-Q4_K_XL.gguf -ngl all -np 1 -c 1344 --jinja --reasoning off --no-webui
+```
+
+Check the queue, other inference work, free memory and port before starting.
+Use an idle device. The runner does not manage other profiles. If switching,
+use supported standby with busy protection and guaranteed restoration.
+The tested llama.cpp build was 13467 (ef5421c58). Confirm the server reports
+E4B and the Gemma 4 tokenizer. Inspect a synthetic system/user pair with
+`/apply-template` and `/tokenize`. On this build omitting `--reasoning off`
+inserted a thinking marker. Keep those results separate.
+
+In another terminal, supply UTF-8 JSON on standard input to
+[the runner](../bench/specialist.js). Replace the two language placeholders
+with full names. Each inner array is one scene. Use a complete timed cue per
+entry, retaining the private cue ID mapping separately. Split at speaker
+changes. Include only supported rules for that cue. Example input shape
+
+```json
+{
+  "source": "<source language>",
+  "target": "<target language>",
+  "historySize": 12,
+  "scenes": [[
+    {"text": "Ready?", "rules": ["speaker name: Alex", "listener name: Sam"]},
+    {"text": "Almost.", "style": "neutral"}
+  ]]
+}
+```
+
+```sh
+node bench/specialist.js /private/e4b/README.md < /private/scenes.json
+```
+
+For PowerShell, pipe the raw UTF-8 input to the command instead of using
+input redirection. The runner reads the final instruction from the pinned
+card. It sends one request at a time and prints **private** JSON rows with
+source, translation, request milliseconds and token usage. It stops on
+truncation, empty text or leaked block labels. Inspect the actual text
+for omissions. Ensure prompts plus 256 output tokens fit the context.
+Use zero history for isolated trials. Run automatic and checked mappings
+separately, twice, resetting between scenes. Keep output outside Git.
+Stop the temporary server and verify the initial service state afterwards.
+See [measurements and limitations](scene-evaluation.md#specialist-model-comparison).

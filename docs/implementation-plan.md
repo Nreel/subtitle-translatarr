@@ -1,6 +1,58 @@
 # Audio translation implementation and handoff
 
-## Resume here — translation quality Phase 2 complete
+## Resume here — translation quality Phase 3 complete
+
+Based on 100a244. Work without subagents. Commit locally without coauthor
+trailers. No push, deployment, release, installed profile edits or queue
+changes. Keep preferences, actual dialogue, media paths, keys and generated
+outputs private. Read [results](scene-evaluation.md#specialist-model-comparison),
+[replay](dialogue-benchmark.md#native-specialist-replay), all previous
+checkpoints, translation pipeline, model setup, audio and inference notes.
+
+* Verified the GGUF revision and SHA-256. Separate 5,126,307,008-byte file
+  and matching card retained in the private translation models directory
+  under `phase3-e4b`. No model in Git. The installed PolyStrata native
+  engine rejected the file with missing `gemma4.expert_count`. Its
+  [documented Gemma profile](https://github.com/simplexai-labs/PolyStrata)
+  is a mixture of experts. Do not repurpose the larger profile, expert
+  pack, draft or tokenizer. Used a temporary loopback llama.cpp server.
+  Verified template roles, special tokens and GPU loading. The default
+  template added a thinking token, so repeated with reasoning disabled.
+* Checked history and embedded tracks again. Compared four scenes, including
+  two unseen windows, 38 cues, two identity conditions and two passes each.
+  Read the full evaluation for counts, methodological limits and omissions.
+  The duel map changed from seven to nine correct pairs out of twelve in a
+  fresh run. A single favourable map cannot validate mapping accuracy.
+  The app used system mode, so the configured history length did not add a
+  rolling window. The specialist used its own paired prior cues. No shared
+  generated translations. Matched isolated tests used no history.
+* Keep the current 26B workflow. The specialist saved roughly a quarter
+  of warm elapsed time and used much less device memory. Both passed the
+  three regression checks. The existing retry repaired a recurrent raw
+  duel error four times. The specialist still lost rank, idiom and listener
+  agreement. Making the listener rule explicit helped when identities were
+  right. The automatic reversal survived. A second pass without history
+  recovered an idiom but got two other listeners wrong. Reject global
+  history removal, blind voting, automatic replacement and verifier use.
+  No production changes. No training, adaptation or rollout.
+* 579 Node tests passed, zero skipped. Replayed the new offline helper on
+  the live specialist with both identity conditions. Temporary listener
+  closed, original model restored after all four standby cycles and verified
+  loaded and idle, Ubuntu queue empty. Installed app and companion unchanged.
+
+**Next, conditional Phase 4 only.** Research feasibility before deciding
+whether to train. First separate source ambiguity, mapping error and
+translation error. The clearest remaining candidates are recurring errors
+with correct identities that survive retries. Check on a larger held-out
+set across titles before accepting the cost of adaptation. Compare an
+explicit listener rule and approved terminology as cheaper controls.
+Investigate lawful data sources, human correction, split by series,
+leakage, hardware and memory budgets, base checkpoint and tokenizer,
+adapter support, merge and quantization, runtime compatibility, evaluation
+and rollback. Do not train, publish, deploy or replace any model without
+a separate decision. If evidence remains weak, recommend deferral.
+
+## Previous checkpoint — translation quality Phase 2 complete
 
 Based on b4fc1ee. Work without subagents. Stop after each phase, commit
 locally without coauthor trailers, update this handoff and provide a compact
