@@ -1,10 +1,42 @@
 # Audio translation implementation and handoff
 
-## Resume here — dialogue quality after a88d84b
+## Resume here — agreed next experiment after c2afae4
+
+Work without subagents. Read the session results below and the
+[plain dialogue trial](scene-evaluation.md#plain-dialogue-versus-numbered-lines)
+first. The operator agreed to test **complete dialogue cues with speaker
+labels and stable subtitle IDs** next. This is an experiment. No release.
+
+1. Add a reversible comparison to the local benchmark. Hold the source,
+   speaker and listener map, brief, sampling, scene boundaries and batch
+   membership fixed. Compare current numbered fragments, whole-cue JSON
+   and labelled plain dialogue. Use the same model and repeat runs.
+2. Join display wraps within one speaker's timed cue only. Keep stable
+   IDs outside model-generated text, preserve distinct turns, thoughts,
+   speaker and listener hints, directed address, tags and timing. Reject
+   missing, duplicate or reordered results. Fall back to current translation
+   when alignment or reflow is uncertain. Avoid paragraph-based sidecars.
+3. Start with the two Apothecary scenes and the four additional titles
+   below. Compare English alone first, then cached Japanese speech with
+   identical timing. Score agreement, pronouns, address, subtext, naturalness,
+   missing meaning and formatting. Review failures manually. Keep media,
+   reference text, credentials and generated subtitles out of Git.
+4. Update this handoff with results before changing any defaults. Check
+   the actual queue and services before live work. On exit the queue was
+   empty, Gemma loaded and idle, scratch folders removed. No automatic
+   retranslation or deployment requested.
+
+The main-branch push includes recovery (4d395a2), wrapped speech (a88d84b),
+the icon (68c4f69), dialogue quality (c2afae4) and this handoff. No tags.
+Ubuntu still runs the earlier 4f4519f build. Only the icon update was
+installed on the Windows companion. The earlier deployment and milestone
+notes below describe their respective points in time.
+
+## Dialogue quality after a88d84b
 
 Work without subagents. Read [the broader tests](scene-evaluation.md#dialogue-checks-across-titles)
 and [plain dialogue trial](scene-evaluation.md#plain-dialogue-versus-numbered-lines).
-The new translation work is local. No Ubuntu deployment, push or release.
+No Ubuntu deployment or release during these tests.
 The Inference Server icon is committed separately in 68c4f69. Backed up the
 installed index and server files, updated just the icon and its route on
 Windows and restarted the idle service. Verified SVG delivery and a request
