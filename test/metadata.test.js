@@ -909,6 +909,10 @@ test('fetchMetadata retrieves TMDB series details with season/episode info', asy
           season_number: 1,
           name: 'Winter Is Coming',
           overview: '<p>Ned &amp; family meet the king.</p>',
+          guest_stars: [
+            { character: 'Jon Snow' },
+            { character: 'Visitor', name: 'Actor', gender: 2 },
+          ],
         }],
       });
     }
@@ -954,6 +958,7 @@ test('fetchMetadata retrieves TMDB series details with season/episode info', asy
       age: '',
       aliases: [],
     },
+    { name: 'Visitor', nativeName: '', role: '', description: '', gender: '', age: '', aliases: [] },
   ]);
   assert.deepEqual(result.creators, ['David Benioff', 'D. B. Weiss']);
   assert.deepEqual(result.episode, {

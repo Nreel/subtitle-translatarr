@@ -1749,6 +1749,7 @@ class Library {
       updatedAt: now,
       generatedAt: existing?.generatedAt ?? null,
       metadata: existing?.metadata ?? null,
+      ...(existing?.castIndex ? { castIndex: existing.castIndex } : {}),
     };
     title.updatedAt = now;
     this.persistNow();

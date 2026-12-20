@@ -1,6 +1,75 @@
 # Audio translation implementation and handoff
 
-## Resume here — translation quality Phase 1 complete
+## Resume here — translation quality Phase 2 complete
+
+Based on b4fc1ee. Work without subagents. Stop after each phase, commit
+locally without coauthor trailers, update this handoff and provide a compact
+continuation prompt. No deployment, push, release, installed profile edits
+or production queue changes. Keep target preferences, private media,
+credentials, local paths and actual subtitle content out of public docs.
+Read [the evaluation](scene-evaluation.md#episode-cast-and-dialogue-mapping),
+[test procedure](dialogue-benchmark.md#episode-identity-checks),
+[episode cast](translation-pipeline.md#episode-cast-matching), audio analysis,
+model setup, inference server and the earlier checkpoints before resuming.
+
+* Traced the loss from provider metadata to sampled context to saved cards.
+  The season summary had a count, no alternate names. Normal production
+  already normalizes the profile before hashing. The earlier missing map
+  due to optional fields was a harness error. The worker now rebuilds an
+  ephemeral cast from the whole track before mapping and translation, and
+  passes the identical cast to the key check. Changing listener focus also
+  invalidates a queued map. No migration or additional service.
+* New context generation retains a bounded private provider index. Existing
+  generated profiles can benefit from same-title evidence immediately.
+  Do not regenerate user profiles just to obtain the index. Manual saves
+  preserve the index for recognized names only. Enrichment never replaces
+  character fields or directional rules. Explicit regeneration remains a
+  replacement. Reviewed [TVmaze guest cast](https://www.tvmaze.com/api#episode-guest-cast)
+  and [TMDB episode credits](https://developer.themoviedb.org/reference/tv-episode-credits).
+  Both require episode matching and additional lookups. Used guest names
+  already present in TMDB season responses and retained aliases from the
+  configured providers. No new credentials, fan-out or external title queries.
+* Temporary episode candidates can recover missing people, including the
+  two combatants. Role clues are weaker than exact labels. A role change
+  between seasons, a generic title, a gap during action or a name shared
+  by people outside the known cast can still mislead the model. Reject
+  ambiguous aliases, disputed voice propagation and self-address reversals.
+  Keep unknown possible. Avoid promoting repeated bracket labels to cast
+  members. In anonymous windows without any usable anchors the existing
+  general mapper can still guess. See the evaluation for rejected prompts,
+  coverage, contradictory assignments and per-scene results.
+* Isolated live tests used verified embedded streams after retained history
+  checks. Compared clips, full 255-unit speaker mapping and focused translations.
+  The final full map recovered seven of twelve annotated duel pairs, missed
+  three and reversed two. One Phase 1 retry fixed the focal agreement. A
+  different decision verb remained wrong despite a correct pair. Other
+  scenes often abstained. S03E12 preserved the three regression checks with
+  and without speech. Discomfort still became dislike with speech. No overall
+  accuracy claim. Numeric voice IDs switched dominant characters between two
+  episodes. No persistent voice enrollment. Future work needs verified
+  anchors and held-out voice tests. Do not reuse cached IDs across media.
+* 577 Node tests passed, none skipped. New worker handoff integration and
+  metadata tests used local fixtures. No companion code change. The private
+  scripts used scratch directories and existing caches. Queue empty and
+  Gemma loaded with no active or waiting requests afterwards. No installed
+  service, configuration, subtitle or live queue changes.
+
+**Next, Phase 3 only.** Research and benchmark
+[Translate Gemma 4 Sub E4B](https://huggingface.co/17slever17/translate-gemma-4-sub-e4b-GGUF)
+against the existing 26B profile. Verify the current upstream model card,
+native single-segment template, tokenizer and inference compatibility first.
+Do not force the application's batched JSON prompt onto the specialist.
+Check service status, queue, retained translation history and actual embedded
+streams again. Exclude previous outputs and unverified references. Use unseen
+scenes, the duel and S03E12. Freeze source, timing, cast, direction and prior
+context where supported. Compare known-correct identities separately from
+automatic maps. Repeat trials and inspect actual replies. Record agreement,
+register, meaning, naturalness, omissions, cold and warm speed and peak VRAM.
+Assess primary, secondary and verification roles. Preserve installed models
+and settings. Phase 4 remains conditional, with feasibility research before
+any training.
+
+## Previous checkpoint — translation quality Phase 1 complete
 
 This is a new four-phase sequence after the audio work. Work without
 subagents. Stop after each phase, commit locally without coauthor trailers,

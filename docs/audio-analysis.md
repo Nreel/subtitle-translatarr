@@ -298,3 +298,10 @@ Repeated consistent assignments can fill gaps across batches. A voice never esta
 gender, listener or relationship on its own. Check the season's character cards for
 gender and directed relationships. Without a cast or with context disabled, voice
 grouping cannot add named character hints to translation.
+
+The [episode cast](translation-pipeline.md#episode-cast-matching) can include
+additional names while mapping. Voice repetition alone cannot propagate
+a temporary candidate. A cluster number belongs to one recording. In two
+consecutive test episodes, the same number mostly represented different
+people. Clearing and recomputing the cache cannot turn those numbers into
+stable character identities. The companion sends timing and cluster IDs only.

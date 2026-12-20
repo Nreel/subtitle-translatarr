@@ -420,9 +420,12 @@ async function runTranslation(options) {
     const window = profile.window ?? {};
 
     const units = subtitle.toUnits(loaded.subtitle);
-    const mapping = speakerMap && speakerMap.key === speakerKey(track.id, units, profile.characters, loaded.subtitle.events) ? speakerMap.rows : {};
+    const candidates = speakerMap?.characters ?? profile.characters;
+    const validMap = speakerMap && speakerMap.key === speakerKey(track.id, units, candidates, loaded.subtitle.events);
+    const mapping = validMap ? speakerMap.rows : {};
     const russian = /^ru(?:-ru)?$/i.test(targetLang);
-    const { cast, hints } = speakerHints(units, profile.characters, mapping, russian ? profile.addressRules : []);
+    const { cast, hints } = speakerHints(units, validMap ? candidates : profile.characters, mapping,
+      russian ? profile.addressRules : [], Boolean(validMap));
     const evidence = speech?.byEvent && speech.key === speakerKey(track.id, units, [], loaded.subtitle.events)
       ? speech.byEvent : null;
     const totalLines = units.length;

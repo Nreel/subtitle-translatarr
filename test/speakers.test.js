@@ -220,3 +220,109 @@ test('a named direct question recovers a missing listener only with a matching s
   assert.equal(hints([question], {}, [...cast, { source: 'Aya' }])[0].to, undefined);
   assert.equal(hints([make('Aya, are you sure?', '')], { 0: { speaker: 'C1' } })[0].to, undefined);
 });
+
+test('episode cast uses provider aliases and only evidenced omissions, without editing the brief', () => {
+  const { episodeCast, providerCast } = require('../src/core/episode-cast');
+  const profile = { characters: [{ source: 'Aya', gender: 'manual' }, { source: 'Ken' }],
+    addressRules: [{ speaker: 'Aya', listener: 'Ken', form: 'ты' }] };
+  const saved = structuredClone(profile);
+  const castIndex = providerCast([
+    { name: 'Aya', gender: 'other', nativeName: '彩', aliases: ['A', 'Shared'] },
+    { name: 'Guest', gender: 'female', aliases: ['G', 'Shared'], description: 'unused' },
+    { name: 'Unseen', aliases: ['U'] },
+  ]);
+  const units = ['彩', 'G', 'Shared'].map((speaker, eventIndex) => ({ speaker, eventIndex, text: 'Hello' }));
+  units.push({ text: '[A] Are you ready?', eventIndex: 3 }, { text: 'I saw Unseen.', eventIndex: 4 });
+  const record = { castIndex, generatedAt: 'then', updatedAt: 'then' };
+  const cast = episodeCast(units, profile, record);
+  assert.equal(cast.length, 3);
+  assert.equal(cast[2].source, 'Guest');
+  assert.equal(cast[2].description, undefined);
+  const { hints } = speakerHints(units, cast, { 0: { to: 'C2' }, 2: { speaker: 'C1' } }, profile.addressRules);
+  assert.deepEqual(hints.map(h => h.speaker), ['C1', 'C3', undefined, 'C1', undefined]);
+  assert.equal(hints[0].speakerGender, 'manual');
+  assert.equal(hints[0].addressForm, 'ты');
+  assert.deepEqual(profile, saved);
+  const edited = episodeCast(units, profile, { ...record, updatedAt: 'now' });
+  assert.equal(edited.length, 2);
+  assert.equal(speakerHints(units, edited).hints[0].speaker, 'C1');
+});
+
+test('another season supplies candidates only with corroboration and no imported rules or ambiguous roles', () => {
+  const { episodeCast } = require('../src/core/episode-cast');
+  const other = { characters: [
+    { source: 'Ada', role: 'Falcon, first scout', gender: 'female', relations: 'old', target: 'old' },
+    { source: 'Bea', role: 'Hawk, second scout' },
+  ] };
+  const units = ['Hi, Falcon!', 'Wait, Falcon!', 'Stop, Hawk!', 'Why, Hawk?']
+    .map((text, eventIndex) => ({ text, eventIndex }));
+  const make = (lines, others = [other]) => episodeCast(lines, { characters: [] }, null, others);
+  assert.deepEqual(make(units.slice(0, 3)), []);
+  const cast = make(units);
+  assert.deepEqual(cast.map(c => c.source), ['Ada', 'Bea']);
+  assert.equal(cast[0].relations, undefined);
+  assert.equal(cast[0].target, undefined);
+  assert.equal(speakerHints([{ speaker: 'Falcon' }], cast).hints[0].speaker, undefined);
+  assert.deepEqual(make(units, [other, { characters: [{ source: 'Cal', role: 'Hawk, third scout' }] }]), []);
+});
+
+test('unnamed exchanges require local support for additional cast and reject reversed calls', async () => {
+  const characters = [{ source: 'Aya', provisional: true }, { source: 'Ken' }, { source: 'Other' }];
+  const units = ['Wait, Ken!', 'Really, Aya?', 'Can you help?', 'Wait, Ken!', 'Fine.']
+    .map((text, eventIndex) => ({ text, eventIndex }));
+  const events = units.map((_, i) => ({ start: i < 3 ? 0 : 5e6, end: i < 3 ? 1e6 : 6e6 }));
+  const rows = await mapSpeakers({ units, characters, events, progress() {}, signal: new AbortController().signal,
+    client: { async identifySpeakers({ keyed, cast, lines }) {
+      assert.equal(keyed, true);
+      assert.deepEqual(Object.keys(cast), ['C1', 'C2']);
+      assert.equal(lines[0].to, 'C2');
+      return [
+        { n: 1, speaker: 'C1', to: 'C2', evidence: [1] },
+        { n: 2, speaker: 'C1', to: 'C2', evidence: [2] },
+        { n: 3, speaker: 'C3', to: 'C2', evidence: [4] },
+        { n: 4, speaker: 'C1', to: 'C2', evidence: [4] },
+        { n: 5, speaker: 'C2', to: 'C1', evidence: [5] },
+      ];
+    } } });
+  assert.deepEqual(rows, { 0: { speaker: 'C1', to: 'C2' }, 3: { to: 'C2' } });
+});
+
+test('unknown labels veto propagation and explicit questions can recover a named listener', async () => {
+  const units = ['Can you help, Ken?', 'Are you both coming, Ken?', 'Can you help, Ken?', 'Hello']
+    .map((text, eventIndex) => ({ text, eventIndex, speaker: ['Aya', 'Aya', 'Guest', ''][eventIndex] }));
+  const rows = await mapSpeakers({ units, characters: [{ source: 'Aya' }, { source: 'Ken' }],
+    progress() {}, signal: new AbortController().signal,
+    voices: Object.fromEntries(units.map((_, i) => [i, 'SPEAKER_01'])),
+    client: { async identifySpeakers() { return [{ n: 3, speaker: 'C1', evidence: [3] }]; } } });
+  assert.deepEqual(rows, { 0: { to: 'C2' } });
+});
+
+test('a temporary identity needs a complete pair or independent evidence', async () => {
+  const characters = [{ source: 'Aya', provisional: true }, { source: 'Ken', provisional: true }];
+  const units = ['Wait, Ken!', 'Really, Aya?', 'Fine.', 'Okay?']
+    .map((text, eventIndex) => ({ text, eventIndex }));
+  const options = { units, characters, progress() {}, signal: new AbortController().signal };
+  const rows = await mapSpeakers({ ...options, client: { identifySpeakers: async () => [
+    { n: 1, to: 'C2', evidence: [1] }, { n: 2, speaker: 'C2', to: 'C1', evidence: [2] },
+    { n: 3, speaker: 'C2', evidence: [3] }, { n: 4, to: 'C1', evidence: [4] },
+  ] } });
+  assert.deepEqual(rows, { 0: { to: 'C2' }, 1: { speaker: 'C2', to: 'C1' } });
+  units[0].speaker = units[1].speaker = 'Aya';
+  const voices = { 0: 'SPEAKER_01', 1: 'SPEAKER_01', 3: 'SPEAKER_01' };
+  const voiceRows = await mapSpeakers({ ...options, voices, client: { async identifySpeakers({ lines }) {
+    assert.equal(lines[3].speaker, undefined);
+    return [];
+  } } });
+  assert.deepEqual(voiceRows[3], { voice: 'SPEAKER_01' });
+});
+
+test('ordinary windows reject a speaker who is explicitly being addressed', async () => {
+  const characters = [{ source: 'Aya', provisional: true }, { source: 'Ken' }];
+  const units = ['Wait, Ken!', 'Really, Aya?'].map((text, eventIndex) => ({ text, eventIndex }));
+  const rows = await mapSpeakers({ units, characters, focusListeners: true,
+    progress() {}, signal: new AbortController().signal, client: { async identifySpeakers({ keyed }) {
+      assert.equal(keyed, false);
+      return [{ n: 1, speaker: 'C2', to: 'C1', evidence: [1] }, { n: 2, speaker: 'C2', to: 'C1', evidence: [2] }];
+    } } });
+  assert.deepEqual(rows, { 1: { speaker: 'C2', to: 'C1' } });
+});

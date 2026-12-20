@@ -69,6 +69,7 @@ const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
 const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
+const { providerCast, episodeCast } = require('./episode-cast');
 const { transcribe, speechPlan, vocabularyFor } = require('./transcription');
 const { randomUUID } = require('node:crypto');
 const { analyzeAudio } = require('./audio-speakers');
@@ -978,6 +979,7 @@ class Worker {
       updatedAt: now,
       generatedAt: now,
       metadata: metadataSummary,
+      castIndex: providerCast(metadata?.characters),
     };
     title.updatedAt = now;
     this.persistNow();
@@ -1548,14 +1550,21 @@ class Worker {
       job.trackId = track.id;
       return this.prepareSpeech(job, signal);
     }
-    if (identifySpeakers && client.contextMode !== 'none' && contextProfile.characters.length) {
+    let mappingCast;
+    if (identifySpeakers && client.contextMode !== 'none' &&
+        (!contextRecord || contextMatchesTargetLang(storedContextProfile, targetLang))) {
       const loaded = await this.loader.loadTrack(track, { signal });
       const units = subtitle.toUnits(loaded.subtitle);
-      const characters = contextProfile.characters;
+      const others = Object.values(title.contexts || {})
+        .filter(other => other !== contextRecord && contextMatchesTargetLang(other?.profile, targetLang))
+        .map(other => normalizeContextProfile(other.profile));
+      const characters = episodeCast(units, contextProfile, contextRecord, others);
+      mappingCast = characters;
       const key = speakerKey(track.id, units, characters, loaded.subtitle.events);
       const voices = profile.audioSpeakers && job.audioMap?.key === speakerKey(track.id, units, [], loaded.subtitle.events)
         ? job.audioMap.voices : {};
-      if (units.length && job.speakerMap?.key !== key) {
+      const focusListeners = Boolean(contextProfile.addressRules?.length);
+      if (characters.length && units.length && (job.speakerMap?.key !== key || job.speakerMap.focusListeners !== focusListeners)) {
         this.speakerProgress(job, 'started', 'Identifying speakers and listeners', backendName);
         try {
           const gaps = [];
@@ -1563,7 +1572,7 @@ class Worker {
           const rows = await mapSpeakers({
             client, units, characters, signal, voices,
             events: loaded.subtitle.events,
-            focusListeners: Boolean(contextProfile.addressRules?.length),
+            focusListeners,
             onRetry: () => {
               if (!retrying) this.speakerProgress(job, 'retry', 'Retrying incomplete speaker checks in smaller batches', backendName);
               retrying = true;
@@ -1573,7 +1582,7 @@ class Worker {
               'Checking dialogue ' + done + ' / ' + total, backendName, null, done, total),
           });
           if (signal.aborted) throw this.cancellationError();
-          job.speakerMap = { key, rows };
+          job.speakerMap = { key, rows, focusListeners };
           if (gaps.length) this.speakerProgress(job, 'fallback', 'Kept successful speaker checks and used available labels for the rest',
             backendName, 'Incomplete speaker checks on lines ' + gaps.slice(0, 12).join(', ') + (gaps.length > 12 ? '…' : ''));
           this.speakerProgress(job, 'done', 'Matched ' + Object.values(rows).filter((r) => r.speaker || r.to).length + ' lines to characters', backendName);
@@ -1583,7 +1592,9 @@ class Worker {
           this.speakerProgress(job, retry ? 'failed' : 'fallback',
             retry ? 'Speaker identification interrupted' : 'Using available speaker labels', backendName, errorText(error));
           if (retry) throw error;
-          job.speakerMap = { key, rows: voiceMatches(units, speakerHints(units, characters).hints, voices) };
+          const provisional = new Set(characters.flatMap((p, i) => p.provisional ? ['C' + (i + 1)] : []));
+          const rows = voiceMatches(units, speakerHints(units, characters).hints, voices, {}, provisional);
+          job.speakerMap = { key, focusListeners, rows };
         }
         return { nextStep: 'Speaker check complete. Ready to translate' };
       }
@@ -1747,7 +1758,7 @@ class Worker {
       try {
         result = await runTranslation({
           jobs: [{ track: translationTrack, sourceLang: sourceCode }],
-          speakerMap: identifySpeakers ? job.speakerMap : null,
+          speakerMap: mappingCast && job.speakerMap ? { ...job.speakerMap, characters: mappingCast } : null,
           speech,
           targetLang,
           contextProfile,

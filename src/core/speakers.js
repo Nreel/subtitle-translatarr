@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { groupOrQuote } = require('./russian-address');
+const { nameIndex, bracketName, vocatives, key: nameKey } = require('./episode-cast');
 
 function speakerKey(trackId, units, characters, events = []) {
   return createHash('sha256').update(JSON.stringify([trackId, units, characters, events.map(({ start, end }) => [start, end])])).digest('hex');
@@ -18,13 +19,13 @@ function directListeners(units, mapped, names, cast, rules) {
     if (Number.isInteger(unit.eventIndex)) {
       while (end < units.length && units[end].eventIndex === unit.eventIndex) end++;
     }
-    const speaker = names.get(unit.speaker?.trim().toLowerCase());
+    const speaker = names.get(nameKey(unit.speaker));
     if (!speaker || !unit.text?.includes(',')) continue;
     const parts = units.slice(first, end);
     const text = parts.map(p => p.text).join(' ').trim();
     const match = /^([^,]{1,80}),\s+(?:(?:have|can|could|will|would|are|were|do|did|should|must|may|won't|don't|can't|how are|what do|why did)\s+)?you\b/iu.exec(text);
     if (!match || groupOrQuote(text) || /\byou\s+(?:and|as a group|three|four|two|lot|guys|people|all|both|yourselves)\b/iu.test(text)) continue;
-    const to = names.get(match[1].trim().toLowerCase());
+    const to = names.get(nameKey(match[1]));
     if (!to || to === speaker || !rules.some(rule =>
       rule.speaker === cast[speaker].source && rule.listener === cast[to].source)) continue;
     if (parts.some((part, i) => {
@@ -39,24 +40,21 @@ function directListeners(units, mapped, names, cast, rules) {
   return listeners;
 }
 
-function speakerHints(units, characters, mapped = {}, addressRules = []) {
-  const names = new Map();
+function speakerHints(units, characters, mapped = {}, addressRules = [], readBrackets = true) {
+  const names = nameIndex(characters);
   const cast = {};
   characters.forEach((person, index) => {
     const id = 'C' + (index + 1);
     const { source, target, gender, relations, speech, role } = person;
     cast[id] = { source, target, gender, relations, speech, role };
-    for (const name of [source, target]) {
-      if (!name) continue;
-      const key = name.trim().toLowerCase();
-      if (!names.has(key)) names.set(key, id);
-      else if (names.get(key) !== id) names.set(key, null);
-    }
+    if (person.aliases?.length) cast[id].aliases = person.aliases;
   });
   const explicit = directListeners(units, mapped, names, cast, addressRules);
   const hints = units.map((unit, index) => {
-    const label = unit.speaker?.trim();
-    const match = names.get(label?.toLowerCase());
+    const bracket = readBrackets ? bracketName(unit.text) : null;
+    const plausible = bracket && (names.has(nameKey(bracket)) || /^\p{Lu}\p{Ll}{2,24}$/u.test(bracket));
+    const label = unit.speaker?.trim() || (plausible ? bracket : '');
+    const match = names.get(nameKey(label));
     const guess = mapped[index];
     const hint = {};
     if (guess?.voice) hint.voice = guess.voice;
@@ -64,6 +62,7 @@ function speakerHints(units, characters, mapped = {}, addressRules = []) {
     else if (label) hint.label = label;
     for (const field of ['speaker', 'to']) {
       const id = guess?.[field];
+      if (field === 'speaker' && hint.label) continue;
       if (!hint[field] && typeof id === 'string' && Object.hasOwn(cast, id)) hint[field] = id;
     }
     if (!hint.to && explicit.has(index)) hint.to = explicit.get(index);
@@ -94,10 +93,12 @@ function speakerHints(units, characters, mapped = {}, addressRules = []) {
 
 // Count distinct timed cues, never wrapped lines. Conflicting names veto propagation.
 // A voice can support a speaker assignment, never the identity of the listener.
-function voiceMatches(units, hints, voices, mapped = {}) {
+function voiceMatches(units, hints, voices, mapped = {}, provisional = new Set()) {
   const evidence = new Map();
+  const disputed = new Set();
   units.forEach(({ eventIndex }, i) => {
     const voice = voices[eventIndex];
+    if (hints[i].label) disputed.add(voice);
     const id = hints[i].speaker || mapped[i]?.speaker;
     if (!voice || !id) return;
     if (!evidence.has(voice)) evidence.set(voice, { ids: new Set(), cues: new Set(), labels: new Set() });
@@ -109,13 +110,13 @@ function voiceMatches(units, hints, voices, mapped = {}) {
   const result = {};
   units.forEach(({ eventIndex }, i) => {
     const voice = voices[eventIndex];
-    if (!voice || hints[i].label) return;
+    if (!voice || disputed.has(voice)) return;
     const group = evidence.get(voice);
     if (group?.ids.size > 1) return;
     result[i] = { voice };
     if (group && (group.labels.size >= 2 || group.cues.size >= 3)) {
       const [speaker] = group.ids;
-      if (speaker !== mapped[i]?.to) result[i].speaker = speaker;
+      if (!provisional.has(speaker) && speaker !== mapped[i]?.to) result[i].speaker = speaker;
     }
   });
   return result;
@@ -125,7 +126,16 @@ function voiceMatches(units, hints, voices, mapped = {}) {
 async function mapSpeakers({ client, units, characters, signal, progress, voices = {},
   events = [], focusListeners = false, onRetry = () => {}, onGap = () => {} }) {
   const { cast, hints } = speakerHints(units, characters);
-  const anchors = voiceMatches(units, hints, voices);
+  const names = nameIndex(characters);
+  const provisional = new Set(characters.flatMap((p, i) => p.provisional ? ['C' + (i + 1)] : []));
+  const anchors = voiceMatches(units, hints, voices, {}, provisional);
+  // A unique given name is weak evidence for an ID proposed by the model,
+  // never an automatic label. Shared tokens do not count.
+  const mentions = nameIndex(characters.map(person => ({
+    ...person,
+    aliases: [...(person.aliases || []), person.source.split(' ')[0], person.provisional && person.role],
+  })));
+  const cues = units.map(unit => vocatives(unit.text).map(name => mentions.get(nameKey(name))).filter(Boolean));
   const mapped = {};
   const size = 24;
   async function batch(start, end, retry) {
@@ -135,17 +145,36 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
       n: offset + i + 1, cue: unit.eventIndex, text: unit.text, ...anchors[offset + i], ...hints[offset + i],
     }));
     const focused = focusListeners && lines.every(line => line.speaker);
-    if (focused) {
-      lines.forEach((line, i) => {
-        const current = events[line.cue];
-        const before = events[lines[i - 1]?.cue];
-        if (current?.style) line.style = current.style;
-        if (current && before && current.start - before.end > 3_000_000) line.newScene = true;
-      });
+    const scenes = [];
+    const sceneFor = new Map();
+    lines.forEach((line, i) => {
+      const current = events[line.cue];
+      const before = events[lines[i - 1]?.cue];
+      if (focused && current?.style) line.style = current.style;
+      if (current && before && current.start - before.end > 3_000_000) line.newScene = true;
+      if (!i || line.newScene) scenes.push({ ids: new Set(), labelled: false });
+      const scene = scenes.at(-1);
+      if (line.speaker) scene.ids.add(line.speaker);
+      if (line.speaker || line.voice) scene.labelled = true;
+      for (const id of cues[line.n - 1]) scene.ids.add(id);
+      sceneFor.set(line.n, scene);
+    });
+    const grounded = provisional.size > 0 || scenes.some(scene => scene.ids.size);
+    const supported = (scene, id) => scene.ids.has(id) || (!provisional.has(id) && (scene.labelled || !grounded));
+    const local = Object.fromEntries(Object.entries(cast).filter(([id]) => scenes.some(scene => supported(scene, id))));
+    if (!Object.keys(local).length) {
+      progress(end, units.length);
+      return;
     }
+    const keyed = !focusListeners && Object.keys(local).length === 2 &&
+      scenes.some(s => s.ids.size === 2) && lines.every(l => !l.speaker && !l.voice && !l.label);
+    if (keyed) lines.forEach(line => {
+      const ids = cues[line.n - 1];
+      if (ids.length === 1 && !groupOrQuote(line.text)) line.to = ids[0];
+    });
     let rows;
     try {
-      rows = await client.identifySpeakers({ cast, lines, signal, focused });
+      rows = await client.identifySpeakers({ cast: local, lines, signal, focused, keyed });
       if (!Array.isArray(rows)) throw Object.assign(new Error('Invalid speaker batch'), { speakerBatch: true });
     } catch (error) {
       if (signal.aborted || !error.speakerBatch) throw error;
@@ -170,19 +199,33 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
         continue;
       }
       seen.add(index);
-      if (!Array.isArray(row.evidence) || !row.evidence.some((n) =>
-        Number.isInteger(n) && n > offset && n <= offset + lines.length)) continue;
+      const scene = sceneFor.get(row.n);
+      if (!Array.isArray(row.evidence) || !row.evidence.some(n => sceneFor.get(n) === scene)) continue;
       if (hints[index].speaker && row.speaker && hints[index].speaker !== row.speaker) continue;
       const result = {};
       for (const key of ['speaker', 'to']) {
         const id = row[key];
-        if (typeof id === 'string' && Object.hasOwn(cast, id)) result[key] = id;
+        if (typeof id !== 'string' || !Object.hasOwn(local, id)) continue;
+        if (!supported(scene, id)) continue;
+        if (grounded && !scene.labelled && scene.ids.size < 2 &&
+            (key === 'speaker' || !cues[index].includes(id))) continue;
+        result[key] = id;
       }
       if (['group', 'quote', 'sarcasm', 'register'].includes(row.addressException)) {
         result.addressException = row.addressException;
         if (row.addressException === 'group' || row.addressException === 'quote') delete result.to;
       }
-      if (focused && groupOrQuote(units[index].text)) delete result.to;
+      if (hints[index].label) delete result.speaker;
+      // The same vocative can appear in the overlap of a keyed window
+      // and an ordinary window. Reject reversed calls in either format.
+      const addressed = cues[index].length === 1 && !groupOrQuote(units[index].text) ? cues[index][0] : null;
+      if (addressed && (result.speaker === addressed || (result.to && result.to !== addressed))) continue;
+      if (groupOrQuote(units[index].text)) delete result.to;
+      if (result.to === (hints[index].speaker || result.speaker)) delete result.to;
+      // A partial guess about an unlabelled temporary character cannot
+      // establish a pair. Keep only independently named listeners.
+      if (!scene.labelled && provisional.has(result.speaker) && !result.to) delete result.speaker;
+      if (!scene.labelled && provisional.has(result.to) && !result.speaker && result.to !== addressed) delete result.to;
       if (Object.keys(result).length) mapped[index] = result;
     }
     progress(end, units.length);
@@ -190,6 +233,19 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
   for (let start = 0; start < units.length; start += size) {
     await batch(start, Math.min(start + size, units.length), false);
   }
+  // A direct question ending in a name can identify the listener even
+  // when the model omitted them. Require a labelled, single speaker.
+  units.forEach((unit, i) => {
+    const speaker = hints[i].speaker;
+    const line = unit.text;
+    if (!speaker || mapped[i]?.addressException || groupOrQuote(line) ||
+        /thought|internal|monologue/iu.test(events[unit.eventIndex]?.style || '') ||
+        !/\byou\b/iu.test(line) || /\byou (?:and|lot|as a group|people)\b/iu.test(line) ||
+        !/^[^,]+,\s*[^,!?]+[!?]$/u.test(line) || /^\s*[-–—]/u.test(line) ||
+        events[unit.eventIndex]?.lines?.length > 1) return;
+    const to = names.get(nameKey(vocatives(line)[0]));
+    if (to && to !== speaker && !mapped[i]?.to) mapped[i] = { ...mapped[i], to };
+  });
   // A wrapped sentence with one known speaker may span two requests.
   // Do not carry a listener into a different turn, quotation or group.
   if (focusListeners) {
@@ -211,7 +267,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
       }
     }
   }
-  for (const [index, match] of Object.entries(voiceMatches(units, hints, voices, mapped))) {
+  for (const [index, match] of Object.entries(voiceMatches(units, hints, voices, mapped, provisional))) {
     mapped[index] = { ...match, ...mapped[index] };
   }
   return mapped;

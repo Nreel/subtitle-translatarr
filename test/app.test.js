@@ -5013,3 +5013,39 @@ test('Japanese speech retries independently, preserves English ASS cues and can 
     await mock.close();
   }
 });
+
+test('temporary episode cast reaches translation without modifying the stored season', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-episode-cast-');
+  const content = ASS_EN.replace('Default,,0,0,0,,', 'Default,Guest,0,0,0,,');
+  const { video } = await makeMultiSubtitleVideoFixture(dir, [{ format: 'ass', language: 'eng', content }]);
+  const mock = await startMockOpenAICompatible({ catalogue: false });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: { targetLang: 'FR', sourceLanguages: ['EN'], identifySpeakers: true },
+      library: { monitorMode: 'none' }, queue: { autoContext: false }, backends: [],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    const id = 'sonarr:101';
+    assert.ok(await app.waitFor(() => app.titleView(id).files[0]?.selectedTrackId, { timeoutMs: 15000 }));
+    const file = app.titleView(id).files[0];
+    app.saveContext(id, { characters: [{ source: 'Aya', relations: 'Saved' }] }, 1);
+    const record = app.state.titles[id].contexts['1'];
+    record.generatedAt = record.updatedAt;
+    record.castIndex = [{ source: 'Visitor', aliases: ['Guest'], gender: 'female' }];
+    const original = structuredClone(record);
+    const { jobId } = app.queueTranslation(id, file.id, file.selectedTrackId);
+    await app.updateSettings({ backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }] });
+    assert.ok(await app.waitFor(() => app.state.history.some(j => j.id === jobId && j.state === 'done'), { timeoutMs: 20000 }));
+    const batch = mock.requests.map(r => JSON.parse(r.lastUser)).find(body => body.speakers);
+    assert.equal(batch.lines[0].speaker, 'C2');
+    assert.equal(batch.speakers.C2.source, 'Visitor');
+    assert.equal(batch.lines[0].speakerGender, 'female');
+    assert.deepEqual(app.state.titles[id].contexts['1'], original);
+    app.saveContext(id, { characters: [{ source: 'Aya', relations: 'Edited' }] }, 1);
+    assert.deepEqual(app.state.titles[id].contexts['1'].castIndex, original.castIndex);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});

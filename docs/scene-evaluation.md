@@ -273,3 +273,93 @@ The previously translated S03E12 was a regression check only.
 This checks response behavior on selected conflicts. It does not measure
 natural error frequency or general translation quality. An incorrect listener
 can still lead to a plausible but incorrect edit.
+
+## Episode cast and dialogue mapping
+
+Phase 2 followed the [identity protocol](dialogue-benchmark.md#episode-identity-checks).
+The retained 200 jobs and 100 events are a limited history. Verified embedded
+English inputs with ffprobe, used no translated files as references, and
+kept S03E12 as regression only because it has prior generated sidecars.
+One preliminary title pattern matched a second franchise entry. Excluded it
+from evaluation, verified its embedded track and empty retained history
+separately and restricted the reruns to specific file IDs. Isolated Node
+processes loaded working modules on Ubuntu, with the existing Gemma 26B
+profile at temperature zero, reasoning off, eight-line System translation
+and no queue or library writes. The live runs tested mapping and selected
+translations. Provider response handling and queued handoff used fixtures.
+
+### What failed and what helped
+
+* The generated season contained nine people. A different season contained
+  both combatants under longer names with their titles in the role field.
+  The existing provider summary stored a count of 16, so the original
+  upstream identities cannot be reconstructed from that count. The profile
+  prompt deliberately limits output to relevant characters in sampled
+  subtitles. The normalized cards also discard provider aliases.
+* A second title had no profile. Promoting a repeated bracketed name
+  exposed a failure mode. The mapper assigned that one person to unrelated
+  dialogue, including the first three lines in a different clip. Rejected
+  automatic enrollment from bracket frequency. Brackets can match known
+  people. Do not infer gender from a label, actor or pitch.
+* Additional prose about incomplete casts still produced unsupported
+  answers. Ordinary arrays sometimes returned a row per turn instead of
+  per line. Asking for an ownership summary produced empty evidence lists.
+  A direct reminder about possessives sometimes changed the speaker but
+  lost listeners. Late episode line numbers, short clips and complete
+  windows gave different results. The two-person experiment uses local
+  keys and restores original indices. Gemma used both tuples and objects.
+  Reject duplicates and require same-scene evidence even for object replies.
+* A preliminary full duel run still reversed the focal pair. A later run
+  identified both people and Phase 1 corrected two linked verbs. One
+  ordinary window then assigned a call to its own addressee. The final
+  guard rejects that contradiction in both mapping formats. Nearby
+  unlabelled turns can still be wrong.
+
+### Checks by scene
+
+* Duel, episode 4 at 14:06, embedded dialogue stream 4. With the saved
+  season alone, neither combatant was selectable. The last whole-episode
+  map contained 20 nonempty rows over 255 display units. Rebased the map
+  to the same 13 units for translation. Of the 12 previously annotated
+  turns, seven matched the intended pair, two were reversed (the adjacent
+  spear and armor descriptions) and three had no pair. The opening unit
+  remains unscored. These are manual dialogue judgments, not verified audio
+  labels. The 13-unit map run alone had five correct pairs, one reversed
+  pair and six incomplete turns on the same 12. A 6.59-second action gap
+  splits the scene. Later calls outside the cut supply additional evidence
+  in a full run. The second scene at 18:00 produced no pair.
+* The full-map translation got the focal past action right after one
+  individual retry. It still used the wrong gender on the later decision
+  despite correct IDs, and the line about striking first was awkward.
+  An earlier run got the decision right. Do not extrapolate from one run
+  even with temperature zero. Test both mapping and translation variance.
+* Additional isolated windows used the first 12 cues at 30:26 and 15:30
+  in the live-action SDH track, 06:00 and 15:30 in the time-travel story,
+  10:54 and 15:30 in the delivery story. These included new material.
+  The comparison before final partial-pair and reversal guards found no
+  complete pairs across those six windows. Two calls retained the correct
+  delivery protagonist as listener. Earlier runs forced an unsupported
+  second cast member across long exchanges. Some valid turns are now
+  lost too. No independently scored speaker accuracy for those clips.
+* S03E12 at 12:06–13:00, 15 cues and 21 units. Checked text and cached
+  Japanese evidence both without voices and with 13 aligned voice cues.
+  The final two runs preserved masculine self-reference and both address
+  directions. Speech still changed discomfort to dislike. No full-episode
+  translation, new ASR, or user-facing replacement was performed.
+
+### Voice identity across episodes
+
+Compared the existing cached timelines with ASS labels in two consecutive
+episodes. Cluster 02 had four Jinshi labels and one other in episode 11,
+then 21 Basen and four Jinshi in episode 12. Cluster 03 in episode 12 had
+61 Jinshi labels and one Basen. Even within a file the clusters are mixed.
+These counts compare timed overlaps, not verified speaker samples.
+
+The [upstream diarization pipeline](https://github.com/pyannote/pyannote-audio/blob/develop/src/pyannote/audio/pipelines/speaker_diarization.py)
+can expose cluster embeddings. Our service and cache carry no embeddings.
+Do not persist numeric IDs or silently enroll predicted names. An opt-in
+experiment would need a fixed model revision, same show and audio edition,
+independently confirmed clean anchors, separate held-out episodes, a minimum
+score and margin over competing voices, rejection of ambiguous samples,
+deletion controls and an explicit false-match assessment. No embedding
+comparison or persistent voice store was implemented.

@@ -960,6 +960,7 @@ async function tmdbFetchDetail({ id, mode, kind, season, episode, apiKey, fetchI
     : cleanText(data.original_name) || title;
   const year = parseYearValue(isMovie ? data.release_date : data.first_air_date);
   const credits = data.credits || {};
+  const characters = tmdbCharactersFromCredits(credits);
 
   let episodeInfo = null;
   if (!isMovie && (season !== null || episode !== null)) {
@@ -975,6 +976,26 @@ async function tmdbFetchDetail({ id, mode, kind, season, episode, apiKey, fetchI
       } catch (error) {
         if (isAbortError(error, signal)) throw error;
       }
+    }
+    // The existing season response may already include guest credits.
+    // Use character names only. Actor names and genders describe the performer.
+    const episodes = episode === null ? seasonData?.episodes : [matched];
+    const guests = new Map();
+    const known = new Set(characters.map(person => person.name.toLowerCase()));
+    for (const entry of Array.isArray(episodes) ? episodes : []) {
+      const names = new Set();
+      for (const guest of Array.isArray(entry?.guest_stars) ? entry.guest_stars : []) {
+        const name = cleanText(guest?.character);
+        const key = name.toLowerCase();
+        if (!key || known.has(key) || names.has(key)) continue;
+        names.add(key);
+        if (!guests.has(key)) guests.set(key, { name, count: 0 });
+        guests.get(key).count++;
+      }
+    }
+    for (const { name } of [...guests.values()].sort((a, b) => b.count - a.count)) {
+      if (characters.length >= MAX_CHARACTERS_PER_SOURCE) break;
+      characters.push({ name, role: '', description: '' });
     }
     const seasonNumberFromApi = Number(seasonData?.season_number);
     episodeInfo = {
@@ -1005,7 +1026,7 @@ async function tmdbFetchDetail({ id, mode, kind, season, episode, apiKey, fetchI
     overview: stripHtml(data.overview),
     genres: uniqueStrings(Array.isArray(data.genres) ? data.genres.map((genre) => genre?.name) : []),
     tags: uniqueStrings(tmdbKeywordNames(data.keywords)),
-    characters: tmdbCharactersFromCredits(credits),
+    characters,
     creators: tmdbCreatorsFromCredits(credits, data, isMovie ? 'movie' : 'series'),
     episode: episodeInfo,
     url: cleanText(data.homepage) || `https://www.themoviedb.org/${isMovie ? 'movie' : 'tv'}/${encoded}`,

@@ -1459,3 +1459,20 @@ test('repeated phrase guidance is local to the actual request and respects disab
     }
   }
 });
+
+test('speaker ID keyed replies retain original line numbers and validate evidence IDs', async () => {
+  const llm = client('http://localhost:9000');
+  llm.chat = async messages => {
+    const body = JSON.parse(messages[1].content);
+    assert.deepEqual(body.lines, { L1: { text: 'Hello', to: 'C2' }, L2: { text: 'Hi' } });
+    return { content: '{"L2":{"speaker":"C2","listener":null,"supporting":["L1"]},"L1":["C1","C2",["L1","L42"]],"L9":[]}' };
+  };
+  const args = { cast: {}, lines: [{ n: 25, text: 'Hello', to: 'C2' }, { n: 26, text: 'Hi' }], keyed: true };
+  assert.deepEqual(await llm.identifySpeakers(args), [
+    { n: 26, speaker: 'C2', to: null, evidence: [25] }, { n: 25, speaker: 'C1', to: 'C2', evidence: [25] },
+  ]);
+  llm.chat = async () => ({ content: '{"L1":[],"L1":["C2","C1",["L1"]]}' });
+  await assert.rejects(llm.identifySpeakers(args), /No usable/);
+  llm.chat = async () => ({ finish: 'length', content: '{"L1":["C1","C2",["L1"]]}' });
+  await assert.rejects(llm.identifySpeakers(args), /No usable/);
+});

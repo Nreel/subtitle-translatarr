@@ -168,6 +168,35 @@ directory. Never supply previous app output as a reference.
    unlabelled material and a second pass without manually supplied identities.
    See the [observations](scene-evaluation.md#isolated-listener-retries).
 
+## Episode identity checks
+
+Use `node --test test/speakers.test.js test/audio-speakers.test.js test/metadata.test.js test/openai-compatible.test.js`.
+The queued integration case is in `test/app.test.js` under “temporary episode cast”.
+
+For a private comparison, inspect retained translation jobs and output paths
+and verify the actual stream index, codec and title with ffprobe. Exclude
+generated translations and unverified sidecars from comparisons. Check the
+queue and inference activity first. Use a disposable data directory and
+output folder. Keep media, dialogue and local results outside Git.
+
+1. Load the whole embedded source and normalize the same-target profile.
+   Call `episodeCast` with all units, that profile, its season record and
+   other same-title, same-target normalized profiles. Compare against the
+   saved cast alone. Keep temporary candidates out of the translation brief.
+2. Run `mapSpeakers` on both the whole episode and an isolated excerpt.
+   Use `speakerHints` to include explicit labels when scoring. Preserve the
+   original 24-line boundaries for the full run. For clip translation, rebase
+   only the selected results to the clip indices and recompute `speakerKey`
+   with the clip's actual track, units, episode cast and event timings.
+   Supply that same cast as `speakerMap.characters`.
+3. Inspect both IDs, incoming hints, draft, retries and final meaning.
+   Count missing identities separately from reversed and unsupported guesses.
+   Inspect the surrounding turns when the two runs disagree. Include a scene
+   with a different pair and no supporting names. Repeat with cached voices
+   on labelled material. Never reuse numeric clusters across episodes.
+
+See [phase findings](scene-evaluation.md#episode-cast-and-dialogue-mapping).
+
 ## Local findings
 
 Measured on the [Windows profile](audio-analysis.md) with the application

@@ -629,7 +629,7 @@ whole timed cue and only annotates parts addressing the listener. Conflicting
 assignments, dialogue dashes, recognized group speech, quotations and
 register exceptions prevent this recovery. A passing mention is insufficient.
 With speaker identification enabled, the model reviews 24 lines at a time plus up to three
-neighboring lines on each side. It can only assign saved cast IDs. Missing evidence, duplicate
+neighboring lines on each side. It can only assign IDs from the [episode cast](#episode-cast-matching). Missing evidence, duplicate
 line assignments and conflicts with recognized labels are discarded. Dialogue alone may
 leave identities unknown or yield mistakes. With saved address rules and known
 speakers throughout the batch, the model focuses on identifying listeners.
@@ -676,6 +676,39 @@ translations only. No context mode omits speaker hints. For supported targets, c
 words in multiword glossary entries are tolerated unless strict matching applies.
 Within one batch, a non-strict term can move to an adjacent display line of the same
 timed cue with the same explicit speaker label if that line does not also require it.
+
+### Episode cast matching
+
+After generating context, the server retains a small index of up to 24
+provider characters with names, native spellings, aliases and character
+gender. Older profiles have no index. Translation makes no new provider
+requests. TMDB season responses can contribute guest character names,
+prioritizing recurring guests within the existing 20-character provider
+limit. Actor names and actor genders are excluded.
+
+When identification is on, the worker looks for subtitle labels, bracketed
+names and names used in direct address. Exact, unique provider spellings can
+link a label to an existing card. A manually saved profile keeps its cast
+membership. A generated cast can gain up to eight temporary candidates,
+within the 100-character limit. Another season of the same title and target
+can supply a matching name. A capitalized role at the start of a longer
+role description is weaker evidence. It requires repeated calls in separate
+cues and another qualifying role. It never acts as a speaker label.
+The worker does not copy another season's relationships, forms of address,
+translated names or speech instructions. Candidate matches do not write to
+the profile. Explicitly regenerating context still replaces the profile.
+
+The mapper checks evidence within each window, separating scenes at gaps
+over three seconds. For unlabelled text with named participants, a unique
+first name can narrow the choices. One name alone can support a listener
+on a call but cannot establish both turns. Two locally supported people
+without voice hints, labels or saved rules can use short request-local IDs
+that map back to the original subtitle numbers. The usual mapping prompt
+remains available for other windows. An explicit speaker and a clear
+single-line question can also recover a missing listener. Unrecognized
+speaker labels block guesses and voice propagation for the disputed cluster.
+Punctuation and roles are heuristics. Even an apparently complete pair can
+be wrong. See [evaluation](scene-evaluation.md#episode-cast-and-dialogue-mapping).
 
 ### Forms of address
 

@@ -302,7 +302,7 @@ Select one or more providers for title metadata / context generation. With multi
 | --- | --- | --- |
 | AniList | None | Anime synopsis, genres, tags, structured characters (gender/age/role/aliases/description). |
 | Jikan (MyAnimeList) | None | Anime/manga synopsis, genres, themes, characters; rate-limited. |
-| TMDB | API key or v4 read token | Movies/TV overview, genres, keywords, cast, episode details. |
+| TMDB | API key or v4 read token | Movies/TV overview, genres, keywords, cast, episode details and guest characters when included in season data. |
 | TVmaze | None | TV series/episode summaries, genres, cast. |
 | OMDb (IMDb) | API key | Movie/series plot, genre, director/writers. |
 
@@ -569,8 +569,8 @@ See [setup and limitations](audio-analysis.md) for the service URL and token.
 
 In Settings → Language profile, **Identify speakers and listeners before translation**
 (`languageProfile.identifySpeakers`, off by default) adds a dialogue pass to each queued
-translation with a matching season cast and context enabled. The server can read subtitle
-labels while your model is offline. The model receives text and saved characters, no audio.
+translation with an available cast and context enabled. The server can read subtitle
+labels while your model is offline. The model receives text and [episode cast candidates](translation-pipeline.md#episode-cast-matching), no audio.
 Open a character under **Edit context** to correct gender, relationships or how they speak.
 Even with the extra pass off, a matching subtitle label can trigger speaker and listener
 agreement checks for supported targets when context is enabled. The app requests one correction at temperature
