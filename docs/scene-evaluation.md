@@ -534,3 +534,78 @@ returned without pipeline warnings. Only 75 distinct units were evaluated.
 See [replay](dialogue-benchmark.md#full-audio-as-episode-context). These are
 qualitative observations on selected scenes. A fixed note replay does not
 measure the likelihood of generating the right note on another episode.
+
+## Scene evidence and temperature
+
+Follow-up to 9538d10 using the same model and two embedded sources. Rechecked
+retained history, streams, queue and model. Reused private speech results.
+No past translations as references. Isolated clips only. See the
+[replay procedure](dialogue-benchmark.md#scene-evidence-controls).
+
+### Scene controls
+
+Five scenes, two passes in opposite order. In addition to the Jinshi
+exchange, flashback and duel, sampled a political monologue at 285–318 s
+and a greeting interrupted by a third party at 576–615 s. Fixed each
+automatic map across arms. Some scenes lacked reliable labels. Regenerated
+notes for each pass at zero temperature. No changes to speaker mapping.
+
+* Compared no note, labelled source dialogue notes, the same with overlapping
+  audio windows and the same with the full transcript. All ten full-track
+  requests returned empty notes under this prompt. Count as fallbacks, not
+  evidence for or against full speech. Shorter inputs produced notes, but
+  one confused who made a promise and another described transcript quality.
+  Even a correct note about discomfort failed to prevent stronger wording.
+* Follow-up on the two court scenes compared complete source dialogue,
+  the same dialogue paired with cached speech per cue, and a one-sentence
+  distinction generated from the pairs. Both direct variants preserved
+  discomfort in both runs each. Both generated distinctions were correct,
+  yet neither corrected the translation. The next cue still sounded awkward.
+  Dialogue alone here means the extra context. Translation retained speech.
+* Replayed the duel with its fixed automatic map and the greeting with
+  an empty map. Compared baseline, direct dialogue and dialogue grouped
+  by original display lines. Both direct variants kept greeting, compliment
+  and response in place twice. Baseline shifted the greeting and combined
+  clauses later. The duel still showed inconsistent first-person agreement.
+  No proof of a general benefit. Earlier whole-cue regressions still stand.
+
+### Sampling controls
+
+No generated notes. System mode, reasoning off, eight lines, top-p 0.95,
+top-k 64. Three passes per temperature and scene, forward, reverse and
+mixed order. Verified serialized first request sampling and identical
+first message hashes within each scene. Later prompts can differ with
+continuity and retries. Excluded preliminary court runs that mistakenly
+used the duel map. Reran with explicit checks for speaker, listener and
+directional rule. The greeting used no map. The duel used the same partial
+automatic map as in the first experiment.
+
+| Temperature | Discomfort preserved / 3 | Greeting and compliment at correct IDs / 3 | Wrong masculine address to female duelist on follow-up / 3 |
+| --- | --- | --- | --- |
+| 0 | 0 | 0 | 1 |
+| 0.2 | 0 | 0 | 0 |
+| 0.5 | 1 | 1 | 1 |
+| 0.8 | 0 | 2 | 2 |
+| 1 | 2 | 3 | 0 |
+
+Counted trouble getting along as different from discomfort. Neutral
+wording can avoid a visible agreement error. All 15 court trials kept
+masculine self-reference and both address directions. The duel's separate
+listener correction used temperature zero and returned correct agreement
+in all 15. No temperature fixed the first-strike wording reliably. The nine
+misaligned greeting runs also warned about a glossary term on a shifted
+line. Higher sampling varied terminology and register. These three checks
+are not overall translation scores.
+
+At 0.2 tried caps of 4, 6, 10 and 12 twice in reverse order on the court
+exchange and greeting. Actual batches can be smaller to keep cues together.
+Discomfort was preserved 2/2, 2/2, 1/2 and 2/2 respectively. In the
+greeting, four dropped a compliment, six dropped a reply, ten lost a
+question, and twelve combined turns. One twelve-line run leaked a numbered
+JSON field into subtitle text. All returned the expected number of IDs.
+Prioritize a synthetic regression for leaked fields and shifted meaning.
+
+Total across the four experiments was 125 accepted scene runs and 2,023
+returned units including repetitions. Keep saved settings unchanged.
+Prefer testing direct, bounded neighbouring dialogue with stable cue IDs
+over adding a summary pass. Separate cue retention from fluency scoring.

@@ -371,3 +371,28 @@ Keep transcripts, summaries, cast data and translations outside Git.
    agreement, omissions and address. Overlapping windows can repeat turns.
    A window timestamp does not identify a speaker. Never save inferred
    episode details into the season profile.
+
+## Scene evidence controls
+
+Use [bench/scene.js](../bench/scene.js) with the same isolated pipeline
+as above. Select complete dialogue events for each excerpt, label each
+with the first unit's known speaker and join wrapped source text with a
+space. Keep unknown labels absent. Freeze the automatic map before testing.
+
+* Pass the resolved client, dialogue, full transcript rows, scene range
+  **in milliseconds**, mode and abort signal to `sceneNote`. Compare
+  `dialogue` (no speech in the note request), `local` (overlapping windows)
+  and `episode` (all windows). The translation itself retains the same
+  per-cue speech in every arm where available. Omit blank notes and count
+  these fallbacks separately. Append the nonempty note as fallible context.
+  Regenerate for every trial, reverse order and repeat a no-note control.
+* For direct evidence, append `JSON.stringify(pairedDialogue(dialogue, byEvent))`
+  as context-only data instead. Omit the second argument for the equivalent
+  dialogue control. Try preserving each cue's display lines as a nested
+  array. Keep translation IDs intact. For a separate contrast control, use
+  `distinctionMessages` with temperature zero and a 150-token reply limit.
+* Check individual cues against their source, especially after a wrapped
+  cue. Count shifted clauses separately from lost meaning. Run temperature
+  sweeps with generated notes off. Verify the outgoing sampling values
+  and compare message hashes at the first batch. Earlier translations can
+  change later requests. Score after normal retries and log retry settings.

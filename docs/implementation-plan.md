@@ -1,5 +1,22 @@
 # Audio translation implementation and handoff
 
+## Resume here — scene and settings experiments
+
+After 9538d10, tested only. See [findings and exclusions](scene-evaluation.md#scene-evidence-and-temperature)
+and [controls](dialogue-benchmark.md#scene-evidence-controls). 588 Node tests
+passed. Saved temperature 1 and eight-line limit unchanged. Queue empty,
+model loaded and idle. No deployment or release. No private inputs in Git.
+
+Temperature alone did not explain agreement errors or omissions. Do not
+change defaults from these small samples. Direct scene dialogue was more
+promising than generated notes. Keep optional transcript-first translation
+deferred. If asked to implement fixes, reproduce JSON field leakage inside
+a returned string and silent cue shifts with synthetic fixtures first.
+Check wrapped clauses crossing an ID even when the response count passes.
+Then compare bounded neighbouring cues against direct scene dialogue on
+unseen material with and without speaker labels. Keep notes separate from
+saved cast and address rules. No automatic note injection recommended.
+
 ## Resume here — continuous audio context pilot
 
 After the successful v2.14.1 release (9d09862, Ubuntu healthy), tested
