@@ -4912,8 +4912,9 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
 });
 
 test('Japanese speech retries independently, preserves English ASS cues and can be switched off', { skip: integrationSkip }, async () => {
+  // PCM avoids version-dependent AAC priming offsets in the muxed subtitle times.
   const dir = tempDir('translatarr-speech-');
-  const { video } = await makeVideoFixtures(dir, tools, 'jpn');
+  const { video } = await makeVideoFixtures(dir, tools, 'jpn', 'pcm_s16le');
   const { REVISION } = require('../src/core/transcription');
   const mock = await startMockOpenAICompatible({ catalogue: false });
   const app = makeApp(dir);
@@ -4988,7 +4989,7 @@ test('Japanese speech retries independently, preserves English ASS cues and can 
 
     // A cached retranslation and a cold episode share the same passes.
     await app.updateSettings({ languageProfile: { japaneseSpeech: true } });
-    const second = await makeVideoFixtures(path.join(dir, 'second'), tools, 'jpn');
+    const second = await makeVideoFixtures(path.join(dir, 'second'), tools, 'jpn', 'pcm_s16le');
     await sendWebhook(app, 'sonarr', sonarrDownloadPayload({
       videoPath: second.video, seriesId: 2, tvdbId: 102, episodeFileId: 11,
     }));

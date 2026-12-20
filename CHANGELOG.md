@@ -2,7 +2,10 @@
 
 Versions follow semver.
 
-## 2.14.0
+## 2.14.1
+
+The v2.14.0 tag did not publish. This release includes its changes and
+fixes a platform-dependent timestamp in the speech integration test.
 
 - Reuse saved voice timings and transcripts across restarts and retranslations.
   Clear audio analysis for a single episode when needed.
