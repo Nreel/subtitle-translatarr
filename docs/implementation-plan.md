@@ -1,6 +1,77 @@
 # Audio translation implementation and handoff
 
-## Resume here — deployed on Ubuntu, publication paused
+## Resume here — history and audio tasks 1–4 complete locally
+
+Pause for compact. No deployment, push, release, model installation, episode
+rerun or live settings change. The deployment checkpoint below still applies.
+Read this handoff and the linked guides first. Work without subagents. Check
+Git status and recent commits. Preserve user edits, models and media. Before
+any live test check queue and services, use isolated fixtures, verify origin
+against history and actual streams for reference comparisons, and keep private
+data and target-language preferences out of public files.
+
+* **History** now merges retained events and completed jobs by time in one
+  scrolling table. Default All history includes warnings and errors. Server
+  search still covers 100 saved events and 200 jobs before pagination. The UI
+  takes the newest N of both prefixes with distinct row IDs. No API migration.
+  Successful per-batch progress noise stays suppressed.
+* **Speech** uses tagged audio across Qwen's 30 languages. Checked the
+  [model card](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) and installed
+  runtime language list. The caller and companion had hardcoded Japanese.
+  Keep the persisted `japaneseSpeech` key and Japanese prompt field for
+  compatibility. Other languages use `transcript` and `speechLanguage`.
+  Only Japanese currently receives vocabulary hints. Default selection is
+  first supported tagged audio, default stream first. Opt-in
+  `preferMatchingAudio` prefers a pair allowed by the source profile.
+  Keep manual choices, existing voice preferences and mismatch handling.
+  Review [selection](audio-analysis.md#speech-for-translation) and
+  [protocol](inference-server.md#speech-recognition). Update both apps
+  before testing other languages live. Older companions advertise one language.
+  Rescan old files with missing language tags after upgrading.
+* **Invalid audio** was a timing boundary, not a malformed FLAC. The reported
+  S01E11 ended at 1,419,968 ms but the final window ended at 1,420,000.
+  The companion previously rejected the entire request before model loading.
+  Re-extracted the real audio temporarily on Ubuntu and exercised the new
+  STREAMINFO bounds logic. All 623 windows remained, exactly one changed,
+  zero overruns. The app restores original times for validation of saved
+  results and cache reuse. The companion independently bounds clips. Cues
+  starting past EOF use text. Permanent input errors and unsupported languages
+  fall back without retry loops. No live transcription or translation was run.
+* **Replacements** already missed the disk cache on filesystem identity
+  changes. Same-path Arr ID changes now invalidate both audio results,
+  subtitle extraction and previews, including when API sync beats the webhook.
+  A Download listing its replacement path in deletedFiles cannot remove the
+  new entry. Tested unchanged timestamps and duplicate notifications.
+  If all identity attributes including Arr ID are preserved, clear the cache
+  manually. See [integrations](integrations.md) and [cache](audio-analysis.md#saved-voice-timings).
+* **Validation** passed 598 Node and 22 companion tests, standalone ZIP
+  build and isolated headless Chrome checks for ordering, warnings, errors,
+  scrolling through 42 mixed entries, search and default/save of pairing.
+  Model calls in automated tests used doubles. Multilingual GPU quality
+  remains unverified. No weights or private clips belong in Git.
+
+### Next scope — tasks 5–9, then pause again
+
+5. Re-translate currently reuses compatible caches. Offer reuse vs fresh
+   analysis when safe. Preserve backups, cancellation, queue exclusions
+   and unrelated episodes. Avoid silently clearing anything on cancel.
+6. Show accurate live queue stages and available outputs. Keep per-batch
+   progress out of retained history.
+7. Let authenticated users inspect per-episode analysis. Validate cache
+   identity and avoid exposing stale/private evidence in logs.
+8. Preview the initial translation request with actual settings. Redact
+   credentials and avoid sending a request or altering queue state.
+9. Extend model selection and actually test downloading and switching a
+   second speech model separately. The current loader recognizes Qwen3-ASR
+   1.7B and 0.6B. Other families need adapters. Keep capability languages,
+   cache separation, group release and standby restoration correct. Document
+   tested steps and preserve installed profiles. Check [model setup](model-setup.md).
+
+Stop after 9 for compact. Task 10 is a separate reliability review of the
+translation pipeline, settings interactions and Arr lifecycle. No publishing
+or deployment without a new request.
+
+## Previous checkpoint — deployed on Ubuntu, publication paused
 
 The user stopped release preparation and requested a handoff. Do not push,
 tag, publish or redeploy without a fresh request. The latest published

@@ -25,7 +25,7 @@ test('Japanese transcription validates results and caches only complete matching
     if (req.url === '/v1/capabilities') {
       return reply({ operations:['transcribe'], speechGroups: mode === 'alternate',
         speech: mode === 'alternate' ? { model: 'alternate', language: 'ja', revision: 'v2' }
-          : { language:'ja', revision:REVISION } });
+          : { language:'ja', languages: mode === 'en' ? ['ja','en'] : undefined, revision:REVISION } });
     }
     if (req.method === 'POST') {
       uploads++;
@@ -38,7 +38,9 @@ test('Japanese transcription validates results and caches only complete matching
       for await (const chunk of req) chunks.push(chunk);
       const bytes = Buffer.concat(chunks);
       const size = Number(req.headers['x-options-bytes']);
-      assert.equal(JSON.parse(bytes.subarray(0, size)).language, 'ja');
+      const opts = JSON.parse(bytes.subarray(0, size));
+      assert.equal(opts.language, mode === 'en' ? 'en' : 'ja');
+      if (mode === 'en') assert.deepEqual(opts.windows, [[0, 1000]]);
       assert.equal(bytes.subarray(size, size + 4).toString(), 'fLaC');
       id = req.headers['x-task-id'];
       return reply({ id });
@@ -48,7 +50,7 @@ test('Japanese transcription validates results and caches only complete matching
     const result = { id, operation:'transcribe', state:'finished' };
     if (mode === 'abort') return reply({ ...result, state:'running' });
     if (mode === 'changed') await fs.appendFile(video, 'changed');
-    const row = { start:0, end:900, text:'日本語', private:'excluded' };
+    const row = { start:0, end:mode === 'en' ? 1000 : 900, text:'日本語', private:'excluded' };
     reply({ ...result, segments:mode === 'partial' ? [] : [row] });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -93,11 +95,21 @@ test('Japanese transcription validates results and caches only complete matching
   }
   await new Promise(resolve => server.listen(Number(new URL(options.url).port), '127.0.0.1', resolve));
   await cache.clear(video);
+  mode = 'ok';
+  const late = { ...options, language: 'en', windows: [[0, 1032], [1100, 1400]], vocabulary: [] };
+  await assert.rejects(transcribe(late), /does not support en/);
+  mode = 'en';
+  const bounded = await transcribe(late);
+  assert.deepEqual(bounded, [{ start: 0, end: 1032, text: '日本語' }, { start: 1100, end: 1400, text: '' }]);
+  mode = 'ok';
+  assert.deepEqual(await transcribe(late), bounded);
+  await assert.rejects(transcribe({ ...late, language: 'ja' }), /Invalid/);
+  await cache.clear(video);
   mode = 'changed';
   await assert.rejects(transcribe(options), /Media changed/);
   mode = 'abort';
   await assert.rejects(transcribe({...options,progress:stage => {
-    if (stage === 'Transcribing Japanese') controller.abort();
+    if (stage === 'Transcribing JA speech') controller.abort();
   }}), /abort/i);
   assert.equal(deletes, 1);
   assert.equal(await cache.clear(video), 0);
@@ -128,9 +140,9 @@ test('speech survives context-off requests without exposing character informatio
   assert.doesNotMatch(JSON.stringify(messages), /Private/);
 });
 
-test('missing or non-Japanese audio uses subtitles even under the wait policy', async () => {
+test('missing or unsupported audio uses subtitles even under the wait policy', async () => {
   const { Worker } = require('../src/core/worker');
-  for (const audioStreams of [[], [{ code: 'EN', index: 1 }], [{ code: null, index: 2 }]]) {
+  for (const audioStreams of [[], [{ code: 'BG', index: 1 }], [{ code: null, index: 2 }]]) {
     const stages = [];
     const job = { titleId: 't', trackId: 's', filePath: '/example' };
     const file = { path: job.filePath, tracks: [{ id: 's', audioStreams }] };
@@ -144,4 +156,36 @@ test('missing or non-Japanese audio uses subtitles even under the wait policy', 
     assert.deepEqual(worker.speech.get(job), { trackId: 's' });
     assert.equal(job.audioRetryAt, undefined);
   }
+});
+
+test('speech pairing follows allowed dialogue languages and never forces a match when disabled', () => {
+  const { selectSourceTrack, speechStream } = require('../src/core/tracks');
+  const audioStreams = [{ code: 'JA', index: 1 }, { code: 'EN-US', index: 2 }];
+  const tracks = ['FR', 'EN'].map(code => ({ id: code, language: { code }, dialogue: true, audioStreams }));
+  const profile = { targetLang: 'DE', sourceLanguages: ['FR', 'EN'], japaneseSpeech: true, audioMismatch: 'skip' };
+  const pick = () => selectSourceTrack(tracks, profile).track;
+  assert.equal(pick().id, 'FR');
+  assert.equal(speechStream(pick(), profile).index, 1);
+  profile.preferMatchingAudio = true;
+  assert.equal(pick().id, 'EN');
+  assert.equal(speechStream(pick(), profile).index, 2);
+  profile.sourceLanguages = ['FR'];
+  assert.equal(pick().id, 'FR');
+  assert.equal(speechStream(pick(), profile).index, 1);
+  profile.audioSpeakers = true;
+  assert.equal(pick(), null);
+  profile.audioMismatch = 'text';
+  assert.equal(speechStream(pick(), profile), undefined);
+});
+
+test('non-Japanese speech retains its language on wrapped dialogue without leaking cast information', async () => {
+  const { OpenAIClient } = require('../src/core/openai');
+  const client = new OpenAIClient({ baseUrl: 'http://localhost', model: 'test', contextMode: 'none' });
+  let messages;
+  client.chat = async input => { messages = input; return { content: '{"1":"Hello","2":"there"}' }; };
+  const speechCue = { count: 2 };
+  await client.translate({ texts: ['Hi', 'there'], sourceLang: 'EN', targetLang: 'DE',
+    hints: [1, 2].map(() => ({ transcript: 'Wait here', speechLanguage: 'en', speechCue, speakerName: 'Private' })) });
+  assert.doesNotMatch(JSON.stringify(messages), /Private|japanese/i);
+  assert.deepEqual(JSON.parse(messages.at(-1).content).cues, [{ lines: [1, 2], transcript: 'Wait here', speechLanguage: 'en' }]);
 });

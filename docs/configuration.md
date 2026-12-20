@@ -425,6 +425,7 @@ Defaults (normalized on load/save):
     "identifySpeakers": false,
     "audioSpeakers": false,
     "japaneseSpeech": false,
+    "preferMatchingAudio": false,
     "audioMismatch": "analyze",
     "audioOffline": "text",
     "sourceLangLlmConfirm": false,
@@ -549,9 +550,12 @@ Set the subtitle server environment variable `AUDIO_ANALYSIS_REVISION` (default
 `community-1`) to a new identifier after changing models or analysis options at
 the same address. Restart the app to use the new [voice cache revision](audio-analysis.md#saved-voice-timings).
 
-**Use Japanese speech for translation** (`languageProfile.japaneseSpeech`, default false)
-uses [Qwen on the audio service](audio-analysis.md#japanese-speech-for-translation).
-Existing subtitles supply timings. The first tagged Japanese audio supplies speech.
+**Use speech for translation** (`languageProfile.japaneseSpeech`, default false)
+uses [Qwen on the audio service](audio-analysis.md#speech-for-translation).
+The historical key is retained for compatibility. Subtitles supply timings.
+The first supported tagged audio stream supplies speech. **Prefer matching audio
+and subtitle languages** (`languageProfile.preferMatchingAudio`, default false)
+prioritizes matching allowed subtitles and audio when speech is on.
 Enabled independently of voice matching. The same `audioOffline` policy controls retries.
 The subtitle server expects Qwen3-ASR-1.7B at revision
 `7278e1e70fe206f11671096ffdd38061171dd6e5`. Set `AUDIO_SPEECH_MODEL` and

@@ -81,6 +81,7 @@ class Library {
     kick = () => {},
     recordEvent = () => {},
     cacheDir = null,
+    invalidateMedia = async () => {},
   }) {
     this.settings = settings;
     this.state = state;
@@ -91,6 +92,7 @@ class Library {
     this.kick = kick;
     this.recordEvent = recordEvent;
     this.cacheDir = cacheDir;
+    this.invalidateMedia = invalidateMedia;
   }
 
   guessUntaggedLanguage() {
@@ -339,7 +341,7 @@ class Library {
    * selection are filled in by Rescan title / webhook events, which avoids
    * probing every file in a large library during a title sync.
    */
-  upsertFileMetadata(title, meta) {
+  async upsertFileMetadata(title, meta) {
     if (!title || !meta || typeof meta !== 'object') return null;
     const rawPath = typeof meta.path === 'string' ? meta.path : '';
     const mappings = this.settings.getPathMappings();
@@ -357,6 +359,12 @@ class Library {
       if (candidate.isFile()) stat = candidate;
     } catch {
       stat = null;
+    }
+    // Don't overwrite the old Arr ID before the replacement check. A sync
+    // can arrive before the Download webhook, or be the only notification.
+    if (existing?.arrFileId != null && meta.arrFileId != null && existing.arrFileId !== meta.arrFileId) {
+      if (stat) return this.upsertFileFromMeta(title, meta, { inspectDialogue: false });
+      return existing;
     }
     const exists = Boolean(stat);
     const fileId = existing?.id ?? fileIdFor(mappedPath);
@@ -437,6 +445,7 @@ class Library {
       const profile = this.settings.getLanguageProfile();
       const moved = this.backupStaleTargetSidecars(mappedPath, profile.targetLang);
       this.queue.removeForFile(mappedPath, { reason: 'Media file was updated' });
+      await this.invalidateMedia(existing);
       try {
         this.recordEvent({
           kind: 'notification',
@@ -687,6 +696,7 @@ class Library {
       if (inScope && !foundPaths.has(file.path)) {
         delete title.files[file.id];
         this.queue.removeForFile(file.path, { reason: 'Media file is no longer on disk' });
+        await this.invalidateMedia(file);
       }
     }
     title.updatedAt = new Date().toISOString();
@@ -1279,9 +1289,9 @@ class Library {
         const choice = selectSourceTrack(fileTracks, profile);
         if (choice.action === 'translate') chosen = choice.track;
       }
-      if (!chosen && profile.audioSpeakers) {
+      if (!chosen && (profile.audioSpeakers || (profile.japaneseSpeech && profile.preferMatchingAudio))) {
         chosen = selectSourceTrack(fileTracks, profile, { ignoreTargetSubtitle: true }).track;
-        if (!chosen && profile.audioMismatch === 'skip') continue;
+        if (!chosen && profile.audioSpeakers && profile.audioMismatch === 'skip') continue;
       }
       if (!chosen) chosen = fileTracks.find((track) => track.translatable) ?? null;
       if (chosen && !seen.has(chosen.id)) {

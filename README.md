@@ -6,14 +6,14 @@ embedded subtitle streams and sibling sidecar subtitle files, translates into yo
 target language through an OpenAI-compatible backend, and writes the result next to the
 video file.
 
-**Start here for local models:** [Install Gemma, Community-1 and Japanese speech recognition](docs/model-setup.md).
+**Start here for local models:** [Install Gemma, Community-1 and speech recognition](docs/model-setup.md).
 For everyday use see [Start and stop Inference Server](inference-server/README.md#already-installed-start-here).
 The [Windows and Ubuntu example](docs/audio-analysis.md) covers hardware and tuning.
 It includes a [tested PolyStrata configuration on a 16 GB RTX 5070 Ti](docs/audio-analysis.md#tested-hardware-and-models),
 how to leave GPU memory for voice analysis, and results from subtitle tests.
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
 Use the [standalone installation guide](inference-server/README.md) for native Windows or Linux Compose with CPU or NVIDIA GPU.
-[Japanese speech recognition](docs/inference-server.md#japanese-transcription-preview) is an optional queue step. Keep existing subtitle timings and see both sources in Active jobs. [Wrapped dialogue](docs/translation-pipeline.md#speaker-and-listener-hints) shares a single transcript across its lines when they fit in one request.
+[Speech recognition](docs/inference-server.md#speech-recognition) is an optional queue step. Keep existing subtitle timings and see both sources in Active jobs. [Wrapped dialogue](docs/translation-pipeline.md#speaker-and-listener-hints) shares a single transcript across its lines when they fit in one request.
 Repeat translations [reuse saved speaker timings](docs/audio-analysis.md#saved-voice-timings), even when the audio service is offline.
 With context enabled, [surrounding dialogue](docs/translation-pipeline.md#surrounding-dialogue) shows the translator which lines belong together and who speaks when known. Suspicious shifts between cues trigger a retry.
 With speaker identification enabled, [episode cast matching](docs/translation-pipeline.md#episode-cast-matching) can recognize alternative names and fill gaps in generated casts without editing your season cards.

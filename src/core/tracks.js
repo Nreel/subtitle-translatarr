@@ -13,6 +13,20 @@ const subtitle = require('./subtitle');
 const { normalizeSourceLanguages, normalizeTrackPreference, languageProfileKey } = require('./language-profile');
 const { createCancelledError, isCancelledError } = require('./util');
 
+// Codes in the language profile, including TL for Filipino.
+const speechLanguages = new Set('ZH EN YUE AR DE FR ES PT ID IT KO RU TH VI JA TR HI MS NL SV DA FI PL CS TL FA EL RO HU MK'.split(' '));
+
+function speechStream(track, profile) {
+  const streams = (track?.audioStreams || []).filter(s => speechLanguages.has(languageProfileKey(s.code)));
+  const requireMatch = profile.audioSpeakers && ['skip', 'text'].includes(profile.audioMismatch);
+  if (profile.preferMatchingAudio || requireMatch) {
+    const code = languageProfileKey(trackLanguageCode(track, profile.sourceLangMode, profile));
+    const match = streams.find(s => languageProfileKey(s.code) === code);
+    if (match || requireMatch) return match;
+  }
+  return streams[0];
+}
+
 const SIDECAR_FORMAT = { srt: 'srt', ass: 'ass', ssa: 'ass', vtt: 'vtt' };
 const POSITIVE_DIALOGUE_TOKENS = new Set(['dialog', 'dialogue']);
 const NEGATIVE_DIALOGUE_TOKENS = new Set([
@@ -365,11 +379,15 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
   }
 
   let priority = normalizeSourceLanguages(profile?.sourceLanguages);
-  const audio = profile.audioSpeakers && list.find((track) => track?.audioStreams)?.audioStreams;
+  const audio = (profile.audioSpeakers || (profile.japaneseSpeech && profile.preferMatchingAudio)) && list.find((track) => track?.audioStreams)?.audioStreams;
   if (audio && priority.length) {
-    const ordered = audio.map(({ code }) => priority.find((lang) =>
+    const eligible = profile.japaneseSpeech && profile.preferMatchingAudio
+      ? [...audio.filter(s => speechLanguages.has(languageProfileKey(s.code))),
+        ...(profile.audioSpeakers ? audio.filter(s => !speechLanguages.has(languageProfileKey(s.code))) : [])]
+      : audio;
+    const ordered = eligible.map(({ code }) => priority.find((lang) =>
       languageProfileKey(lang) === languageProfileKey(code))).filter(Boolean);
-    priority = [...new Set(profile.audioMismatch === 'skip' ? ordered : [...ordered, ...priority])];
+    priority = [...new Set(profile.audioSpeakers && profile.audioMismatch === 'skip' ? ordered : [...ordered, ...priority])];
     if (!priority.length) return { action: 'skip', reason: 'no-audio-match', targetPresent: false, track: null, sourceLang: null };
   }
   if (priority.length === 0) {
@@ -440,7 +458,7 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
     }
   }
 
-  if (audio && profile.audioMismatch === 'skip') {
+  if (audio && profile.audioSpeakers && profile.audioMismatch === 'skip') {
     return nonDialogueFallback || { action: 'skip', reason: 'no-audio-match', targetPresent: false, track: null, sourceLang: null };
   }
 
@@ -531,7 +549,7 @@ function findVideoFiles(folder, { maxDepth = 5, signal } = {}) {
   return files.sort();
 }
 
-/** Loads subtitle tracks for translation, with mtime-keyed caching. */
+/** Loads subtitle tracks for translation, with file identity caching. */
 /**
  * Extract just the first subtitle cues of an embedded track by streaming
  * ffmpeg's SRT/ASS output to stdout and stopping the process as soon as enough
@@ -631,14 +649,9 @@ class TrackLoader {
   }
 
   cacheKey(track) {
-    let mtime = 0;
-    try {
-      const target = track.source === 'sidecar' ? track.path : track.videoPath;
-      mtime = fs.statSync(target).mtimeMs;
-    } catch {
-      mtime = 0;
-    }
-    return `${track.id}|${mtime}`;
+    const target = track.source === 'sidecar' ? track.path : track.videoPath;
+    const stat = fs.statSync(target, { bigint: true, throwIfNoEntry: false });
+    return [track.id, stat?.dev, stat?.ino, stat?.size, stat?.mtimeNs, stat?.ctimeNs].join('|');
   }
 
   async loadTrack(track, { signal, previewLines = 4 } = {}) {
@@ -806,6 +819,7 @@ class TrackLoader {
 }
 
 module.exports = {
+  speechStream,
   classifyDialogueHints,
   classifyTrackFlags,
   detectAssDialogue,

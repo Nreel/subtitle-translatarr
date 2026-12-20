@@ -177,6 +177,9 @@ test('source codes trim whitespace and unknown iso3 codes fall back safely', () 
 });
 
 const DETECTION_SAMPLES = {
+  MS: 'awak mahu ke bilik sahaja',
+  FA: 'این برای شما است',
+  YUE: '佢哋喺邊度？',
   AF: 'ek het baie goed hulle',
   AR: 'مرحبا كيف حالك',
   BG: 'това много имам',

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from engine import Engine
 from standby import Standby
-from speech import Speech, MODEL, parse_options
+from speech import Speech, LANGUAGES, MODEL, parse_options
 from tasks import Tasks, Problem, MAX_UPLOAD, MAX_RESULTS, TTL, log
 
 ROOT = Path(__file__).resolve().parent
@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
         operations = ["diarize"]
         info = None
         if speech:
-            info = dict(model=getattr(speech, "name", MODEL), revision=speech.revision, language="ja",
+            info = dict(model=getattr(speech, "name", MODEL), revision=speech.revision, language="ja", languages=list(LANGUAGES),
                         loaded=speech.model is not None, error=speech.error or engine.error)
             if not info["error"]:
                 operations.append("transcribe")
@@ -326,7 +326,7 @@ def main(base=ROOT):
             try:
                 server.jobs.standby.recover()
             except Exception:
-                log.error("PolyStrata recovery pending. Will retry before Japanese speech.")
+                log.error("PolyStrata recovery pending. Will retry before speech recognition.")
         log.info("Loading Community-1 on %s", args.device)
         server.jobs.engine = Engine(args.model, args.device)
         if args.asr_model:

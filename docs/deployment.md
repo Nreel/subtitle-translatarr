@@ -4,7 +4,7 @@ The optional [Inference Server](inference-server.md#standalone-package)
 has its own package and [Compose project](../inference-server/README.md#linux-compose).
 Its dependencies and weights stay out of the subtitle image. Upgrade one
 service at a time while idle. Verify the audio connection before enabling
-Japanese speech and disable that option before reverting to a legacy service.
+speech and disable that option before reverting to a legacy service.
 
 ## Upgrading to 2.14.1
 

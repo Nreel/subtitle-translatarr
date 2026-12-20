@@ -694,12 +694,14 @@ class Queue {
         count: Number.isFinite(active.count) ? active.count : null,
         source: typeof active.source === 'string' ? active.source : '',
         stage: active.stage || 'translate',
-        lines: Array.isArray(active.lines) ? active.lines.map(({ line, source, speaker, gender, japanese }) =>
-          ({ line, source, speaker, gender, ...(typeof japanese === 'string' ? { japanese } : {}) })) : [],
+        lines: Array.isArray(active.lines) ? active.lines.map(({ line, source, speaker, gender, japanese, transcript, speechLanguage }) =>
+          ({ line, source, speaker, gender, ...(typeof transcript === 'string' ? { transcript, speechLanguage } : {}),
+            ...(typeof japanese === 'string' ? { japanese } : {}) })) : [],
       } : null,
       results: results.map((entry) => ({
         line: Number.isFinite(entry?.line) ? entry.line : null,
         source: typeof entry?.source === 'string' ? entry.source : '',
+        ...(typeof entry?.transcript === 'string' ? { transcript: entry.transcript, speechLanguage: entry.speechLanguage } : {}),
         ...(typeof entry?.japanese === 'string' ? { japanese: entry.japanese } : {}),
         target: typeof entry?.target === 'string' ? entry.target : '',
       })),

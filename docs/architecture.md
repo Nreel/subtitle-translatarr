@@ -91,7 +91,7 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 | `src/core/model-presets.js` | Model-specific sampling presets (Gemma 4) and task defaults; public serialized preset list for the browser. |
 | `src/core/worker.js` | Single-job execution loop, [bounded audio groups](queue-and-backends.md#automatic-audio-groups), backend failover/requeue, context/translation job execution, live progress relay, Bazarr scan trigger. |
 | `src/core/audio-speakers.js` and [`inference-server/`](inference-server.md) | Extract one audio stream, group voices on an optional external pyannote host, and align turns to cues. No Python dependency in the Node image. |
-| `src/core/transcription.js` | Select safe cue windows, submit Japanese speech tasks and validate and cache timed transcripts independently of voice matching. |
+| `src/core/transcription.js` | Select safe cue windows, submit speech tasks and validate and cache timed transcripts independently of voice matching. |
 | `src/core/speakers.js` | Match explicit speaker labels, validate model assignments and key a job's map to its track, dialogue and cast. |
 | Language-specific agreement module | Detect common first-person gender mismatches for a targeted correction before serialization. |
 | `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |

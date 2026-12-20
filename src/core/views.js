@@ -416,7 +416,7 @@ function buildHistory({ state, queue, settings }, params = {}) {
 
   const events = historyEvents(state).filter((event) => {
     if (category === 'errors') {
-      if (event.ok && !event.error) return false;
+      if (event.ok && !event.error && event.variant !== 'error') return false;
     } else if (category === 'arr') {
       if (!isArrEvent(event)) return false;
     } else if (category !== 'all' && category !== 'events' && category !== eventKind(event)) {

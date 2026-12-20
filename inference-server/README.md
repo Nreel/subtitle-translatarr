@@ -27,7 +27,7 @@ machine that will process audio. Your library stays on the subtitle server.
 | --- | --- |
 | Translate existing subtitles only | An OpenAI-compatible translation backend. Skip this companion. |
 | Identify recurring voices | Community-1 and the companion |
-| Also use Japanese speech for meaning | Add Qwen3-ASR and its Python packages |
+| Also use speech for meaning | Add Qwen3-ASR and its Python packages |
 | Share the GPU with Gemma automatically | Add the local PolyStrata options below |
 
 Community-1 is required by this companion even when the voice option in the
@@ -53,7 +53,7 @@ hf auth login
 hf download pyannote/speaker-diarization-community-1 --local-dir model
 ~~~
 
-Check for `model/config.yaml`. For optional Japanese transcription also run
+Check for `model/config.yaml`. For optional transcription also run
 
 ~~~sh
 hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir qwen-asr
@@ -74,7 +74,7 @@ if (!(Test-Path service.token)) {
 uv pip check --python .venv\Scripts\python.exe
 ~~~
 
-For Japanese transcription also install
+For transcription also install
 
 ~~~powershell
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-asr.txt
@@ -93,10 +93,10 @@ is on another computer, use the PC's actual private IPv4 address from
 # Voices only, accessible to Ubuntu
 .\start.ps1 -Listen 192.168.1.50 -Device cuda
 
-# Voices and Japanese speech, sufficient dedicated GPU memory
+# Voices and speech, sufficient dedicated GPU memory
 .\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr
 
-# Voices and Japanese speech, sharing one GPU with local PolyStrata
+# Voices and speech, sharing one GPU with local PolyStrata
 .\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr -PolyStrataModel gemma-4-26b-a4b-qat-ud-q4_k_xl -PolyStrataPort 8780
 ~~~
 
@@ -132,7 +132,7 @@ Run only one of the following lines. The two GPU variants are experimental.
 export COMPOSE_FILE=compose.yaml
 # NVIDIA
 export COMPOSE_FILE=compose.yaml:compose.gpu.yaml
-# NVIDIA with Japanese transcription
+# NVIDIA with transcription
 export COMPOSE_FILE=compose.yaml:compose.gpu.yaml:compose.gpu-asr.yaml
 ~~~
 
@@ -162,8 +162,8 @@ trusted clients. Use TLS or a tunnel across networks.
 
 In Subtitle Translator open Settings → Audio analysis. Enter the reachable
 URL and contents of `service.token`, test and save. Enable the desired options.
-Try one uncached episode and check Activity. Japanese speech needs a compatible
-subtitle app and Japanese audio. Only the first transcription exercises Qwen
+Try one uncached episode and check Activity. Speech needs a compatible
+subtitle app and supported tagged audio. Only the first transcription exercises Qwen
 loading. Qwen requires at least 6 GiB free before loading on CUDA. The
 provided Linux Compose files use independently managed translation backends.
 
@@ -175,7 +175,7 @@ provided Linux Compose files use independently managed translation backends.
 | Dashboard opens but login fails | Read `admin.token` from the current configuration folder. The Ubuntu connection uses `service.token`. The download token is different again. |
 | Ubuntu reports offline | Test the LAN address from Ubuntu. Using localhost in Docker points inside that container. Check the service token and save the connection. |
 | GPU unavailable | Verify the NVIDIA driver and CUDA build of PyTorch. Try the CPU voice test. |
-| Speech is missing | Check Models, the optional dependencies, Japanese audio tag, selected subtitle track and Queue history. Cache hits intentionally skip the PC. |
+| Speech is missing | Check Models, the optional dependencies, audio language tag, selected subtitle track and Queue history. Cache hits intentionally skip the PC. |
 | PolyStrata recovery needed | Keep the original profile running and idle. Check its port and model name. Restart the companion to retry recovery. Preserve `restore-polystrata.json` while recovery is pending. |
 
 For several episodes, the service may keep the speech model loaded between
@@ -195,5 +195,5 @@ both token files with their original permissions (legacy installs may have
 only service.token). Skip token generation. Use a fresh environment or a
 different Compose project name. Repeat the checks above. To roll back, stop
 the new service and run the previous launcher or `docker compose start` with
-the old project and files. Disable Japanese speech before returning to a
+the old project and files. Disable speech before returning to a
 voice-only service. Restarting drops in-memory tasks and browser sessions.

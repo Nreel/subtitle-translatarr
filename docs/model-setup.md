@@ -9,7 +9,7 @@ media folders. The subtitle server must be able to reach both addresses.
 | --- | --- | --- |
 | Gemma 4 26B-A4B in PolyStrata | Translate, generate context and identify characters | Or use another supported OpenAI-compatible backend |
 | pyannote Community-1 | Identify when the same voice speaks | Needed to start this audio companion |
-| Qwen3-ASR-1.7B | Recognize Japanese speech within subtitle timings | Only for the Japanese speech option |
+| Qwen3-ASR-1.7B | Recognize speech within subtitle timings | Only for the speech option |
 | Qwen3-ASR-0.6B | Smaller alternative for the same job | Choose one speech model |
 | Forced aligner | Experimental word timing | Skip it. The app uses existing subtitle timings |
 
@@ -91,16 +91,15 @@ and the shared GPU status. The speech model loads only when needed.
 1. In **Settings → Audio analysis** enter `http://192.168.1.50:5761`
    and the service token. Test and save. The test verifies the voice service.
    Verify speech separately under **Models** and with an uncached job.
-2. In **Language profile** include Japanese among allowed sources when
-   Japanese subtitles exist. Include English if you want an English fallback.
-   Matching subtitles are preferred for audio analysis. For Japanese audio
-   with English-only subtitles choose the mismatch option that still analyzes
-   audio. Manual track choices take priority.
-3. Enable voice identification and, if installed, Japanese speech. Choose
+2. In **Language profile**, include the subtitle languages you allow.
+   For closer timing, enable **Prefer matching audio and subtitle languages**
+   under **Audio analysis**. An explicit subtitle choice still wins. Voice
+   matching can also prioritize matching subtitles or skip mismatches.
+3. Enable voice identification and, if installed, speech. Choose
    wait and retry if you want jobs to wait for your PC. Set the title's
    character details and both directions of any supported forms of address.
 4. Queue one episode. Check **Active jobs** and the companion's **Activity**.
-   Expect voice grouping, Japanese speech, listener checks and translation
+   Expect voice grouping, speech, listener checks and translation
    when all are applicable. Context and language checks may also run.
    Verify both subtitle text and speech in the live batch. Inspect thoughts,
    names, gender, direction of address and meaning in the result.
@@ -138,8 +137,7 @@ operator declaration, not a checksum of the weight files.
 
 The bundled loader supports the two Qwen3-ASR sizes above. Other engines
 need an adapter implementing the [companion API](inference-server.md).
-It must accept the Japanese cue windows and vocabulary, identify the model
+It must accept cue windows with a language code and vocabulary, identify the model
 and revision, and return one ordered result per window. A generic
 transcription URL or a different weights folder alone is insufficient.
-The app still requires a Japanese track for this option. Other languages
-need language selection, prompt and cache changes.
+Use a supported tagged audio track. Check the language list in the companion capabilities response.

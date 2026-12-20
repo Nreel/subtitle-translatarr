@@ -462,6 +462,8 @@ async function runTranslation(options) {
     const russian = /^ru(?:-ru)?$/i.test(targetLang);
     const { cast, hints } = speakerHints(units, validMap ? candidates : profile.characters, mapping,
       russian ? profile.addressRules : [], Boolean(validMap));
+    const transcriptFields = text => speech?.language && speech.language !== 'ja'
+      ? { transcript: text, speechLanguage: speech.language } : { japanese: text };
     const evidence = speech?.byEvent && speech.key === speakerKey(track.id, units, [], loaded.subtitle.events)
       ? speech.byEvent : null;
     const totalLines = units.length;
@@ -487,15 +489,16 @@ async function runTranslation(options) {
     if (evidence) {
       for (const batch of batches) {
         for (const [i, { eventIndex, lineIndex }] of batch.units.entries()) {
-          const japanese = evidence[eventIndex];
-          if (lineIndex || !japanese) continue;
+          const transcript = evidence[eventIndex];
+          if (lineIndex || !transcript) continue;
           // Partial cues and conflicting speakers have no reliable per-line audio.
           const count = loaded.subtitle.events[eventIndex].lines.length;
           if (batch.units[i + count - 1]?.eventIndex !== eventIndex) continue;
           const start = batch.startIndex + i;
           const parts = hints.slice(start, start + count);
           if (['speaker', 'label', 'voice'].some(key => new Set(parts.map(h => h[key]).filter(Boolean)).size > 1)) continue;
-          const speech = count > 1 ? { japanese, speechCue: { count } } : { japanese };
+          const speech = transcriptFields(transcript);
+          if (count > 1) speech.speechCue = { count };
           for (let j = start; j < start + count; j++) lineHints[j] = { ...lineHints[j], ...speech };
         }
       }
@@ -566,11 +569,11 @@ async function runTranslation(options) {
             const onBatchStart = (indices, attempt = 0, sentHints = null) => {
               const lines = indices.map((index, position) => {
                 const hint = sentHints ? sentHints[position] : options.hints?.[index];
-                if (stage === 'translate' || stage === 'glossary') sentSpeech[index] = hint?.japanese;
+                if (stage === 'translate' || stage === 'glossary') sentSpeech[index] = hint?.transcript ?? hint?.japanese;
                 return {
                   line: batch.startIndex + offset + index + 1,
                   source: options.texts[index],
-                  ...(speech ? { japanese: hint?.japanese || '' } : {}),
+                  ...(speech ? transcriptFields(hint?.transcript || hint?.japanese || '') : {}),
                   speaker: hint?.speakerName || cast[hint?.speaker]?.source || hint?.label || '',
                   gender: hint?.speakerGender || '',
                 };
@@ -737,7 +740,7 @@ async function runTranslation(options) {
             results: response.texts.map((target, index) => ({
               line: batch.startIndex + index + 1,
               source: sourceTexts[index],
-              ...(speech ? { japanese: sentSpeech[index] || '' } : {}),
+              ...(speech ? transcriptFields(sentSpeech[index] || '') : {}),
               target,
             })),
           });

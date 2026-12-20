@@ -146,14 +146,15 @@ connectivity/model list before saving.
 
 ### Titles, context, files & queue
 
-The language profile also accepts `audioSpeakers` and `japaneseSpeech` (independent booleans, both default false),
+The language profile also accepts `audioSpeakers`, `japaneseSpeech` (legacy name for multilingual speech) and `preferMatchingAudio` (booleans, all default false),
 `audioMismatch` (`analyze` by default, `text` or `skip`) and `audioOffline`
 (`text` by default or `wait`). Configure the [service connection](audio-analysis.md) with the
 `audio` patch (`url`, write-only `token`, `checkIntervalSeconds`, `useEnvironment`).
 An omitted token is preserved only at the same origin. Settings expose `hasToken`,
 `fromEnvironment`, `environmentUrl` and `health`. Overview exposes `audioHealth` and `audioHealthCheck` (configured, automatic and checking flags for the saved service). Queued jobs waiting for audio include `audioRetryAt` in Unix milliseconds.
-When Japanese speech is enabled, active translation lines and last batch results
-include `japanese` with the cue transcript or an empty string for subtitles only.
+With speech enabled, active translation lines and last batch results include
+`transcript` and `speechLanguage` for new languages. Japanese retains
+`japanese` for compatibility. An empty transcript means subtitles only.
 
 An optional `identifySpeakers: true` on a manual file translation enables a dialogue
 pass for that job only. The global switch is `languageProfile.identifySpeakers` (default

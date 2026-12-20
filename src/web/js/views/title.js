@@ -555,7 +555,7 @@ function renderFiles(d) {
 
 async function clearAudio(file, button) {
   if (state.activeView?.type !== 'title') return;
-  if (!window.confirm('Clear saved voice timings and Japanese transcripts for this file? The next translation will check the audio again. Your subtitles and character rules will stay unchanged.')) return;
+  if (!window.confirm('Clear saved voice timings and transcripts for this file? The next translation will check the audio again. Your subtitles and character rules will stay unchanged.')) return;
   button.disabled = true;
   try {
     const result = await api(`/api/titles/${encodeURIComponent(state.activeView.id)}/files/${encodeURIComponent(file.id)}/audio-cache`, {

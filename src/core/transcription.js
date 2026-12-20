@@ -7,14 +7,31 @@ const { withAudio } = require('./audio-speakers');
 const REVISION = '7278e1e70fe206f11671096ffdd38061171dd6e5';
 const MODEL = 'Qwen3-ASR-1.7B';
 
+// Bound the upload to the decoded FLAC duration even for older companions
+// that reject the entire request for a single overhanging subtitle.
+async function audioWindows(audio, windows) {
+  const header = Buffer.from(await audio.slice(0, 26).arrayBuffer());
+  if (header.length < 26 || header.toString('ascii', 0, 4) !== 'fLaC' ||
+      (header[4] & 127) !== 0 || header.readUIntBE(5, 3) !== 34) return windows;
+  const rate = header.readUIntBE(18, 3) >>> 4;
+  const samples = Number(header.readBigUInt64BE(18) & 0xfffffffffn);
+  if (!rate || !samples) return windows;
+  const endMs = Math.floor(samples * 1000 / rate);
+  // speechPlan guarantees ascending start times.
+  const bounded = windows.filter(([start]) => start < endMs)
+    .map(([start, end]) => [start, Math.min(end, endMs)]);
+  if (!bounded.length) throw Object.assign(new Error('Subtitle timing falls outside the audio'), { permanent: true });
+  return bounded;
+}
+
 function validate(rows, windows) {
   if (!Array.isArray(rows) || rows.length !== windows.length || !rows.some(r => typeof r?.text === 'string' && r.text.trim())) {
-    throw new Error('Incomplete Japanese transcript');
+    throw new Error('Incomplete transcript');
   }
   return rows.map((row, i) => {
     const [start, end] = windows[i];
     if (row?.start !== start || row.end !== end || typeof row.text !== 'string' ||
-        row.text.length > 4096) throw new Error('Invalid Japanese transcript');
+        row.text.length > 4096) throw new Error('Invalid transcript');
     return { start, end, text: row.text };
   });
 }
@@ -34,7 +51,7 @@ async function request(endpoint, headers, signal, init = {}) {
 }
 
 // Times are source windows in milliseconds, never inferred word boundaries.
-async function transcribe({ video, index, tools, windows, vocabulary = [], url, token, cache,
+async function transcribe({ video, index, tools, windows, language = 'ja', vocabulary = [], url, token, cache,
   model = MODEL, revision = REVISION, signal, progress = () => {}, pollMs = 1000, group, episode }) {
   if (![model, revision].every(id => typeof id === 'string' && /^[a-zA-Z0-9_./-]{1,128}$/.test(id))
       || (model !== MODEL && revision === REVISION)) throw new Error('Set the speech model name and matching revision');
@@ -43,9 +60,8 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
   }
   windows = structuredClone(windows);
   vocabulary = structuredClone(vocabulary);
-  const options = { language: 'ja', windows, vocabulary };
-  const prefix = Buffer.from(JSON.stringify(options));
-  if (prefix.length > 131072) throw new Error('Speech options too large');
+  const options = { language, windows, vocabulary };
+  if (Buffer.byteLength(JSON.stringify(options)) > 131072) throw new Error('Speech options too large');
   const identity = [model === MODEL ? 'qwen3-asr-1.7b' : model, revision, 'windows-120ms-v1', options];
   const getKey = () => cache.key(video, index, url, identity);
   signal.throwIfAborted();
@@ -57,7 +73,7 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
       let valid;
       try { valid = validate(saved, windows); } catch { /* Recompute damaged results. */ }
       if (valid) {
-        progress('Reusing Japanese transcript');
+        progress('Reusing transcript');
         return valid;
       }
     }
@@ -67,8 +83,12 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
   const limited = ms => AbortSignal.any([signal, AbortSignal.timeout(ms)]);
   const capabilities = await request(new URL('/v1/capabilities', url), auth, limited(8000));
   if (!capabilities.operations?.includes('transcribe') || capabilities.speech?.revision !== revision ||
-      (capabilities.speech.model ?? MODEL) !== model || capabilities.speech.language !== 'ja') {
-    throw new Error('Japanese speech model unavailable or changed');
+      (capabilities.speech.model ?? MODEL) !== model) {
+    throw new Error('Speech model unavailable or changed');
+  }
+  const languages = capabilities.speech.languages ?? [capabilities.speech.language];
+  if (!Array.isArray(languages) || !languages.includes(language)) {
+    throw Object.assign(new Error('Audio service does not support ' + language + ' speech. Check the Inference Server version.'), { permanent: true });
   }
   const id = randomUUID();
   const tasks = new URL('/v1/tasks', url);
@@ -76,10 +96,12 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
   const deadline = limited(7200000);
   let submitted = false;
   let done = false;
-  let rows;
+  let rows, sent;
   try {
-    progress('Extracting Japanese audio');
+    progress('Extracting ' + language.toUpperCase() + ' audio');
     await withAudio(video, index, tools, deadline, async audio => {
+      sent = await audioWindows(audio, windows);
+      const prefix = Buffer.from(JSON.stringify({ ...options, windows: sent }));
       const headers = { ...auth, 'X-Operation': 'transcribe', 'X-ASR-Revision': revision,
         'X-ASR-Model': model, 'X-Task-Id': id, 'X-Options-Bytes': String(prefix.length) };
       if (Number.isInteger(episode?.seasonNumber) && Number.isInteger(episode?.episodeNumber)) {
@@ -104,21 +126,28 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
       if (task.id !== id || task.operation !== 'transcribe') throw new Error('Unexpected speech result');
       if (task.state === 'finished') {
         done = true;
-        rows = validate(task.segments, windows);
+        if (Array.isArray(task.segments) && task.segments.length === sent.length &&
+            task.segments.every(row => typeof row?.text === 'string' && !row.text.trim())) {
+          throw Object.assign(new Error('No speech recognized in the subtitle windows'), { permanent: true });
+        }
+        const segments = validate(task.segments, sent);
+        rows = windows.map(([start, end], i) => ({ start, end, text: segments[i]?.text ?? '' }));
         break;
       }
       if (task.state !== 'running') {
         const message = {
+          invalid_audio: 'Audio service rejected the extracted audio. Check mono 16 kHz FLAC and cue timing.',
           insufficient_memory: 'Insufficient speech model memory',
           polystrata_busy: 'PolyStrata is busy',
           polystrata_unavailable: 'Check the PolyStrata port and model',
           restore_pending: 'PolyStrata recovery pending',
         };
-        throw new Error(Object.hasOwn(message, task.error) ? message[task.error] : 'Transcription failed');
+        throw Object.assign(new Error(Object.hasOwn(message, task.error) ? message[task.error] : 'Transcription failed'),
+          { permanent: task.error === 'invalid_audio' });
       }
-      const stages = ['Loading Japanese speech model', 'Checking PolyStrata and freeing GPU memory',
+      const stages = ['Loading speech model', 'Checking PolyStrata and freeing GPU memory',
         'Releasing speech model and restoring PolyStrata'];
-      progress(stages.includes(task.stage) ? task.stage : 'Transcribing Japanese', task.percent);
+      progress(stages.includes(task.stage) ? task.stage : 'Transcribing ' + language.toUpperCase() + ' speech', task.percent);
       await delay(pollMs, undefined, { signal: deadline });
     }
   } finally {

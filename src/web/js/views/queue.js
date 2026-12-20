@@ -507,15 +507,14 @@ function historySection(label, key, count, items, columns, renderRow) {
   if (!section) {
     const counter = h('span', { class: 'history-count', 'aria-live': 'polite' });
     const body = h('tbody');
-    const table = h('table', { class: 'table history-table' + (key === 'eventLimit' ? ' events-table' : '') },
+    const table = h('table', { class: 'table history-table events-table' },
       h('thead', null, h('tr', null, columns.map((name) => h('th', { scope: 'col' }, name)))), body);
     const viewport = h('div', {
       class: 'table-wrap history-scroll', tabindex: 0, role: 'region', 'aria-label': label,
     }, table);
     const root = h('section', { class: 'history-section' },
       h('h3', { class: 'history-subhead' }, label, counter), viewport);
-    if (key === 'eventLimit') owner.historyHost.prepend(root);
-    else owner.historyHost.append(root);
+    owner.historyHost.append(root);
     section = owner.sections[key] = { root, counter, viewport, body, rows: [] };
     const loadNext = () => {
       if (refs !== owner || !viewport.isConnected || !viewport.clientHeight) return;
@@ -644,11 +643,10 @@ function requestHistory(overview) {
   const changed = filters !== owner.historyQuery;
   if (changed) {
     owner.historyQuery = filters;
-    owner.eventLimit = owner.jobLimit = HISTORY_PAGE;
+    owner.limit = HISTORY_PAGE;
     owner.sections = {};
   }
-  const { eventLimit, jobLimit } = owner;
-  const params = new URLSearchParams({ category, type, q, eventLimit, jobLimit });
+  const params = new URLSearchParams({ category, type, q, eventLimit: owner.limit, jobLimit: owner.limit });
   // Active progress polls do not change history. Refresh only on new or cleared records.
   const signature = JSON.stringify([params.toString(), overview.events?.[0]?.id,
     overview.events?.length, overview.history?.[0]?.id, overview.history?.length]);
@@ -683,22 +681,29 @@ function requestHistory(overview) {
 }
 
 function renderHistory({ events: eventPage, history: jobPage, eventCount, jobCount }, category, query) {
-  if (!refs.sections.eventLimit && !refs.sections.jobLimit) clear(refs.historyHost);
+  if (!refs.sections.limit) clear(refs.historyHost);
   const sourceLabel = (source) => ({
     sonarr: 'Sonarr', radarr: 'Radarr', bazarr: 'Bazarr', queue: 'Queue',
     library: 'Library', app: 'App',
   }[source] || source || '—');
-  historySection('Events', 'eventLimit', eventCount, eventPage,
-    ['Time', 'Source', 'Event', 'What happened', 'Result'], (event) => {
+  // The first N records from each source contain the first N of their union.
+  const entries = [
+    ...eventPage.map(event => ({ id: 'event:' + event.id, at: event.at, event })),
+    ...jobPage.map(job => ({ id: 'job:' + job.id, at: job.finishedAt || job.createdAt, job })),
+  ].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, refs.limit);
+  historySection('Activity', 'limit', eventCount + jobCount, entries,
+    ['Time', 'Source', 'Event', 'What happened', 'Result'], ({ event, job }) => {
+      if (job) return renderCompletedJob(job);
       const ok = event.ok !== false;
       const notification = event.kind === 'notification' || event.kind === 'notice';
       const variant = event.variant || (ok ? 'success' : 'error');
-      const isError = !ok || (notification && variant === 'error');
+      const isError = !ok || variant === 'error' || Boolean(event.error);
+      const warning = !isError && ['warning', 'warn'].includes(variant);
       const resultLabel = notification
         ? (isError ? 'Error' : (variant === 'success' ? 'Success' : 'Notice'))
         : (isError ? 'Error' : 'OK');
       const result = h('td', { class: 'history-result-cell' });
-      result.appendChild(badge(resultLabel, isError ? 'badge-danger' : 'badge-success'));
+      result.appendChild(badge(warning ? 'Warning' : resultLabel, isError ? 'badge-danger' : warning ? 'badge-warning' : 'badge-success'));
       if (event.error) result.appendChild(h('div', { class: 'small form-error' }, event.error));
       const href = event.target && event.target.href ? event.target.href : null;
       const summaryText = event.summary || '—';
@@ -724,48 +729,6 @@ function renderHistory({ events: eventPage, history: jobPage, eventCount, jobCou
         result);
       return makeNavigable(row, href, 'history-row-link');
     });
-  historySection('Completed jobs', 'jobLimit', jobCount, jobPage,
-    ['State', 'Type', 'Title / episode', 'Finished', 'Details', 'Manual'], (job) => {
-      const details = h('td', { class: 'details' });
-      if (job.error) details.appendChild(h('span', { class: 'detail-line form-error' }, job.error));
-      if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
-      if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
-      const warnings = Array.isArray(job.warnings) ? job.warnings : [];
-      for (const warning of warnings) {
-        details.appendChild(h('span', { class: 'detail-line detail-warning' }, `Warning: ${warning}`));
-      }
-      const sourceLine = job.sourceLanguage ? sourceLanguageSummary(job.sourceLanguage) : '';
-      if (sourceLine) details.appendChild(h('span', { class: 'detail-line source-language-line' }, sourceLine));
-      if (job.verification) {
-        const meta = verificationBadgeMeta(job.verification);
-        const summaryText = verificationSummaryText(job.verification);
-        details.appendChild(h('span', { class: 'detail-line verification-detail' },
-          badge(meta.label, meta.variant),
-          summaryText ? h('span', { class: 'small' }, summaryText) : null));
-      }
-      if (!job.error && !job.reason && !job.outputPath && warnings.length === 0 && !sourceLine && !job.verification) {
-        details.appendChild(h('span', { class: 'muted' }, '—'));
-      }
-      const contextLink = buildUsedContextLink(job);
-      const targetHref = jobTargetHref(job);
-      const titleText = job.titleName || 'Untitled';
-      const row = h('tr', null,
-        h('td', { class: 'nowrap' }, badge(stateLabel(job.state), stateBadgeClass(job.state))),
-        h('td', { class: 'nowrap' }, badge(typeLabel(job.type), typeBadgeClass(job.type))),
-        h('td', null,
-          h('div', { class: 'cell-stack' },
-            targetHref
-              ? h('a', { class: 'track-title job-title-link', href: targetHref }, titleText)
-              : h('span', { class: 'track-title' }, titleText),
-            h('span', { class: 'sub' }, job.episodeLabel || ''),
-            contextLink ? h('span', { class: 'sub' }, contextLink) : null,
-            job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
-            job.filePath ? h('span', { class: 'sub mono' }, job.filePath) : null)),
-        h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),
-        details,
-        h('td', { class: 'nowrap' }, job.manual ? badge('manual', 'badge-accent') : h('span', { class: 'muted' }, '—')));
-      return makeNavigable(row, targetHref, 'history-row-link');
-    });
   if (!eventPage.length && !jobPage.length) {
     let message = 'No history matches these filters.';
     if (query) message = 'No matching history. Try another search or change the filters.';
@@ -773,4 +736,47 @@ function renderHistory({ events: eventPage, history: jobPage, eventCount, jobCou
     else if (category === 'errors') message = 'No errors match this filter.';
     refs.historyHost.appendChild(h('div', { class: 'card empty-state' }, h('p', null, message)));
   }
+}
+
+function renderCompletedJob(job) {
+  const details = h('td', { class: 'details' });
+  if (job.error) details.appendChild(h('span', { class: 'detail-line form-error' }, job.error));
+  if (job.reason) details.appendChild(h('span', { class: 'detail-line muted' }, job.reason));
+  if (job.outputPath) details.appendChild(h('span', { class: 'detail-line mono' }, job.outputPath));
+  const warnings = Array.isArray(job.warnings) ? job.warnings : [];
+  for (const warning of warnings) {
+    details.appendChild(h('span', { class: 'detail-line detail-warning' }, `Warning: ${warning}`));
+  }
+  const sourceLine = job.sourceLanguage ? sourceLanguageSummary(job.sourceLanguage) : '';
+  if (sourceLine) details.appendChild(h('span', { class: 'detail-line source-language-line' }, sourceLine));
+  if (job.verification) {
+    const meta = verificationBadgeMeta(job.verification);
+    const summaryText = verificationSummaryText(job.verification);
+    details.appendChild(h('span', { class: 'detail-line verification-detail' },
+      badge(meta.label, meta.variant),
+      summaryText ? h('span', { class: 'small' }, summaryText) : null));
+  }
+  if (!job.error && !job.reason && !job.outputPath && warnings.length === 0 && !sourceLine && !job.verification) {
+    details.appendChild(h('span', { class: 'muted' }, '—'));
+  }
+  const contextLink = buildUsedContextLink(job);
+  const targetHref = jobTargetHref(job);
+  const titleText = job.titleName || 'Untitled';
+  details.prepend(h('div', { class: 'cell-stack' },
+    targetHref
+      ? h('a', { class: 'track-title job-title-link', href: targetHref }, titleText)
+      : h('span', { class: 'track-title' }, titleText),
+    h('span', { class: 'sub' }, job.episodeLabel || ''),
+    contextLink ? h('span', { class: 'sub' }, contextLink) : null,
+    job.trackLabel ? h('span', { class: 'sub' }, job.trackLabel) : null,
+    job.filePath ? h('span', { class: 'sub mono' }, job.filePath) : null));
+  const row = h('tr', null,
+    h('td', { class: 'nowrap' }, formatDate(job.finishedAt || job.createdAt)),
+    h('td', null, badge('Job', 'badge-muted')),
+    h('td', null, badge(typeLabel(job.type), typeBadgeClass(job.type)),
+      job.manual ? badge('manual', 'badge-accent') : null),
+    details,
+    h('td', null, badge(stateLabel(job.state), stateBadgeClass(job.state)),
+      warnings.length ? badge('Warning', 'badge-warning') : null));
+  return makeNavigable(row, targetHref, 'history-row-link');
 }

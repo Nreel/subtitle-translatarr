@@ -48,6 +48,9 @@ const BASE_TARGETS = [
 
 /** Additional languages supported for model translation beyond the core list. */
 const LM_EXTRA_TARGETS = [
+  { code: 'FA', name: 'Persian' },
+  { code: 'MS', name: 'Malay' },
+  { code: 'YUE', name: 'Cantonese' },
   { code: 'AF', name: 'Afrikaans' },
   { code: 'BS', name: 'Bosnian' },
   { code: 'CA', name: 'Catalan' },
@@ -82,6 +85,9 @@ const LM_TARGETS = [...BASE_TARGETS, ...LM_EXTRA_TARGETS].sort((a, b) => a.name.
 
 /** Extended language tags mapped for model translation; keyed like TAG_TO_CODE. */
 const LM_TAG_TO_CODE = {
+  fa: 'FA', fas: 'FA', per: 'FA',
+  ms: 'MS', msa: 'MS', may: 'MS',
+  yue: 'YUE', cmn: 'ZH',
   nn: 'NN', nno: 'NN',
   th: 'TH', tha: 'TH',
   vi: 'VI', vie: 'VI',
@@ -190,8 +196,8 @@ const SCRIPTS = [
     test: /[\u0600-\u06ff]/,
     code: 'AR',
     name: 'Arabic',
-    candidates: ['AR', 'UR'],
-    extendedCandidates: ['UR'],
+    candidates: ['AR', 'UR', 'FA'],
+    extendedCandidates: ['UR', 'FA'],
     candidateConfidence: 'high',
     fallbackConfidence: 'high',
   },
@@ -264,6 +270,8 @@ const WORDS = {
   VI: ['không', 'của', 'và', 'là', 'có', 'tôi', 'bạn', 'được', 'này', 'đó', 'một', 'những', 'cho', 'với', 'rất', 'ở'],
   TL: ['ang', 'mga', 'ako', 'ikaw', 'siya', 'hindi', 'ito', 'kung', 'naman', 'mahal'],
   SW: ['mimi', 'wewe', 'yeye', 'hii', 'kwa', 'sana', 'asante', 'karibu', 'habari', 'hapana', 'ndiyo'],
+  MS: ['awak', 'mahu', 'sahaja', 'kerana', 'bolehkah', 'hendak', 'bilik', 'sebabnya', 'bagaimanakah'],
+  FA: ['این', 'است', 'برای', 'شما', 'هستم', 'نیست', 'چرا', 'دارم', 'می‌شود'],
   ID: ['yang', 'tidak', 'ini', 'itu', 'untuk', 'dengan', 'saya', 'kamu', 'sudah', 'belum', 'dari', 'apa'],
   LT: ['yra', 'kad', 'tai', 'labai', 'gerai', 'čia', 'aš', 'su'],
   LV: ['ir', 'kas', 'tā', 'ļoti', 'labi', 'šeit', 'es', 'nav'],
@@ -321,6 +329,9 @@ function detectLanguage(lines) {
 
   for (const entry of SCRIPTS) {
     if (!entry.test.test(text)) continue;
+    if (entry.code === 'ZH' && new Set(text.match(/[佢哋喺嘅冇唔咗咩嚟嗰啲]/gu)).size >= 2) {
+      return { code: null, lmCode: 'YUE', name: 'Cantonese', confidence: 'medium' };
+    }
     if (entry.candidates) {
       const scores = scoreWords(text, entry.candidates);
       const best = scores[0];
@@ -337,7 +348,7 @@ function detectLanguage(lines) {
         return { code: null, lmCode: entry.lmCode ?? null, name: entry.name, confidence: 'high' };
       }
       if (best && entry.extendedCandidates?.includes(best.code)) {
-        const distinctive = entry.extendedCandidates.includes('UR') && URDU_DISTINCTIVE.test(text);
+        const distinctive = best.code === 'UR' && URDU_DISTINCTIVE.test(text);
         if (best.score >= 2 || (best.score >= 1 && distinctive)) {
           return {
             code: null,
@@ -437,7 +448,7 @@ const CODE_TO_ISO3 = {
   BG: 'bul', EL: 'ell', AR: 'ara', HE: 'heb', JA: 'jpn', KO: 'kor', ZH: 'zho',
   ID: 'ind', LT: 'lit', LV: 'lav',
   NN: 'nno', AF: 'afr', CA: 'cat', EU: 'eus', GL: 'glg', GA: 'gle', HR: 'hrv',
-  SR: 'srp', BS: 'bos', SQ: 'alb', MK: 'mkd', MT: 'mlt', IS: 'isl', TH: 'tha',
+  SR: 'srp', BS: 'bos', SQ: 'alb', MK: 'mkd', FA: 'fas', MS: 'msa', YUE: 'yue', MT: 'mlt', IS: 'isl', TH: 'tha',
   VI: 'vie', TL: 'tgl', KM: 'khm', LA: 'lao', MY: 'bur', HI: 'hin', BN: 'ben',
   GU: 'guj', TA: 'tam', TE: 'tel', UR: 'urd', NE: 'nep', SW: 'swa',
 };

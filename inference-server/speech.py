@@ -1,4 +1,4 @@
-"""Opt-in Japanese ASR over bounded, caller-supplied millisecond windows."""
+"""Opt-in multilingual ASR over bounded, caller-supplied millisecond windows."""
 import gc
 import json
 import os
@@ -10,12 +10,24 @@ SMALL = "Qwen3-ASR-0.6B"
 SMALL_REVISION = "5eb144179a02acc5e5ba31e748d22b0cf3e303b0"
 
 
+LANGUAGES = {
+    "zh": "Chinese", "en": "English", "yue": "Cantonese", "ar": "Arabic",
+    "de": "German", "fr": "French", "es": "Spanish", "pt": "Portuguese",
+    "id": "Indonesian", "it": "Italian", "ko": "Korean", "ru": "Russian",
+    "th": "Thai", "vi": "Vietnamese", "ja": "Japanese", "tr": "Turkish",
+    "hi": "Hindi", "ms": "Malay", "nl": "Dutch", "sv": "Swedish",
+    "da": "Danish", "fi": "Finnish", "pl": "Polish", "cs": "Czech",
+    "tl": "Filipino", "fa": "Persian", "el": "Greek", "ro": "Romanian",
+    "hu": "Hungarian", "mk": "Macedonian",
+}
+
+
 def parse_options(raw):
     options = json.loads(raw.decode("utf8"))
     if not isinstance(options, dict) or options.keys() != {"language", "windows", "vocabulary"}:
         raise ValueError()
     windows, terms = options["windows"], options["vocabulary"]
-    if (options["language"] != "ja" or not isinstance(windows, list)
+    if (not isinstance(options["language"], str) or options["language"] not in LANGUAGES or not isinstance(windows, list)
             or not 1 <= len(windows) <= 5000 or not isinstance(terms, list)
             or len(terms) > 64 or any(not isinstance(t, str) or not 1 <= len(t) <= 64
                                      or not t.isprintable() for t in terms)
@@ -76,9 +88,10 @@ class Speech:
 
     def run(self, samples, options, hook):
         windows = options["windows"]
-        if max(end for _, end in windows) * 16 > samples.shape[-1]:
-            from engine import InvalidAudio
-            raise InvalidAudio()
+        language = LANGUAGES[options["language"]]
+        length = samples.shape[-1]
+        if windows[0][0] * 16 >= length:
+            return [dict(start=start, end=end, text="") for start, end in windows]
         if self.model is None:
             hook("loading_asr")
             self.load()
@@ -87,8 +100,12 @@ class Speech:
         rows = []
         for i, (start, end) in enumerate(windows):
             hook("transcribing", completed=i, total=len(windows))
-            clip = audio[max(0, start-120)*16:(end+120)*16]
-            result, = self.model.transcribe(audio=(clip, 16000), language="Japanese", context=context)
+            # Subtitle clocks can run past EOF. Never recognize padding alone.
+            if start * 16 >= length:
+                rows.append(dict(start=start, end=end, text=""))
+                continue
+            clip = audio[max(0, start-120)*16:min(length, (end+120)*16)]
+            result, = self.model.transcribe(audio=(clip, 16000), language=language, context=context)
             rows.append(dict(start=start, end=end, text=result.text.strip()))
         hook("transcribing", completed=len(rows), total=len(windows))
         return rows

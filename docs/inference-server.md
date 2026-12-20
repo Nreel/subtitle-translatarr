@@ -3,7 +3,7 @@
 This optional Python companion runs pyannote Community-1 and serves a browser dashboard
 on the same port. It groups voices. The Node application still owns media, subtitle
 timings, character matching, translation and the durable queue. PolyStrata stays
-under your control. [Japanese transcription](#japanese-transcription-preview) is an optional translation step.
+under your control. [transcription](#speech-recognition) is an optional translation step.
 The Node queue [groups requests](queue-and-backends.md#automatic-audio-groups)
 to allow reuse of a warm speech model. It never sends load or unload commands
 to PolyStrata. The companion can do this locally when [explicitly configured](model-setup.md#3-start-both-services).
@@ -67,15 +67,24 @@ Do not expose the Python server to the public internet.
   browser refresh and explains limits. Change model location, device and port
   at startup. The dashboard cannot restart engines or change credentials.
 
-## Japanese transcription preview
+<a id="japanese-transcription-preview"></a>
 
-This checkout can transcribe Japanese audio within supplied time windows.
+## Speech recognition
+
+The companion supports the 30 languages of [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B).
+Choose a code from `speech.languages` in `GET /v1/capabilities` for the
+`language` field. Codes are lowercase, including `tl` for Filipino and
+`yue` for Cantonese. Older companions advertise only `speech.language`
+and require their single language. Update both applications together.
+The companion clips audio at EOF and returns empty text for windows
+beyond it. The app also bounds requests for older companions and maps
+results back to original cue times before caching.
 To try it on this checkout, install the optional model below. In the subtitle
 app open **Settings → Audio analysis**, save the companion URL and service
-token, then enable **Use Japanese speech for translation**. Leave this off
+token, then enable **Use speech for translation**. Leave this off
 for the legacy pyannote service. The connection test checks the base service.
 The queue checks Qwen support on a cache miss. Follow the
-[translation guide](audio-analysis.md#japanese-speech-for-translation)
+[translation guide](audio-analysis.md#speech-for-translation)
 for track choice, evidence and retries. The dashboard displays live progress.
 
 For Windows, use a separate Python 3.12 environment with the same PyTorch
@@ -120,7 +129,7 @@ cross cuts. Empty text indicates missing evidence. Never infer identity
 from spelling alone.
 
 Node callers can use transcribe in src/core/transcription.js. The audio cache
-now also holds private Japanese dialogue when this function is used. Keep
+now also holds private dialogue when this function is used. Keep
 the data directory private. Entries share the speaker cache limits and
 per-file removal, with separate keys for media, stream, extraction, endpoint,
 model revision, language, exact windows and term list. Changing address rules
@@ -239,7 +248,7 @@ docker run --rm -i --network none --entrypoint python subtitle-inference:check -
 ~~~
 
 For [Linux Compose](../inference-server/README.md#linux-compose), use the CPU
-configuration or layer the NVIDIA override and optional Japanese speech override
+configuration or layer the NVIDIA override and optional speech override
 on top. Check the merged configuration with `docker compose config`. For GPU
 use, verify the CUDA wheel index, a single NVIDIA device reservation and
 `--device cuda`. For speech, also check WITH_ASR=1 and the read-only /speech

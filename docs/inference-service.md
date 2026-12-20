@@ -2,7 +2,7 @@
 
 **Design and roadmap.** The [companion dashboard and API](inference-server.md) are implemented.
 [Manual PolyStrata switching](inference-server.md#check-polystrata-standby) has passed a live test.
-[Japanese transcription and caching](inference-server.md#japanese-transcription-preview)
+[transcription and caching](inference-server.md#speech-recognition)
 are available in the queue when enabled. The Node worker [groups audio work](queue-and-backends.md#automatic-audio-groups)
 automatically. The companion can [manage local PolyStrata standby](model-setup.md#3-start-both-services) during speech recognition. For voices only, use the
 [audio guide](audio-analysis.md). Track implementation in the [handoff](implementation-plan.md).

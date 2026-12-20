@@ -73,7 +73,7 @@ audio connection and current language profile. The cap bounds both the wait
 before translation and the number of transcripts held for later use.
 
 For episodes A and B with both options enabled, the usual order is
-voice matching A, voice matching B, Japanese transcription A, Japanese
+voice matching A, voice matching B, transcription A,
 transcription B, translation A, translation B. Each audio step checks its
 own cache before contacting the PC. Cached episodes count toward the four
 places, but only missing results need model requests. Calls are sequential.
@@ -461,14 +461,14 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 
 ## Browsing history
 
-Queue → History shows the newest 10 matching events and 10 completed jobs.
-Scroll down inside either table to load older entries automatically in groups of 10.
-The column headers stay visible and each table keeps its own scroll position. **Search all saved history**
+Queue → History defaults to **All history**. One timeline combines completed
+jobs and events, including warnings and errors, newest first. Scroll inside
+the table for the next 10 records. **Search all saved history**
 asks the server to check up to 100 events and 200 completed jobs, including jobs
 outside the dashboard's 50 most recent results. Search matches text regardless of
 capitalization, including titles, episode labels, paths, warnings and errors.
 Category and type filters narrow the results. Changing the search or filters resets
-both lists to the first 10 matches. Cleared and expired records are unavailable.
+the timeline to the first 10 matches. Cleared and expired records are unavailable.
 
 ## Speaker identification
 
@@ -479,7 +479,7 @@ Valid [saved voice timings](audio-analysis.md#saved-voice-timings) bypass the
 audio service wait. The queue reports reuse in History.
 Waiting on audio leaves other eligible work runnable. Audio fallback uses dialogue
 identification. The job discards the voice map on completion.
-The separate [Japanese speech option](audio-analysis.md#japanese-speech-for-translation)
+The separate [speech option](audio-analysis.md#speech-for-translation)
 runs after any voice preparation. `speakers-speech-started` leads to
 `speakers-speech-done`, `-skipped`, `-fallback` or `-waiting`. Model progress
 updates the active card. Wait retries the speech operation without rerunning

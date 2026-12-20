@@ -50,7 +50,7 @@ class Task:
 
 
 class Tasks:
-    stages = {"loading_asr": "Loading Japanese speech model", "transcribing": "Transcribing Japanese",
+    stages = {"loading_asr": "Loading speech model", "transcribing": "Transcribing speech",
               "segmentation": "Detecting speech", "speaker_counting": "Counting speakers",
               "embeddings": "Comparing voices", "discrete_diarization": "Finalizing timeline"}
 
@@ -130,7 +130,7 @@ class Tasks:
                 and time.monotonic() - self.last_speech >= 60):
             self.speech.unload()
             self.engine.release()
-            log.info("Released idle Japanese speech model")
+            log.info("Released idle speech model")
         for key, task in list(self.records.items()):
             if task.finished and time.monotonic() - task.finished >= TTL:
                 del self.records[key]

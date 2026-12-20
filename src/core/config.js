@@ -44,7 +44,8 @@ const DEFAULTS = {
     sourceLangLlmPrompt: '',
     identifySpeakers: false,
     audioSpeakers: false,
-    japaneseSpeech: false,
+    japaneseSpeech: false, // Keep the saved setting key for existing installations.
+    preferMatchingAudio: false,
     audioMismatch: 'analyze',
     audioOffline: 'text',
     verifyTargetSubtitles: false,
@@ -181,6 +182,7 @@ function normalizeLanguageProfile(value) {
     identifySpeakers: source.identifySpeakers === true,
     audioSpeakers: source.audioSpeakers === true,
     japaneseSpeech: source.japaneseSpeech === true,
+    preferMatchingAudio: source.preferMatchingAudio === true,
     audioMismatch: ['text', 'skip'].includes(source.audioMismatch) ? source.audioMismatch : 'analyze',
     audioOffline: source.audioOffline === 'wait' ? 'wait' : 'text',
     verifyTargetSubtitles: source.verifyTargetSubtitles === true,

@@ -165,6 +165,25 @@ class Contract(unittest.TestCase):
         self.call("/admin/logout", "POST", headers=session)
         self.call("/admin/status", headers=session, status=401)
 
+    def test_multilingual_speech_clips_eof_and_preserves_windows(self):
+        from speech import Speech, parse_options, LANGUAGES
+        from unittest.mock import Mock, MagicMock
+        self.assertEqual(len(LANGUAGES), 30)
+        windows = [[0, 500], [600, 1032], [1010, 1100]]
+        options = parse_options(json.dumps(dict(language="en", windows=windows, vocabulary=[])).encode())
+        samples = MagicMock(shape=(1, 16000))
+        samples[0].numpy.return_value = range(16000)
+        engine = Speech.__new__(Speech)
+        engine.model = Mock()
+        engine.model.transcribe.return_value = [Mock(text=" hello ")]
+        result = engine.run(samples, options, Mock())
+        self.assertEqual([[r["start"], r["end"]] for r in result], windows)
+        self.assertEqual([r["text"] for r in result], ["hello", "hello", ""])
+        self.assertEqual(engine.model.transcribe.call_count, 2)
+        last = engine.model.transcribe.call_args.kwargs
+        self.assertEqual(last["language"], "English")
+        self.assertEqual(last["audio"][0].stop, 16000)
+
     def test_speech(self):
         from types import SimpleNamespace
         options = dict(language="ja", windows=[[100, 900]], vocabulary=["名前"])
@@ -178,10 +197,11 @@ class Contract(unittest.TestCase):
             hook("transcribing", completed=1, total=1)
             return [dict(start=100, end=900, text="日本語")]
         self.server.jobs.speech = SimpleNamespace(model=None, error=None, revision="example", run=run)
+        self.assertIn("en", self.call("/v1/capabilities")["speech"]["languages"])
         self.assertIn("transcribe", self.call("/v1/capabilities")["operations"])
         self.call("/diarize", "POST", raw+b"audio", headers, 422)
         self.call("/v1/tasks", "POST", raw+b"audio", {**headers, "X-ASR-Revision":"old"}, 409)
-        self.call("/v1/tasks", "POST", raw.replace(b"ja", b"en")+b"audio", headers, 400)
+        self.call("/v1/tasks", "POST", raw.replace(b"ja", b"xx")+b"audio", headers, 400)
         self.call("/v1/tasks", "POST", raw+b"audio", headers, (200,202))
         result = self.wait()
         self.assertEqual(result["segments"][0]["text"], "日本語")

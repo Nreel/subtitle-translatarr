@@ -134,6 +134,15 @@ class App {
       kick,
       recordEvent: (event) => this.recordEvent(event),
       cacheDir: this.loader.cacheDir,
+      invalidateMedia: async file => {
+        const prefixes = (file.tracks || []).map(track => track.id + '|');
+        for (const cache of [this.loader.cache, this.previewCache]) {
+          for (const key of cache.keys()) {
+            if (prefixes.some(prefix => key.startsWith(prefix))) cache.delete(key);
+          }
+        }
+        await this.audioCache.clear(file.path).catch(error => this.logger.warn?.('Could not clear old audio analysis', error));
+      },
     });
     this.queue.onRunningCancel = (job) => this.worker?.abortJob(job.id);
 
@@ -827,14 +836,8 @@ class App {
     const track = (file.tracks || []).find((entry) => entry.id === trackId);
     if (!track) throw httpError(404, 'Track not found');
     if (!track.translatable) throw httpError(400, track.reason || 'Track cannot be previewed');
-    let mtime = 0;
-    try {
-      mtime = fs.statSync(track.source === 'sidecar' ? track.path : track.videoPath).mtimeMs;
-    } catch {
-      mtime = 0;
-    }
     const previewLines = this.settings.getPreviewSettings().lines;
-    const cacheKey = `${track.id}|${mtime}|${previewLines}`;
+    const cacheKey = `${this.loader.cacheKey(track)}|${previewLines}`;
     const cached = this.previewCache.get(cacheKey);
     if (cached) return cached;
     // Serialize embedded preview extractions so clicking several tracks does
@@ -942,7 +945,7 @@ class App {
           else summary.added += 1;
           const files = Array.isArray(title.files) ? title.files : [];
           for (const fileMeta of files) {
-            if (this.library.upsertFileMetadata(saved, fileMeta)) entry.files += 1;
+            if (await this.library.upsertFileMetadata(saved, fileMeta)) entry.files += 1;
           }
           const titleEligible = this.library.isTitleMonitored(saved);
           const becameMonitored = Boolean(oldTitle) && titleEligible && !wasTitleEligible;
@@ -962,7 +965,8 @@ class App {
             const oldFile = oldFilesByPath.get(file.path) || null;
             const oldEligible = oldFile ? oldEligibleByPath.get(file.path) === true : false;
             const newEligible = this.library.isFileMonitored(saved, file);
-            if (newEligible && !oldEligible) newlyEligibleFiles.push(file);
+            const replaced = oldFile?.arrFileId != null && file.arrFileId != null && oldFile.arrFileId !== file.arrFileId;
+            if (newEligible && (!oldEligible || replaced)) newlyEligibleFiles.push(file);
             const oldCombined = oldFile ? oldCombinedByPath.get(file.path) === true : false;
             const newCombined = saved.monitored !== false && file.monitored !== false;
             if (!oldFile) {

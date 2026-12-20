@@ -58,7 +58,7 @@ class Standby:
             raise Busy("Concurrent generation")
         self.count = count
         self.last_check = time.monotonic()
-        self.state = "Standby during Japanese speech"
+        self.state = "Standby during speech recognition"
 
     def check(self, force=False):
         if force or time.monotonic() - self.last_check >= 10:

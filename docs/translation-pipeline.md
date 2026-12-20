@@ -474,7 +474,7 @@ When a character is recognized, each line can include `speakerName`,
 `speakerGender` and `listenerGender` alongside its IDs. Use the speaker for
 first-person agreement and the listener for direct address. When a known listener is addressed directly
 in English, the hint can include their name even without a saved form of
-address. If Japanese speech omits a subject, the model is asked to keep
+address. If speech omits a subject, the model is asked to keep
 the grammatical person in the subtitle.
 
 For supported targets with context enabled, the pipeline checks common first-person
@@ -666,8 +666,9 @@ singular address and leave plural or polite forms untouched.
 With either audio option enabled, the worker [prepares up to four episodes](queue-and-backends.md#automatic-audio-groups)
 in sequence before translation. Subtitle batches and dialogue history stay local to each file.
 
-With [Japanese speech](audio-analysis.md#japanese-speech-for-translation)
-enabled, single-line cues carry `japanese` next to `text`. A wrapped cue
+With [speech](audio-analysis.md#speech-for-translation)
+enabled, single-line cues carry `transcript` and `speechLanguage` next to
+`text`. Japanese retains the original `japanese` field. A wrapped cue
 gets a single transcript in `cues` with the request-local line numbers it
 covers. For example, this request still expects two numbered translations.
 

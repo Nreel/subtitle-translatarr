@@ -342,7 +342,7 @@ test('translation output updates current file state if sync replaces file object
     }, { timeoutMs: 10_000 }), true, 'translation job started');
 
     // Simulate an Arr sync/webhook replacing the file object while translation runs.
-    app.library.upsertFileMetadata(title, {
+    await app.library.upsertFileMetadata(title, {
       path: file.path,
       relativePath: file.relativePath,
       arrFileId: file.arrFileId,
@@ -4944,6 +4944,7 @@ test('Japanese speech retries independently, preserves English ASS cues and can 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     assert.equal(app.settings.getLanguageProfile().japaneseSpeech, false);
+    assert.equal(app.settings.getLanguageProfile().preferMatchingAudio, false);
     await app.updateSettings(baseSettings({
       audio: { url: 'http://127.0.0.1:' + server.address().port, token: 'test-token', checkIntervalSeconds: 0 },
       languageProfile: { targetLang: 'RU', sourceLanguages: ['EN'], audioSpeakers: true,
@@ -5048,5 +5049,48 @@ test('temporary episode cast reaches translation without modifying the stored se
   } finally {
     await app.stop();
     await mock.close();
+  }
+});
+
+test('same-path Arr replacement evicts voice, transcript and subtitle caches even with unchanged timestamps', { skip: integrationSkip }, async () => {
+  const dir = tempDir('translatarr-replace-cache-');
+  const { video } = await makeVideoFixtures(dir);
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({ library: { monitorMode: 'none' }, backends: [] }));
+    const payload = sonarrDownloadPayload({ videoPath: video });
+    await sendWebhook(app, 'sonarr', payload);
+    const title = app.state.titles['sonarr:101'];
+    const file = Object.values(title.files)[0];
+    const track = file.tracks.find(t => t.translatable);
+    const key = app.loader.cacheKey(track);
+    const voice = await app.audioCache.key(file.path, 1, 'service');
+    const speech = await app.audioCache.key(file.path, 1, 'service', 'speech');
+    const prime = async () => {
+      const { signal } = new AbortController();
+      await app.audioCache.write(voice, [], signal);
+      await app.audioCache.store(speech, [], signal, 'segments');
+      app.loader.cache.set(key, {});
+      app.previewCache.set(key + '|5', {});
+    };
+    const cleared = async () => {
+      assert.equal(app.loader.cache.has(key), false);
+      assert.equal(app.previewCache.has(key + '|5'), false);
+      await assert.rejects(app.audioCache.read(voice), { code: 'ENOENT' });
+      await assert.rejects(app.audioCache.read(speech, 'segments'), { code: 'ENOENT' });
+    };
+    await prime();
+    await sendWebhook(app, 'sonarr', payload);
+    assert.deepEqual(await app.audioCache.read(voice), []);
+    await sendWebhook(app, 'sonarr', { ...sonarrDownloadPayload({ videoPath: video, episodeFileId: 11 }),
+      deletedFiles: [{ path: video }] });
+    assert.equal(title.files[file.id].arrFileId, 11);
+    await cleared();
+    await prime();
+    await app.library.upsertFileMetadata(title, { path: video, arrFileId: 12 });
+    assert.equal(title.files[file.id].arrFileId, 12);
+    await cleared();
+  } finally {
+    await app.stop();
   }
 });

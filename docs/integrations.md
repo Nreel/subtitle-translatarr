@@ -203,8 +203,11 @@ Sync behavior:
   this sync), sync records one `kind: "integration"`, `eventType: "monitor-sync"` event
   with counts and queued translations. Unchanged polls record no event.
 - Existing files/context are preserved on sync (monitored flags update from the API).
-  Metadata import updates monitored/mtime/size without probing media or moving sidecars;
-  only webhook-driven file upserts probe and perform same-path upgrade backup/requeue.
+  Metadata imports normally avoid probing. If a known Arr file ID changes at
+  the same path, sync probes the replacement, backs up stale target sidecars,
+  clears saved voice timings, transcripts and subtitle caches, then evaluates
+  eligible work as for a Download. A deletion in that same Download cannot
+  remove a replacement imported at the same mapped path.
   Folder scans preserve existing file `monitored` flags unless metadata carries a boolean.
 - **A successful full sync for a source is authoritative for that source**: titles whose
   source matches (`sonarr`/`radarr`) and that are no longer present in the API response are

@@ -6,37 +6,45 @@ Voice matching is off by default. Speech recognition has its own switch.
 
 With either option enabled, one episode starts immediately. For a backlog,
 the app [groups up to four episodes](queue-and-backends.md#automatic-audio-groups).
-It checks voices across the group, then Japanese speech, then translates
+It checks voices across the group, then speech recognition, then translates
 each episode. Disabled steps are skipped. New downloads wait for the next
 group. Leave enough GPU memory available for each step.
 
-## Japanese speech for translation
+<a id="japanese-speech-for-translation"></a>
 
-1. Install the [Inference Server with Qwen3-ASR-1.7B](inference-server.md#japanese-transcription-preview).
+## Speech for translation
+
+1. Install the [Inference Server with Qwen3-ASR-1.7B](inference-server.md#speech-recognition).
    For a shared GPU, follow the [PolyStrata launch instructions](model-setup.md#3-start-both-services).
 2. Save its URL and service token under **Settings → Audio analysis** and turn on
-   **Use Japanese speech for translation**. Voice matching is optional. The
+   **Use speech for translation**. Voice matching is optional. The
    header checks the base service, so Online alone cannot confirm Qwen availability.
-3. Keep an existing subtitle in the language profile. English subtitles work
-   with Japanese dialogue. Manual subtitle picks still win. Voice matching
-   can still change automatic subtitle priority or skip a file under its mismatch
-   policy. In the default Analyze mode both audio steps prefer the first tagged
-   Japanese stream when speech recognition is on. Without that tag the speech
-   step skips the file and translation continues from subtitles.
-4. Queue a translation. Before the translation model runs, the app sends
-   audio, eligible cue times and up to 64 Japanese source names and terms from
-   any already saved season context to the companion. No matching context is
-   required. The app may send the audio twice if both audio steps need fresh results.
-5. In **Queue → Active jobs** look for **JA** below a subtitle in the current
+3. Include the subtitle languages you allow in **Language profile**. Speech
+   uses the first supported tagged track, default audio first. A different
+   subtitle language is fine. For a closer match, turn on **Prefer matching
+   audio and subtitle languages** (off by default). For example, with French
+   subtitles ahead of English in the profile and only English audio, the app
+   prefers English subtitles when available. Otherwise normal subtitle priority
+   applies. Manual selections stay in effect. Voice matching has its own
+   existing preference for matching tracks and mismatch policy.
+4. Queue a translation. The app sends audio and eligible cue times to the
+   companion. For Japanese audio it can also send up to 64 Japanese source
+   names and terms from saved context. Other languages use no vocabulary
+   hints. Both audio steps may upload audio if neither result is cached.
+5. In **Queue → Active jobs** look for the audio language code below a subtitle in the current
    or last completed batch. **Subtitles only** means no speech evidence for that
    line. Two lines displayed together can share one spoken sentence.
    The translator gets that sentence once. If the request limit forces a
    split inside it, the translator uses the printed fragments alone.
    Overlaps, detected sign and song styles, mixed speakers, long cues
    over 30 seconds and empty results use subtitle text. Unmarked signs, music,
-   cuts and incorrect timing can still confuse recognition.
+   cuts and incorrect timing can still confuse recognition. Recognition stops
+   at the end of the audio even if a subtitle remains visible. Later cues
+   use text alone. The app preserves the original subtitle timings.
 6. By default a model failure falls back to subtitles. Choose **Wait and retry
    automatically** to retry the failed audio step at the backend check interval.
+   An unsupported track, invalid input or completely silent result uses text
+   even in wait mode. Update both apps for multilingual recognition.
    Check History for setup or memory errors if retries continue. Fix the cause
    or switch to text fallback. Voice and speech results are cached separately.
    Changes to the timing windows or vocabulary require new recognition. Editing
@@ -70,7 +78,10 @@ audio or credentials.
 Changes to the video path, file identity, size, timestamps, audio stream,
 extraction version, service URL or configured revision trigger a new analysis.
 File identity uses filesystem metadata to avoid reading the whole video.
-If a replacement preserves all those attributes, clear the file manually.
+A changed Sonarr or Radarr file ID at the same path also clears the old
+voice timings, transcripts, extracted subtitle text and previews, even if
+size and modification time match. If a replacement preserves every file
+attribute and the Arr ID, use **Clear audio analysis** and rescan.
 Voice matching still uses the legacy audio API and a manual model revision. When changing its
 model or analysis settings at the same URL, change `AUDIO_ANALYSIS_REVISION`
 on the subtitle server and restart it, or clear affected files individually.

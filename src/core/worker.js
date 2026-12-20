@@ -64,7 +64,7 @@ const {
   seasonLabelFor,
   parseSeasonEpisode,
 } = require('./context');
-const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode } = require('./tracks');
+const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode, speechStream } = require('./tracks');
 const { languageProfileKey } = require('./language-profile');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
@@ -1311,13 +1311,22 @@ class Worker {
       return { nextStep: 'Waiting for translation' };
     };
     let canRetry = false;
-    report('speech-started', 'Checking Japanese speech and saved transcript');
+    report('speech-started', 'Checking speech and saved transcript');
     try {
       if (!file.tracks?.some(track => track.audioStreams)) await this.library.reprobeFile(file);
+      if (profile.preferMatchingAudio && !job.manual && file.tracks?.length) {
+        const choice = selectSourceTrack(file.tracks, profile, { ignoreTargetSubtitle: true });
+        if (choice.track && choice.track.id !== job.trackId) {
+          job.trackId = file.selectedTrackId = choice.track.id;
+          job.trackLabel = trackLabel(choice.track);
+          delete job.speakerMap;
+          delete job.audioMap;
+        }
+      }
       const track = file.tracks?.find(entry => entry.id === job.trackId);
-      const stream = track?.audioStreams?.find(entry => languageProfileKey(entry.code) === 'JA');
+      const stream = speechStream(track, profile);
       if (!stream) {
-        report('speech-skipped', 'No tagged Japanese audio. Using subtitles');
+        report('speech-skipped', 'No supported audio track for speech recognition. Using subtitles');
         return finish();
       }
       const { subtitle: source } = await this.loader.loadTrack(track, { signal });
@@ -1327,7 +1336,8 @@ class Worker {
         return finish();
       }
       const season = this.library.seasonNumberForFile(title, file);
-      const vocabulary = vocabularyFor(this.library.contextForSeason(title, season)?.profile);
+      const language = languageProfileKey(stream.code).toLowerCase();
+      const vocabulary = language === 'ja' ? vocabularyFor(this.library.contextForSeason(title, season)?.profile) : [];
       canRetry = true;
       const mediaKey = await this.audioCache.key(file.path, stream.index, connection.url);
       let lastStage;
@@ -1335,7 +1345,7 @@ class Worker {
         this.speechGroup ??= { id: randomUUID(), members: new Set(this.audioGroup), url: connection.url, owner: job };
       }
       const rows = await transcribe({ video: file.path, index: stream.index, tools: this.tools,
-        ...connection, ...this.speechModel, windows, vocabulary, cache: this.audioCache, signal, episode: file,
+        ...connection, ...this.speechModel, language, windows, vocabulary, cache: this.audioCache, signal, episode: file,
         group: this.speechGroup?.members.has(job) ? this.speechGroup : null,
         progress: (message, percent) => {
           if (percent == null && lastStage === message) return;
@@ -1346,14 +1356,14 @@ class Worker {
       rows.forEach(({ text }, i) => {
         if (text.trim()) byEvent[indices[i]] = text.trim();
       });
-      report('speech-done', 'Japanese speech available for ' + Object.keys(byEvent).length +
+      report('speech-done', language.toUpperCase() + ' speech available for ' + Object.keys(byEvent).length +
         ' of ' + source.events.length + ' subtitle cues');
       return finish({ key: speakerKey(track.id, subtitle.toUnits(source), [], source.events),
-        byEvent, mediaKey, index: stream.index });
+        byEvent, language, mediaKey, index: stream.index });
     } catch (error) {
       if (signal.aborted) throw error;
-      const wait = canRetry && profile.audioOffline === 'wait';
-      const message = wait ? 'Waiting to retry Japanese speech' : 'Japanese speech unavailable. Using subtitles';
+      const wait = canRetry && !error.permanent && profile.audioOffline === 'wait';
+      const message = wait ? 'Waiting to retry speech recognition' : 'Speech recognition unavailable. Using subtitles';
       report(wait ? 'speech-waiting' : 'speech-fallback', message, errorText(error));
       if (!wait) return finish();
       job.audioRetryAt = Date.now() + this.settings.getQueueSettings().backendCheckSeconds * 1000;
@@ -1406,8 +1416,8 @@ class Worker {
       return { skip: true, reason: 'No audio matches the source subtitle language' };
     }
     const analyze = (profile.audioMismatch ?? 'analyze') === 'analyze';
-    const japanese = profile.japaneseSpeech && analyze && streams.find(entry => languageProfileKey(entry.code) === 'JA');
-    const stream = japanese || match || (analyze && streams[0]);
+    const spoken = profile.japaneseSpeech && analyze && speechStream(track, profile);
+    const stream = spoken || match || (analyze && streams[0]);
     if (!stream) {
       this.speakerProgress(job, 'audio-skipped', 'No matching audio available. Using subtitle text');
       return;

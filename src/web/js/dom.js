@@ -144,6 +144,10 @@ export function baseName(filePath) {
 }
 
 function speechEvidence(entry) {
+  if (typeof entry.transcript === 'string') {
+    return h('div', { class: 'live-speaker' }, entry.transcript
+      ? entry.speechLanguage.toUpperCase() + ' · ' + entry.transcript : 'Subtitles only');
+  }
   if (typeof entry.japanese !== 'string') return null;
   return h('div', { class: 'live-speaker' }, entry.japanese ? 'JA · ' + entry.japanese : 'Subtitles only');
 }

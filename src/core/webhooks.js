@@ -156,7 +156,13 @@ class WebhookService {
       }
       const warnings = [];
       const beforeJobs = snapshotQueue(this.queue);
+      // A Download can list the old file by path alone in deletedFiles.
+      // Never delete the replacement just registered at that same path.
+      const imported = new Set();
+      const mapped = value => normalizePath(mapArrPath(value, this.settings.getPathMappings()));
       for (const action of normalized.actions) {
+        if (action.type === 'file-upsert' && action.file.path) imported.add(mapped(action.file.path));
+        if (action.type === 'file-delete' && action.path && imported.has(mapped(action.path))) continue;
         await this.applyAction(action, warnings);
       }
       this.persistNow();
@@ -261,6 +267,7 @@ class WebhookService {
         if (match) {
           delete title.files[match.id];
           this.queue.removeForFile(match.path, { reason: 'Media file was removed from the library' });
+          await this.library.invalidateMedia(match);
         } else if (mappedPath && !Object.values(title.files || {}).some((file) => file.path === mappedPath)) {
           this.queue.removeForFile(mappedPath, { reason: 'Media file was removed from the library' });
         }
@@ -281,6 +288,7 @@ class WebhookService {
         if (oldFile) {
           delete title.files[oldFile.id];
           this.queue.removeForFile(oldFile.path, { reason: 'Media file was renamed' });
+          await this.library.invalidateMedia(oldFile);
         }
         if (previousPath && !oldFile) {
           this.queue.removeForFile(previousPath, { reason: 'Media file was renamed' });
