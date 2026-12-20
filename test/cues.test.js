@@ -67,3 +67,37 @@ test('cue comparison freezes batches and speech, falls back by ID, and leaves th
   }
   assert.deepEqual(data.source, before);
 });
+
+test('read-only dialogue preserves numbered fragments, shared speech, and reply schema', async () => {
+  const data = fixture(null, true);
+  const client = buildClient(settings('cold', data.profile));
+  const calls = [], reports = [];
+  client.chat = async (messages, options) => {
+    const body = JSON.parse(messages[1].content);
+    calls.push({ body, schema: options.responseFormat });
+    return { content: JSON.stringify(Object.fromEntries(body.lines.map(({ n }) => [n, 'line ' + n]))) };
+  };
+  await compareCues({ ...data, rows: { 0: { to: 'C2' } }, client, contextOnly: true,
+    speech: { 0: 'audio' }, report: r => reports.push(r) });
+  assert.equal(reports.length, 8);
+  const size = calls.length / reports.length;
+  for (let i = 0; i < calls.length; i += 2 * size) {
+    const a = calls[i], b = calls[i + size];
+    const { dialogue, ...rest } = b.body;
+    assert.deepEqual(rest, a.body);
+    assert.deepEqual(dialogue[0], { lines: [1, 2], text: 'Leon, did you bring your notebook?' });
+    assert.deepEqual(a.schema, b.schema);
+    assert.equal(JSON.stringify(b.body).split('audio').length, i < 4 * size ? 1 : 2);
+    for (let j = 0; j < size; j++) {
+      const { lines, dialogue = [] } = calls[i + size + j].body;
+      for (const item of dialogue) {
+        assert.equal(item.text, item.lines.map(n => lines[n - 1].text).join(' '));
+      }
+    }
+  }
+  for (const r of reports) {
+    assert.deepEqual(r.failures, []);
+    assert.equal(r.drafts.length, data.units.length);
+    assert.ok(r.drafts.every(d => d.ids.length === 1));
+  }
+});

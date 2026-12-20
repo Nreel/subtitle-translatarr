@@ -225,12 +225,12 @@ async function measureMapping(data, client, signal, focused = false) {
 
 async function main() {
   const names = process.argv.slice(2);
-  const cues = names.length === 1 && names[0] === 'cues';
+  const cues = names.length === 1 && ['cues', 'cue-context'].includes(names[0]);
   const data = fixture(process.env.BENCH_ASS, cues);
   const mappingOnly = names[0] === 'mapping';
   if (mappingOnly) names.shift();
   const choices = mappingOnly ? ['off', 'low', 'focused'] : Object.keys(variants);
-  if (!cues && (!names.length || names.some(n => !choices.includes(n)))) throw Error('Choose variants from cues,' + choices);
+  if (!cues && (!names.length || names.some(n => !choices.includes(n)))) throw Error('Choose variants from cues,cue-context,' + choices);
   const signal = AbortSignal.timeout(1_800_000);
   const { listeners, focus } = data;
   const focused = process.env.BENCH_FOCUSED === '1';
@@ -251,7 +251,7 @@ async function main() {
   if (cues) {
     const { compareCues } = require('./cues');
     console.log(JSON.stringify({ model: base.model, mappingReasoning, focused, calls, listenersSeen, hints }));
-    await compareCues({ ...data, rows, client: buildClient({ ...base, ...cold }), signal,
+    await compareCues({ ...data, rows, client: buildClient({ ...base, ...cold }), signal, contextOnly: names[0] === 'cue-context',
       report: result => console.log(JSON.stringify({ ...result, marks: Object.entries(data.checks).map(([n, expected]) => {
         const event = data.units[n - 1].eventIndex;
         const lines = result.output.filter((_, i) => data.units[i].eventIndex === event);

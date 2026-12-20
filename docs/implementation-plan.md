@@ -1,6 +1,21 @@
 # Audio translation implementation and handoff
 
-## Resume here — controlled cue comparison complete
+## Resume here — read-only dialogue and cast controls complete
+
+Work without subagents. Keep the operator's target language out of docs
+and examples. [Results](scene-evaluation.md#read-only-dialogue-and-cast-controls)
+and [benchmark](dialogue-benchmark.md#complete-dialogue-as-read-only-context).
+567 Node tests passed. No deployment, settings change, push or release.
+
+Next if requested, test isolated retries for likely agreement conflicts at
+speaker changes with reliable listener evidence. Compare the same cast map
+in full batches and isolated turns. Include negative controls for quotations,
+groups, missing subjects and ambiguous listeners. Avoid treating a changed
+draft as a correction without checking meaning and register. Keep production
+defaults. An alternative to benchmark separately is Translate Gemma 4 Sub
+E4B using its documented single-segment format. No alternative installed.
+
+## Earlier checkpoint — controlled cue comparison complete
 
 Work without subagents. Keep public documentation and examples independent
 of the operator's target language. See [results](scene-evaluation.md#controlled-cue-comparison)

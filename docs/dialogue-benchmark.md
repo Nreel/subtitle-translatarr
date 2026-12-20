@@ -134,6 +134,17 @@ matches. The marks check the full cue containing each labelled unit. Multiple
 marks can cover the same cue. The benchmark does not write subtitle files.
 See the [six-scene findings](scene-evaluation.md#controlled-cue-comparison).
 
+### Complete dialogue as read-only context
+
+Run `node bench/dialogue.js cue-context` to compare the numbered baseline
+with the same lines and a separate `dialogue` field. Each entry contains
+the complete source utterance and its batch-local line numbers. The same
+conservative join checks apply. Batches without eligible wraps have identical
+requests. Both variants retain all line hints, the original output schema
+and one stable ID per display line. No reflow is needed. The private harness
+uses `contextOnly: true` with the same optional cached speech input.
+Compare drafts before any fallback. [Results](scene-evaluation.md#read-only-dialogue-and-cast-controls).
+
 ## Local findings
 
 Measured on the [Windows profile](audio-analysis.md) with the application

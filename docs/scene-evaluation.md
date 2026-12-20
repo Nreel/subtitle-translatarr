@@ -211,3 +211,30 @@ A valid split can still break a phrase awkwardly. These are manual spot checks,
 not an accuracy estimate. Keep current defaults. Next test a complete cue as
 read-only context while requesting the original line IDs, and evaluate cast
 coverage separately from translation format.
+
+## Read-only dialogue and cast controls
+
+Used the six embedded clips above and two fresh 12-cue excerpts starting
+120 seconds later in Andor and Violet Evergarden. Rechecked retained job
+paths and excluded prior app outputs. S03E12 remained a regression case.
+Used the same model settings, repeated each condition twice and froze one
+map per comparison. The two Apothecary scenes also ran with cached speech.
+The scored set includes a separate manually labelled duel control and the
+complete repeat of S03E12 because the first output capture was truncated.
+All 112 batch replies in this set kept the expected IDs. No reflow or
+alignment fallback. This measures draft structure, not translation accuracy.
+
+* Complete dialogue helped some wrapped questions. It did not consistently
+  improve register or gender. Erased and the fresh Violet excerpt had no
+  eligible joins, so they only check baseline variation. In S03E12 speech
+  plus read-only dialogue still turned discomfort into dislike in both runs.
+* In the Fate/Zero duel, the saved cast lacked both combatants. Supplying
+  their identities, genders and directed turns manually fixed one reversal.
+  Another persisted when a female speaker told a male listener that removing
+  her armor did not mean he had won. The original map lacked that pair.
+* In separate probes with the supplied pair, both standard eight-line
+  requests assigned the win verb the wrong gender. Explicit pronoun hints
+  also failed twice. With just that line, the same brief, supplied pair and
+  standard prompt produced the correct gender twice. This is one diagnostic
+  case. The isolated request loses nearby context and should be tested on
+  ambiguous dialogue before any automatic retry is enabled.
