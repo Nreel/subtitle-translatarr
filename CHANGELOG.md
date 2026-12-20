@@ -2,6 +2,20 @@
 
 Versions follow semver.
 
+## 2.14.0
+
+- Reuse saved voice timings and transcripts across restarts and retranslations.
+  Clear audio analysis for a single episode when needed.
+- Add a standalone Inference Server with a web dashboard, task cancellation,
+  Windows and Linux setup, and optional PolyStrata standby and recovery.
+- Optionally use Japanese speech recognition alongside timed subtitles.
+  Group queued episodes in bounded audio passes and show speech in Active jobs.
+- Keep wrapped dialogue together when it fits and share one transcript per cue.
+- Use episode evidence to recover missing cast members and improve speaker and
+  listener matching while preserving saved context and relationship rules.
+- Retry selected agreement conflicts individually in supported language pairs.
+  Reject corrections that change unrelated wording.
+
 ## 2.13.0
 
 - Check translation backends every 60 seconds and refresh Arr connections and

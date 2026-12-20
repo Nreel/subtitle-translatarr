@@ -1,5 +1,15 @@
 # Audio translation implementation and handoff
 
+## Release checkpoint v2.14.0
+
+The user authorized Ubuntu deployment, push and release after Phase 3.
+This release includes the quality changes through cf6cdc5 and packages
+Inference Server separately. Local validation passed 579 app tests and
+21 companion tests. No model switch, training or Windows profile changes.
+Check the [release](https://github.com/Nreel/subtitle-translatarr/releases/tag/v2.14.0)
+and running version for publication and deployment status. The conditional
+Phase 4 recommendation below still applies.
+
 ## Resume here — translation quality Phase 3 complete
 
 Based on 100a244. Work without subagents. Commit locally without coauthor

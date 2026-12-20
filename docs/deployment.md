@@ -6,7 +6,16 @@ Its dependencies and weights stay out of the subtitle image. Upgrade one
 service at a time while idle. Verify the audio connection before enabling
 Japanese speech and disable that option before reverting to a legacy service.
 
-## Upgrading to 2.13.0
+## Upgrading to 2.14.0
+
+Back up the data directory and wait for an idle queue before restarting.
+Refresh open tabs after the upgrade. Text translation and existing voice
+analysis can continue without the new companion. For optional transcription,
+install [Inference Server](inference-server.md#standalone-package) separately
+and test its connection first. Clearing audio analysis removes both cached
+voice timings and transcripts for that episode.
+
+## Upgrading from versions before 2.13.0
 
 Audio identification is optional and off by default. Follow the [pyannote setup
 guide](audio-analysis.md) to add it. Existing users can keep working with text alone.
@@ -26,8 +35,8 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.13.0   (from tag v2.13.0)
-ghcr.io/nreel/subtitle-translatarr:2.13
+ghcr.io/nreel/subtitle-translatarr:2.14.0   (from tag v2.14.0)
+ghcr.io/nreel/subtitle-translatarr:2.14
 ghcr.io/nreel/subtitle-translatarr:2
 ```
 
@@ -64,7 +73,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.13.0 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.14.0 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
@@ -140,7 +149,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.12.0` → `2.13.0`), then
+- Compose: change the image tag (e.g. `2.13.0` → `2.14.0`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`

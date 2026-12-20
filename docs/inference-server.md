@@ -11,8 +11,9 @@ Subtitle timings are required.
 
 ## Standalone package
 
-Run `python inference-server/package_server.py` from the repository root
-with Python 3.12+. Extract `dist/inference-server.zip` to a new private
+Download `inference-server.zip` from the [v2.14.0 release](https://github.com/Nreel/subtitle-translatarr/releases/tag/v2.14.0)
+or run `python inference-server/package_server.py` from the repository root
+with Python 3.12+. Extract the ZIP (local builds use `dist/inference-server.zip`) to a new private
 directory and follow the included [installation and rollback guide](../inference-server/README.md).
 The independent Build workflow job also tests the extracted package and
 uploads it as a CI artifact. Unpack the artifact wrapper first if present.
