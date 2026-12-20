@@ -1263,6 +1263,71 @@ test('Russian gender correction retries only the affected line before preview an
   }
 });
 
+test('a listener retry isolates the changed turn and accepts only the verified inflections', async t => {
+  const { speakerKey } = require('../src/core/speakers');
+  const { normalizeContextProfile } = require('../src/core/context');
+  const source = "Don't think you won by helping me at Delta.";
+  const draft = 'Не думай, что победила только потому, что помогла мне в Delta.';
+  const fixed = 'Не думай, что победил только потому, что помог мне в Delta.';
+  for (const mode of ['ok', 'partial', 'paraphrase', 'register', 'group', 'quote', 'thought',
+    'missing', 'formal', 'none', 'foreign', 'protected']) {
+    const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'You lost.') +
+      '\n2\n00:00:02,100 --> 00:00:04,000\n' + source + '\n');
+    t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+    const { events } = (await ctx.scan.loadTrack(ctx.track)).subtitle;
+    if (mode === 'thought') events[1].style = 'Internal';
+    if (mode === 'quote') events[1].lines = ['"' + source + '"'];
+    const profile = normalizeContextProfile({
+      characters: [{ source: 'Ada', gender: 'female' }, { source: 'Bo', gender: 'male' }],
+      addressRules: [{ speaker: 'Ada', listener: 'Bo', form: mode === 'formal' ? 'вы' : 'ты', relationship: 'Peer' }],
+      noTranslate: ['Delta'],
+      glossary: mode === 'protected' ? [{ source: 'won', target: 'победила', caseSensitive: true }] : [],
+    });
+    const loaded = await ctx.scan.loadTrack(ctx.track);
+    const speakerMap = {
+      key: speakerKey(ctx.track.id, subtitle.toUnits(loaded.subtitle), profile.characters, events),
+      rows: { 0: { speaker: 'C2', to: 'C1' }, 1: { speaker: 'C1', to: mode === 'missing' ? null : 'C2',
+        addressException: mode === 'group' ? 'group' : undefined } },
+    };
+    const requests = [];
+    const client = {
+      engine: 'llm', sequential: true, contextMode: mode === 'none' ? 'none' : 'window',
+      async translate(req) {
+        requests.push(req);
+        if (req.texts.length === 2) return { texts: ['Ты проиграла.', draft] };
+        const edits = { partial: fixed.replace('помог', 'помогла'), paraphrase: 'Ты помог Delta.',
+          register: fixed.replace('думай', 'думайте') };
+        return { texts: [edits[mode] || fixed] };
+      },
+    };
+    const progress = [];
+    const result = await runTranslation({
+      jobs: [{ track: ctx.track, sourceLang: mode === 'foreign' ? 'DE' : 'EN' }], targetLang: 'RU',
+      speakerMap, contextProfile: profile, batchLines: 8, outputMode: 'sidecar', format: 'srt',
+      scan: ctx.scan, client, tools, emit: e => progress.push(e),
+    });
+    assert.deepEqual(result.errors, []);
+    const retry = ['ok', 'partial', 'paraphrase', 'register', 'protected'].includes(mode);
+    assert.equal(requests.length, retry ? 2 : 1, mode);
+    if (retry) {
+      const req = requests[1];
+      assert.deepEqual(req.texts, [source]);
+      assert.equal(req.history, null);
+      assert.equal(req.hints[0].genderCorrection.subject, 'listener');
+      assert.equal(req.hints[0].relationship, 'Peer');
+      assert.equal(req.cast.C2.gender, 'male');
+      assert.match(req.context, /Delta/);
+      assert.match(req.context, /Verify the subject/);
+      assert.doesNotMatch(requests[0].context, /Verify the subject/);
+      assert.equal(progress.find(e => e.stage === 'agreement').from, 2);
+    }
+    assert.equal(result.warnings.length, retry && mode !== 'ok' ? 1 : 0, mode);
+    const final = mode === 'ok' ? fixed : draft;
+    assert.equal(progress.find(e => e.type === 'lines:done').results[1].target, final);
+    assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(final));
+  }
+});
+
 test('Russian address rules survive batch boundaries, reject rewrites and respect disabled context', async () => {
   const { speakerKey } = require('../src/core/speakers');
   const { normalizeContextProfile } = require('../src/core/context');

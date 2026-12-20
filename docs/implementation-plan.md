@@ -1,6 +1,65 @@
 # Audio translation implementation and handoff
 
-## Resume here — read-only dialogue and cast controls complete
+## Resume here — translation quality Phase 1 complete
+
+This is a new four-phase sequence after the audio work. Work without
+subagents. Stop after each phase, commit locally without coauthor trailers,
+and give the next prompt for compaction. No push, deployment, release,
+changes to installed profiles or live queue writes unless requested.
+Keep the operator's target language and private media out of documentation.
+
+**Phase 1, based on dacb635.** Read the [observations](scene-evaluation.md#isolated-listener-retries),
+[reproduction notes](dialogue-benchmark.md#isolated-agreement-retries) and
+[validation contract](translation-pipeline.md#9-glossary-validation-and-retry).
+The existing pipeline already isolated address and agreement conflicts.
+The missing case was a past action inside a second-person clause. Extended
+the existing target-specific validator and retry path. No new model, setting,
+sampling change or broad review pass. Ordinary batches keep their prompt.
+
+* New checks require English source evidence, a known pair, supported
+  action and clear grammatical subject. One bounded confirmation request
+  retains the brief, glossary, line hints and relationship. Accept only
+  the expected inflections. Reuse the existing warning, progress, billing,
+  cancellation and outage handling. Skip uncertain turns. Thoughts may
+  still need first-person agreement. Recognition of quotes, groups and
+  thoughts is heuristic. Styling can be lost in parsing.
+* Live isolated Ubuntu scratch runs with local modules and idle Gemma.
+  Checked retained history and embedded stream provenance first. No sidecar
+  used as a reference. Six direct probes in the supplied-pair duel control
+  reproduced the batch reversal twice. Fresh individual translations also
+  changed phrasing. Chose constrained confirmation instead. Normalize the
+  profile before hashing the map and inspect actual request hints.
+* Seven pipeline conditions across five titles returned 112 display lines,
+  including repeated material. One new retry corrected two linked verbs in
+  the supplied-pair control. Original cast failed. S03E12 with and without
+  speech preserved gender and both directions of address. Speech still
+  distorted discomfort. The three fresh clips had no identified pairs.
+  Do not treat those as evidence of correction precision.
+* Refined just the new retry instruction after injected synthetic errors
+  produced unnecessary rewrites. Exact fixes improved from four to six of
+  six. Final code repeated six of six and corrected a different draft of
+  the duel with a single finite verb. Full Node suite passed 569/569.
+  No full-episode rerun. Temporary jobs removed, queue empty, Gemma idle.
+  No server or library changes. This is a narrow improvement, not an
+  estimate of general fluency or overall accuracy.
+
+**Next, Phase 2 only.** Audit cast completeness and the path from
+provider data through context normalization to speaker and listener IDs.
+Separate absent cast, aliases, speaker errors, listener gaps and invalidated
+maps. Begin with the missing duel pair and the three fresh scenes above.
+Check provider capabilities before adding dependencies. Test episode-specific
+discovery and whether cross-episode voice evidence can safely improve
+coverage. Keep unknown as an outcome. Never force a closest match or
+overwrite manual context and directional rules. Measure false attributions
+alongside recovered pairs. Include unseen scenes and S03E12 regression.
+Check actual service status, queue, history and embedded tracks again.
+
+Later, Phase 3 compares [Translate Gemma 4 Sub E4B](https://huggingface.co/17slever17/translate-gemma-4-sub-e4b-GGUF)
+using its documented native prompt with the current 26B model. Compare
+quality, omissions, time, memory and possible verification use. Phase 4
+is conditional on remaining gaps. Assess a translation LoRA before training.
+
+## Earlier checkpoint — read-only dialogue and cast controls complete
 
 Work without subagents. Keep the operator's target language out of docs
 and examples. [Results](scene-evaluation.md#read-only-dialogue-and-cast-controls)

@@ -1,7 +1,7 @@
 'use strict';
 
 const { addressIssue, validAddressEdit, groupOrQuote, recentAddress } = require('./russian-address');
-const { agreementIssue, confirmedPastAction } = require('./russian-agreement');
+const { agreementIssue, confirmedPastAction, ambiguousTurn, listenerActionIssue } = require('./russian-agreement');
 const { speakerHints, speakerKey } = require('./speakers');
 
 const fs = require('node:fs');
@@ -575,7 +575,10 @@ async function runTranslation(options) {
           }
 
           if (!contextDisabled && russian) {
+            const ambiguous = batch.units.map((unit, index) =>
+              ambiguousTurn(loaded.subtitle.events[unit.eventIndex], mapping[batch.startIndex + index]));
             for (const [index, hint] of request.hints.entries()) {
+              if (ambiguous[index]) continue;
               const issue = addressIssue(response.texts[index], hint.addressForm);
               if (!issue) continue;
               const line = batch.startIndex + index + 1;
@@ -610,7 +613,14 @@ async function runTranslation(options) {
               report('fallback', message, failure || message);
             }
             for (const [index, hint] of request.hints.entries()) {
-              const issue = agreementIssue(response.texts[index], hint.speakerGender, hint.listenerGender);
+              const unit = batch.units[index];
+              const event = loaded.subtitle.events[unit.eventIndex];
+              const draft = response.texts[index];
+              const direct = /^\s*[-—–]?\s*ты\s+/iu.test(draft);
+              if (direct && (ambiguous[index] || hint.addressForm === 'вы')) continue;
+              const basic = agreementIssue(draft, hint.speakerGender, hint.listenerGender);
+              const issue = basic || (!ambiguous[index] && sourceLang === 'EN'
+                && listenerActionIssue(draft, sourceTexts[index], event, hint));
               if (!issue) continue;
               const line = batch.startIndex + index + 1;
               const report = (stage, message, error = null) => emit({
@@ -618,20 +628,25 @@ async function runTranslation(options) {
               });
               report('started', 'Checking Russian gender agreement on line ' + line);
               const { expected, ...genderCorrection } = issue;
-              const unit = batch.units[index];
-              if (sourceLang === 'EN' && confirmedPastAction(issue, unit, loaded.subtitle.events[unit.eventIndex], hint, cast[hint.speaker])
+              if (basic && sourceLang === 'EN' && confirmedPastAction(issue, unit, event, hint, cast[hint.speaker])
                   && !validateGlossary(profile, [sourceTexts[index]], [expected]).length) {
                 response.texts[index] = expected;
                 report('done', 'Corrected first-person agreement for ' + hint.speakerName + ' on line ' + line);
                 continue;
               }
-              const addressed = /^\s*[-—–]?\s*ты\s+/iu.test(issue.draft);
+              const addressed = direct || !basic;
               const person = addressed ? cast[hint.to]?.source : hint.speakerName;
               genderCorrection.subject = addressed ? 'listener' : 'speaker';
+              const retryContext = basic ? request.context : [request.context,
+                'Verify the subject of the marked verbs against the original source and listenerGender. '
+                + 'Only if the listener is the subject and the change is correct, copy genderCorrection.draft '
+                + 'exactly with genderCorrection.replace changed to genderCorrection.with. Otherwise return '
+                + 'the draft unchanged. Preserve every other word in its original position, even if another wording sounds more natural.',
+              ].filter(Boolean).join('\n\n');
               let retry;
               try {
                 retry = await callClient({
-                  ...request, texts: [sourceTexts[index]], history: null,
+                  ...request, texts: [sourceTexts[index]], history: null, context: retryContext,
                   hints: [{ ...hint, genderCorrection }],
                 }, 'agreement', index);
               } catch (error) {

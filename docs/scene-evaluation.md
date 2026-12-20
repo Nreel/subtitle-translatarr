@@ -238,3 +238,38 @@ alignment fallback. This measures draft structure, not translation accuracy.
   standard prompt produced the correct gender twice. This is one diagnostic
   case. The isolated request loses nearby context and should be tested on
   ambiguous dialogue before any automatic retry is enabled.
+
+## Isolated listener retries
+
+Used the [isolated comparison procedure](dialogue-benchmark.md#isolated-agreement-retries)
+with the same local 26B profile, System context, eight lines, temperature
+zero and reasoning off. Verified embedded English tracks with ffprobe and
+checked the last 200 jobs by file and output path. No selected input matched
+an output. No translated track was used as a reference. History is bounded.
+The previously translated S03E12 was a regression check only.
+
+* With the manually supplied duel pair, both batch drafts reversed the
+  listener's gender. Two fresh single-line translations fixed it but changed
+  the phrasing. Two constrained retries fixed both linked actions and kept
+  the wording. These are repeats of one failure, not independent examples.
+* A pipeline run with the saved cast still missed the duel pair. With the
+  normalized, augmented cast and fixed turns, the same scene triggered one
+  retry. Both inflections changed together. The reverse turn was also
+  correct. Discarded an earlier control whose unnormalized profile caused
+  the speaker map to be ignored.
+* New 12-cue samples from Andor S02E01 (30:26), Erased S01E01 (06:00)
+  and Violet Evergarden S01E01 (10:54) had 44 display lines and **zero**
+  mapped speaker-listener pairs. No listener correction fired. These are
+  abstention checks only. Investigate mapping and cast coverage next.
+* S03E12 retained masculine self-reference and both directions of address
+  in 21 lines with text alone and again with cached speech. Speech still
+  overstated discomfort as dislike. No agreement retry was necessary.
+* On six synthetic injected errors alternating listener genders, the old
+  correction instruction returned four exact edits. Two replies changed
+  unrelated wording. A shorter reminder produced five exact edits. Explicit
+  subject verification and word-position preservation produced six.
+  Keep the exact acceptance check. Do not accept an unrestricted rewrite.
+
+This checks response behavior on selected conflicts. It does not measure
+natural error frequency or general translation quality. An incorrect listener
+can still lead to a plausible but incorrect edit.

@@ -74,6 +74,40 @@ test('inline gender comes from the speaker and listener separately', () => {
   assert.deepEqual(hints[0], { speaker: 'C1', speakerName: 'Jinshi', speakerGender: 'Мужской', to: 'C2', listenerGender: 'Женский' });
 });
 
+test('listener checks need an identified pair, a clear subject and a supported action', () => {
+  const { listenerActionIssue, ambiguousTurn } = require('../src/core/russian-agreement');
+  const hint = { speaker: 'C1', to: 'C2', speakerGender: 'female', listenerGender: 'male' };
+  const check = (source, draft, overrides = {}, lines = [source]) =>
+    listenerActionIssue(draft, source, { lines }, { ...hint, ...overrides });
+  const source = "Don't assume you won by helping me.";
+  const draft = 'Не думай, что выиграла только потому, что помогла мне.';
+  assert.equal(check(source, draft).expected, 'Не думай, что выиграл только потому, что помог мне.');
+  assert.equal(check('I know you left.', 'Я знаю, что ты уже ушла.').expected, 'Я знаю, что ты уже ушёл.');
+  assert.equal(check('Did you win?', 'Ты победил?', { listenerGender: 'female' }).expected, 'Ты победила?');
+  assert.equal(check('If you helped.', 'Если ты помогла.').expected, 'Если ты помог.');
+  for (const override of [{ speaker: null }, { to: null }, { to: 'C1' }, { label: 'Unknown' },
+    { listenerGender: 'unknown' }, { addressForm: 'вы' }]) assert.equal(check(source, draft, override), null);
+  assert.equal(check(source, draft, {}, [source, 'Another line']), null);
+  for (const [text, translation] of [
+    ['Won?', 'Победила?'], ['I know you won.', 'Я знаю, что победила.'],
+    ["Don't assume she won.", 'Не думай, что победила.'],
+    ["Don't think you won.", 'Не думай, что победила команда.'],
+    [source, 'Не думай, что выиграла только потому, что помогла команда.'],
+    ["Don't assume you won because she helped.", draft],
+    ['You won.', 'Ты выиграл.'], ['You won.', 'Вы выиграли.'], ['You won.', '«Ты выиграла».'],
+    ['You won.', 'Ты победила. Я рада.'], ['You won.', 'Победа за тобой.'],
+    ['You won.', 'Ты выиграла у вас дома.'], ['You won.', 'Ты победительница.'],
+  ]) assert.equal(check(text, translation), null, translation);
+  for (const lines of [['You both won.'], ['You and Sam won.'], ['"You won."'], ["'You won.'"],
+    ['- You won.', '- No.'], ['You', 'all won.']]) assert.ok(ambiguousTurn({ lines }));
+  for (const addressException of ['quote', 'register', 'group', 'sarcasm']) {
+    assert.ok(ambiguousTurn({ lines: [source] }, { addressException }));
+  }
+  assert.ok(ambiguousTurn({ lines: [source], style: 'Thoughts' }));
+  assert.ok(ambiguousTurn({ lines: [source], rawText: '{\\i1}You won.' }));
+  assert.equal(ambiguousTurn({ lines: ["Don't think you've won."] }), false);
+});
+
 test('Russian gender checks distinguish self-reference, quotations, counts and other people', () => {
   const { agreementIssue } = require('../src/core/russian-agreement');
   assert.equal(agreementIssue('Я хочу побыть одна...', 'Мужской').expected, 'Я хочу побыть один...');

@@ -145,6 +145,29 @@ and one stable ID per display line. No reflow is needed. The private harness
 uses `contextOnly: true` with the same optional cached speech input.
 Compare drafts before any fallback. [Results](scene-evaluation.md#read-only-dialogue-and-cast-controls).
 
+## Isolated agreement retries
+
+Use `node --test test/speakers.test.js test/pipeline.test.js` for synthetic
+positive and negative controls. The cue comparison commands measure drafts
+and do not run the correction stage. For a live comparison use the following
+procedure with a private copy of the selected events and a scratch output
+directory. Never supply previous app output as a reference.
+
+1. Check retained job inputs and outputs, verify the actual embedded stream
+   and select a complete turn with a confirmed change of speaker. Freeze
+   one map. Normalize the profile **before** computing the speaker key.
+   Even a missing optional field can otherwise invalidate the map.
+2. Compare the original batch, the same line alone and that line with
+   the proposed agreement change. Keep the brief, hints, decoding settings
+   and response schema fixed. Check the actual IDs on the outgoing line.
+3. Exercise `runTranslation` with the same material. Copy the draft texts
+   when the client returns them, before the pipeline updates them in place.
+   Compare against the final preview and serialized output. Count missing
+   pairs separately from missed conflicts, rejected edits and accepted fixes.
+4. Inspect subject, register, meaning, glossary and adjacent turns. Include
+   unlabelled material and a second pass without manually supplied identities.
+   See the [observations](scene-evaluation.md#isolated-listener-retries).
+
 ## Local findings
 
 Measured on the [Windows profile](audio-analysis.md) with the application

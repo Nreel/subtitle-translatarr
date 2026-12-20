@@ -1,5 +1,7 @@
 'use strict';
 
+const { groupOrQuote } = require('./russian-address');
+
 // Limit corrections to familiar, unambiguous singular constructions.
 // Do not infer the subject of an arbitrary verb from the line's speaker.
 const pairs = [
@@ -68,4 +70,68 @@ function confirmedPastAction(issue, unit, event, hint, person) {
     || /^(?:пришёл|пришел|пришла|ушёл|ушел|ушла|волновался|волновалась|боялся|боялась|ошибся|ошиблась)$/iu.test(issue.replace);
 }
 
-module.exports = { agreementIssue, confirmedPastAction };
+// A listener assignment alone does not establish the grammatical subject.
+// Veto ambiguous turns even when the model supplied a one-to-one mapping.
+function ambiguousTurn(event, mapping) {
+  const source = event.lines.join(' ');
+  return !!mapping?.addressException || groupOrQuote(source)
+    || /(?:^|\s)['‘][^'’]+['’]|\byou (?:and|lot|four|five)\b|\byourselves\b/iu.test(source)
+    || (event.lines.length > 1 && event.lines.some(line => /^\s*[-–—]/u.test(line)))
+    || /thought|internal|monologue|narrat|italic/iu.test(event.style || '')
+    || /\\i1\b/u.test(event.rawText || '');
+}
+
+const actions = [
+  ...pairs.filter(([word]) => /л(?:ся)?$/u.test(word) && !['был', 'стал'].includes(word)),
+  ['помог', 'помогла'], ['спас', 'спасла'],
+  ...['победил', 'проиграл', 'выиграл', 'лишил', 'потерял', 'получил',
+    'вернул', 'ответил', 'обещал', 'закончил', 'начал', 'выбрал', 'оставил']
+    .map(word => [word, word + 'а']),
+];
+
+// Only a request for model confirmation. Never edit inferred dialogue directly.
+function listenerActionIssue(draft, source, event, hint) {
+  const index = genderIndex(hint.listenerGender);
+  if (index === null || !hint.to || !hint.speaker || hint.speaker === hint.to || hint.label
+      || event.lines.length !== 1 || hint.addressForm === 'вы' || groupOrQuote(draft)
+      || /(?:^|\s)(?:вы|вас|вам|вами|ваш\p{L}*)(?!\p{L})/iu.test(draft)
+      || /[‘’']|[.!?…]\s+\S/u.test(draft)) return null;
+
+  // Require a subject in the source. An omitted target pronoun is safe only
+  // after a singular imperative whose complement explicitly refers to "you".
+  const command = /^(?:don['’]t|do not) (?:think|assume|believe) (?:that )?you\b/iu.test(source);
+  if (!command && !/^(?:I (?:know|knew|think|thought|heard|see|saw|hope|remember) (?:that )?|when |if |why did |did |have )?you\b/iu.test(source)) return null;
+  const prefix = command
+    ? /^не (?:думай|считай|полагай), что (?:ты )?/iu
+    : /^(?:(?:я (?:знаю|знала?|думаю|думала?|слышала?|вижу|видела?|помню), что|когда|если|почему) )?ты /iu;
+  const start = prefix.exec(draft)?.[0];
+  if (!start) return null;
+  const rest = draft.slice(start.length);
+  const match = /^((?:(?:не|уже|ещё|еще|просто) ){0,2})([а-яё]+)(?!\p{L})/iu.exec(rest);
+  if (!match) return null;
+  const action = word => actions.find(pair => pair.some(form =>
+    form.replaceAll('ё', 'е') === word.replaceAll('ё', 'е')));
+  const first = action(match[2]);
+  if (!first) return null;
+  let replace = match[2];
+  const agree = (pair, word) => pair[index].replaceAll('ё', 'е') === word ? word : pair[index];
+  let corrected = agree(first, replace);
+  // "You ... by doing ..." can become two finite verbs. Never assume a
+  // following causal clause has the same subject without that source link.
+  const tail = rest.slice(match[0].length);
+  const linked = /^( (?:только |лишь )?потому, что (?:ты )?)([а-яё]+)(?!\p{L})/u.exec(tail);
+  // Without an explicit pronoun a following noun may be the real subject.
+  if (!linked && !start.endsWith('ты ') && !/^(?:$|[.!?…,])/u.test(tail)) return null;
+  if (linked) {
+    const second = action(linked[2]);
+    if (!second || !/\bby [a-z]+ing\b/iu.test(source) || /\b(?:he|she|they|we|because)\b/iu.test(source)) return null;
+    if (!linked[1].endsWith('ты ') && !/^(?:$|[.!?…,]| (?:меня|мне|нас|нам|ему|ей|его|их)(?!\p{L}))/u.test(tail.slice(linked[0].length))) return null;
+    replace += linked[0];
+    corrected += linked[1] + agree(second, linked[2]);
+  }
+  if (replace === corrected) return null;
+  const offset = start.length + match[1].length;
+  return { draft, replace, with: corrected, expected: draft.slice(0, offset) + corrected + draft.slice(offset + replace.length) };
+}
+
+module.exports = { agreementIssue, confirmedPastAction, ambiguousTurn, listenerActionIssue };

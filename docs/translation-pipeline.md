@@ -465,9 +465,21 @@ speaker label matching the cast, and no glossary conflict. Quoted or mixed turns
 unknown speakers, inferred identities and second person cannot trigger
 this direct edit. The corrected text goes into the preview, history and file.
 
+For English source dialogue the listener check also recognizes a small set
+of past actions in embedded clauses. It requires distinct cast IDs, a known
+listener gender, a single display line and clear second-person evidence.
+An omitted target pronoun requires a matching singular command and an
+explicit source subject. A linked action with the same subject can be
+checked in the same request. The app skips recognized quotations, groups,
+marked thoughts, register exceptions and formal address for this check.
+It cannot infer a missing listener or verify that an assigned ID is correct.
+
 For the remaining checks one targeted retry requests only the flagged line at temperature
 zero, with the original text, draft and requested inflection. Only the expected change
-is accepted, preserving punctuation and glossary terms. Unresolved lines keep the
+is accepted, preserving punctuation and glossary terms. The request keeps
+the brief, cast, applicable relationship rule and available line hints,
+and omits translated history. Partial fixes and paraphrases are rejected.
+Unresolved lines keep the
 draft and produce a warning in Queue history. Backend outages follow normal requeue
 rules. This limited check cannot verify every grammatical form, character identity
 or relationship.
