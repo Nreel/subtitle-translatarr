@@ -4769,6 +4769,13 @@ test('dialogue counters update live without filling History or hiding audio and 
   const app = makeApp(tempDir('translatarr-counter-'));
   try {
     const job = { id: 'counter', type: 'translate' };
+    app.worker.speakerProgress(job, 'speech-started', 'Checking transcript');
+    app.worker.speakerProgress(job, 'progress', 'Loading speech model');
+    assert.equal(app.queue.toView(job).progress.step, 'Speech recognition');
+    app.worker.speakerProgress(job, 'audio-started', 'Checking audio');
+    assert.equal(app.queue.toView(job).progress.step, 'Voice matching');
+    app.worker.speakerProgress(job, 'started', 'Reading dialogue');
+    assert.equal(app.queue.toView(job).progress.step, 'Speakers and listeners');
     for (const done of [24, 48]) {
       app.worker.speakerProgress(job, 'progress', 'Checking dialogue ' + done + ' / 48', 'local', null, done, 48);
       assert.equal(job.progress.done, done);
@@ -4890,6 +4897,12 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
     assert.equal(app.state.history.find((job) => job.id === jobId).audioMap, undefined);
     const batch = mock.requests.map((req) => JSON.parse(req.lastUser)).find((body) => body.speakers);
     assert.equal(batch.lines[0].voice, 'SPEAKER_02');
+    const analysis = await app.inspectTrack(id, file.id, file.selectedTrackId, 'analysis');
+    assert.equal(analysis.rows[0].voice, 'SPEAKER_02');
+    const original = app.worker.speechModel;
+    app.worker.speechModel = { model: 'whisper-tiny', revision: 'alternate' };
+    assert.equal((await app.inspectTrack(id, file.id, file.selectedTrackId, 'analysis')).voices, analysis.voices);
+    app.worker.speechModel = original;
     await app.stop();
     ready = false;
     app = makeApp(dir);
@@ -4898,12 +4911,14 @@ test('audio preparation retries offline, sends FLAC, maps voices and cleans up a
       { timeoutMs: 15000 }));
     assert.ok(app.state.events.some((e) => e.jobId === next.jobId && /Reusing saved audio/.test(e.summary)));
     assert.equal(uploads, 1);
-    assert.equal((await app.clearAudioCache(id, file.id)).removed, 1);
     ready = true;
-    const fresh = app.queueTranslation(id, file.id, file.selectedTrackId, { replaceTarget: true });
+    const fresh = app.queueTranslation(id, file.id, file.selectedTrackId, { replaceTarget: true, refreshAudio: true });
+    assert.throws(() => app.queueTranslation(id, file.id, file.selectedTrackId,
+      { replaceTarget: true, refreshAudio: true }), /no active job/);
     assert.ok(await app.waitFor(() => app.state.history.some((j) => j.id === fresh.jobId && j.state === 'done'),
       { timeoutMs: 15000 }));
     assert.equal(uploads, 2);
+    assert.equal((await app.clearAudioCache(id, file.id)).removed, 1);
   } finally {
     server.close();
     await app.stop();
@@ -4976,6 +4991,22 @@ test('Japanese speech retries independently, preserves English ASS cues and can 
     assert.equal(cue.japanese, 'ここで待って');
     assert.deepEqual(cue.lines, [cue.lines[0], cue.lines[0] + 1]);
     assert.equal(request.lastUser.split(cue.japanese).length, 2);
+    const count = mock.requests.length;
+    const analysis = await app.inspectTrack(title, file.id, file.selectedTrackId, 'analysis');
+    assert.equal(analysis.transcripts, 1);
+    const original = app.worker.speechModel;
+    app.worker.speechModel = { model: 'whisper-tiny', revision: 'another' };
+    assert.equal((await app.inspectTrack(title, file.id, file.selectedTrackId, 'analysis')).transcripts, 0);
+    app.worker.speechModel = original;
+    assert.equal(analysis.rows.find(row => row.start === 6000).transcript, cue.japanese);
+    const preview = await app.inspectTrack(title, file.id, file.selectedTrackId, 'request');
+    assert.equal(preview.request.messages.at(-1).content, request.lastUser);
+    assert.equal(preview.request.messages[0].content, request.system);
+    assert.doesNotMatch(JSON.stringify(preview), /test-token|Authorization/);
+    assert.equal(mock.requests.length, count);
+    assert.equal(app.state.queue.length, 0);
+    assert.equal(uploads, 1);
+    assert.equal(voices, 1);
     const ass = fs.readFileSync(job.outputPath, 'utf8');
     assert.match(ass, /0:00:06\.00,0:00:08\.00,Default,.*\\N/);
     assert.doesNotMatch(ass, /ここで待って/);
@@ -5093,4 +5124,34 @@ test('same-path Arr replacement evicts voice, transcript and subtitle caches eve
   } finally {
     await app.stop();
   }
+});
+
+test('request inspection respects custom settings without sending, writing or exposing private parameters', async () => {
+  const dir = tempDir('translatarr-request-');
+  const app = makeApp(dir);
+  try {
+    const video = path.join(dir, 'test.mkv');
+    const source = path.join(dir, 'test.en.srt');
+    fs.writeFileSync(video, 'media');
+    fs.writeFileSync(source, '1\n00:00:01,000 --> 00:00:02,000\nGood morning.\n');
+    const track = { id: 's', source: 'sidecar', format: 'srt', translatable: true, videoPath: video,
+      path: source, fileName: 'test.en.srt', language: { code: 'EN' } };
+    const file = { id: 'f', path: video, exists: true, tracks: [track] };
+    app.state.titles.example = { id: 'example', kind: 'movie', title: 'Example', files: { f: file }, contexts: {} };
+    app.settings.save({ languageProfile: { targetLang: 'FR', sourceLanguages: ['EN'] },
+      backends: [{ name: 'Disabled', enabled: false, baseUrl: 'http://localhost:1' },
+        { name: 'Preview', enabled: true, baseUrl: 'http://localhost:2', model: 'model-a',
+          systemPrompt: 'Custom {{source}} to {{target}}', temperature: 0.4, contextMode: 'none',
+          apiKey: 'secret-token', extraJson: '{"custom":"private-value"}' }] });
+    const before = fs.readdirSync(dir);
+    const preview = await app.inspectTrack('example', 'f', 's', 'request');
+    assert.equal(preview.backend, 'Preview');
+    assert.equal(preview.request.temperature, 0.4);
+    assert.match(preview.request.messages[0].content, /Custom English to French/);
+    assert.match(preview.request.messages.at(-1).content, /Good morning/);
+    assert.doesNotMatch(JSON.stringify(preview), /private-value|secret-token|localhost/);
+    assert.deepEqual(fs.readdirSync(dir), before);
+    assert.equal(app.state.queue.length, 0);
+    assert.deepEqual((await app.inspectTrack('example', 'f', 's', 'analysis')).rows, []);
+  } finally { await app.stop(); }
 });

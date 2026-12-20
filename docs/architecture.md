@@ -94,6 +94,7 @@ leave a truncated output; unexplainable/empty target sidecars are quarantined an
 | `src/core/transcription.js` | Select safe cue windows, submit speech tasks and validate and cache timed transcripts independently of voice matching. |
 | `src/core/speakers.js` | Match explicit speaker labels, validate model assignments and key a job's map to its track, dialogue and cast. |
 | Language-specific agreement module | Detect common first-person gender mismatches for a targeted correction before serialization. |
+| `src/core/inspection.js` | Authenticated track inspection, validated cached cue evidence and offline first request capture using shared translation limits. |
 | `src/core/pipeline.js` | Track translation pipeline: batching, context assembly, client calls, glossary validation/retry, live line events, output writing/muxing. |
 | `src/core/batch.js` | Generic `chunkUnits`, `mapLimit` concurrency helper, byte length (shared pipeline utilities). |
 | `src/core/library.js` | Title/file upsert, monitored eligibility helpers (`isTitleMonitored`, `isFileMonitored`), fast probing/scanning, sidecar detection, track selection, `evaluateTitle` queue adaptation (automatic translation eligibility follows monitor mode; unmonitored automatic jobs pruned while `manual`/`userQueued` jobs are protected; same-path media update stale-sidecar backup), manual queue actions (`queueMissingTranslations` marking `userQueued`), context saving. |

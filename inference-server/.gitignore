@@ -1,6 +1,10 @@
 model/
 config/
 qwen-asr/
+qwen-small/
+whisper-tiny/
+speech/
+*.safetensors
 .venv/
 __pycache__/
 *.token

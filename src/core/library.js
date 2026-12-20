@@ -1306,7 +1306,7 @@ class Library {
   // User queue actions
   // ---------------------------------------------------------------------------
 
-  queueTranslation(titleId, fileId, trackId, { replaceTarget = false, identifySpeakers = false } = {}) {
+  queueTranslation(titleId, fileId, trackId, { replaceTarget = false, identifySpeakers = false, refreshAudio = false } = {}) {
     const title = this.state.titles[titleId];
     if (!title) throw httpError(404, 'Title not found');
     const file = title.files?.[fileId] ?? Object.values(title.files || {}).find((entry) => entry.id === fileId);
@@ -1336,6 +1336,9 @@ class Library {
       }
     }
 
+    if (refreshAudio && (!replaceTarget || this.queue.findActiveForFile(file.path))) {
+      throw httpError(409, 'Start fresh analysis with Re-translate when this file has no active job.');
+    }
     file.manualTrackId = track.id;
     if (!targetPresent) {
       file.selectedTrackId = track.id;
@@ -1361,6 +1364,7 @@ class Library {
     result.job.userQueued = true;
     if (replaceTarget) result.job.replaceTarget = true;
     if (identifySpeakers) result.job.identifySpeakers = true;
+    if (refreshAudio) result.job.refreshAudio = true;
     if (result.job.trackId !== track.id) {
       result.job.trackId = track.id;
       result.job.trackLabel = trackLabel(track);

@@ -88,7 +88,7 @@ The worker checks the selected track between passes and checks saved media
 fingerprints before using the results. After a restart it rebuilds groups from
 the saved jobs, checks for completed output and reuses valid cached audio.
 Follow each episode in **Queue → Active jobs**. With [managed standby](inference-server.md#speech-groups)
-the worker asks the companion to release Qwen before translation. Watch
+the worker asks the companion to release the speech model before translation. Watch
 recovery on its dashboard and check Queue history for the result. If release
 cannot be confirmed the worker retries at the backend check interval. After
 150 seconds from the first attempt, or if the connection address changes
@@ -493,7 +493,11 @@ dialogue and character profiles. A changed input invalidates the map. An interru
 mapping restarts. A malformed batch gets one split retry. Remaining gaps
 fall back to available labels and voice matches while good batches survive. Queue events
 prefixed `speakers-` report milestones and errors with the job ID. The active job
-shows the live **Checking dialogue** counter. History shows the start and result
+shows the current step, checked lines and provisional character matches.
+Percentages refer to the current stage. The translation panel shows actual
+requested lines, known speakers and listeners, speech evidence, retries and
+the most recent completed batch. Output appears at batch boundaries.
+The final step checks the written file and handles any requested backup. History shows the start and result
 of this pass and hides older successful per-batch counters. Cancellation and
 pruning apply to the entire entry.
 

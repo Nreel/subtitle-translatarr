@@ -641,6 +641,14 @@ These suggestions may be declined or adapted for case. The saved glossary
 and directed address rules take priority. A consistent term can still
 be a poor translation, so use the season glossary for known terminology.
 
+## Preview the first translation request
+
+[Inspect a track](audio-analysis.md#inspect-an-episode) before queueing it.
+The preview uses the same history estimate, splitting, context settings,
+message builder and speech checks as translation. A local client captures
+the first request before transport. No backend probe, generated speaker
+mapping, language confirmation, translation or output write takes place.
+
 ## Speaker and listener hints
 
 ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra model pass.

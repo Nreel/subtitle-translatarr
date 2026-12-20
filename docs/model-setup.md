@@ -11,6 +11,7 @@ media folders. The subtitle server must be able to reach both addresses.
 | pyannote Community-1 | Identify when the same voice speaks | Needed to start this audio companion |
 | Qwen3-ASR-1.7B | Recognize speech within subtitle timings | Only for the speech option |
 | Qwen3-ASR-0.6B | Smaller alternative for the same job | Choose one speech model |
+| Whisper Tiny | Multilingual transcription without vocabulary hints | Alternative to Qwen |
 | Forced aligner | Experimental word timing | Skip it. The app uses existing subtitle timings |
 
 The example uses **192.168.1.50** for the Windows PC. Substitute your own
@@ -135,7 +136,44 @@ overrides, recreate the subtitle container and restart with the original
 model folder. Existing caches are separate. The default revision is an
 operator declaration, not a checksum of the weight files.
 
-The bundled loader supports the two Qwen3-ASR sizes above. Other engines
+### Try multilingual Whisper Tiny
+
+Use the same Community-1 installation and optional packages. Keep the
+original speech folder for rollback. This option uses the multilingual
+[OpenAI checkpoint](https://huggingface.co/openai/whisper-tiny). The English-only
+variant and arbitrary model directories are unsupported.
+
+1. In the companion folder, download the pinned weights to a new directory.
+
+~~~powershell
+hf download openai/whisper-tiny --revision 169d4a4341b33bc18d8881c4b69c2e104e1cc0af --include "*.json" --include "merges.txt" --include "model.safetensors" --local-dir .\whisper-tiny
+~~~
+
+2. Wait for the queue and any shared GPU group to finish. Stop the companion.
+   Start it with your usual options, replacing the speech path with
+   `-AsrModel .\whisper-tiny`. For Linux Compose with the GPU ASR override,
+   set `ASR_MODEL_DIR=./whisper-tiny` in the companion project environment
+   and recreate the service. The mount stays read-only.
+3. Under **Models**, check the reported name, revision and language codes.
+   Merge both values below into the subtitle app service environment.
+   Recreate the subtitle container while idle.
+
+~~~yaml
+environment:
+  AUDIO_SPEECH_MODEL: whisper-tiny
+  AUDIO_SPEECH_REVISION: 169d4a4341b33bc18d8881c4b69c2e104e1cc0af
+~~~
+
+4. Check **Settings → Audio analysis** for the expected model. With speech
+   enabled, try an uncached episode. Watch **Active jobs** and inspect
+   **View audio analysis**. This adapter supports 29 of the app's 30 audio
+   languages, excluding Cantonese. It transcribes each cue independently
+   without vocabulary hints. Short or noisy clips can produce poor text.
+5. To return to the default model, restore the original launch path and
+   remove the two subtitle environment overrides. Restart both services.
+   Each model uses a separate transcript cache. Voice timings can be reused.
+
+The bundled loader supports two Qwen3-ASR sizes and multilingual Whisper Tiny. Other engines
 need an adapter implementing the [companion API](inference-server.md).
 It must accept cue windows with a language code and vocabulary, identify the model
 and revision, and return one ordered result per window. A generic

@@ -6,7 +6,7 @@ services:
     command: ["--device", "cuda", "--asr-model", "/speech"]
     volumes:
       - type: bind
-        source: ./qwen-asr
+        source: ${ASR_MODEL_DIR:-./qwen-asr}
         target: /speech
         read_only: true
         bind:

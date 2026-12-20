@@ -163,7 +163,9 @@ class Handler(BaseHTTPRequestHandler):
         operations = ["diarize"]
         info = None
         if speech:
-            info = dict(model=getattr(speech, "name", MODEL), revision=speech.revision, language="ja", languages=list(LANGUAGES),
+            info = dict(model=getattr(speech, "name", MODEL), revision=speech.revision, language="ja",
+                        languages=list(speech.languages) if isinstance(speech, Speech) else list(LANGUAGES),
+                        vocabulary=speech.vocabulary if isinstance(speech, Speech) else True,
                         loaded=speech.model is not None, error=speech.error or engine.error)
             if not info["error"]:
                 operations.append("transcribe")
@@ -207,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_body(MAX_UPLOAD)
             try:
                 options = parse_options(data[:offset]) if offset else None
+                if options and isinstance(jobs.speech, Speech) and options["language"] not in jobs.speech.languages:
+                    raise Problem(422, "unsupported_language")
             except (ValueError, RecursionError):
                 raise Problem(400, "invalid_options") from None
             task = jobs.submit(key, label, data, legacy, options, offset, group)

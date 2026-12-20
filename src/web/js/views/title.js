@@ -540,6 +540,7 @@ function renderFiles(d) {
   clear(refs.filesHost);
   const built = renderFilesSection(d, detailSelections, {
     onQueue: queueTranslation,
+    onInspect: inspectFile,
     onClearAudio: audio ? clearAudio : null,
     onQueueSelected: queueSelectedFiles,
     onQueueMismatch: queueMismatchTranslation,
@@ -569,15 +570,104 @@ async function clearAudio(file, button) {
   }
 }
 
+function fileDialog(title, file) {
+  const content = h('div', { class: 'inspection-body' });
+  const dialog = h('dialog', { class: 'file-dialog', 'aria-label': title },
+    h('div', { class: 'file-actions' }, h('h2', null, title),
+      h('button', { type: 'button', class: 'btn small', onclick: () => dialog.close() }, 'Close')),
+    h('p', { class: 'muted' }, file.episodeLabel || file.path?.split('/').pop()), content);
+  document.body.appendChild(dialog);
+  const dismiss = () => dialog.close();
+  window.addEventListener('hashchange', dismiss);
+  dialog.addEventListener('close', () => {
+    window.removeEventListener('hashchange', dismiss);
+    dialog.remove();
+  }, { once: true });
+  dialog.showModal();
+  return { dialog, content };
+}
+
+async function inspectFile(file, mode) {
+  const track = chosenTrackFor(file, detailSelections);
+  if (!track || state.activeView?.type !== 'title') return;
+  const request = mode === 'request';
+  const { dialog, content } = fileDialog(request ? 'First translation request' : 'Saved audio analysis', file);
+  content.textContent = 'Reading selected subtitles…';
+  try {
+    const path = [state.activeView.id, file.id, track.id].map(encodeURIComponent);
+    const data = await api('/api/titles/' + path[0] + '/files/' + path[1] + '/tracks/' + path[2] + '/' + mode);
+    if (!dialog.open) return;
+    clear(content);
+    if (request) {
+      const { messages, ...settings } = data.request;
+      content.append(h('strong', null, data.backend + ' · first enabled backend'),
+        h('p', { class: 'muted' }, 'Uses saved settings and matching transcripts. No request sent. Backend availability, language checks and new speaker or audio results can change the final request. Credentials and custom parameters are omitted.'));
+      for (const { role, content: text } of messages) {
+        let value = text;
+        try { value = JSON.stringify(JSON.parse(text), null, 2); } catch { /* plain text */ }
+        content.append(h('h3', null, role), h('pre', null, value));
+      }
+      content.append(h('h3', null, 'Request settings'), h('pre', null, JSON.stringify(settings, null, 2)));
+      return;
+    }
+    if (!data.rows.length) {
+      content.textContent = 'No matching saved results for this subtitle track and current audio settings. Analysis runs during translation when enabled.';
+      return;
+    }
+    const time = ms => new Date(ms).toISOString().slice(11, 23);
+    const list = h('div', { class: 'analysis-cues' });
+    const filter = h('input', { type: 'search', placeholder: 'Search subtitles, voices or speech', 'aria-label': 'Search audio analysis' });
+    const render = () => {
+      const term = filter.value.trim().toLowerCase();
+      const rows = data.rows.filter(row => [row.source, row.voice, row.transcript].join(' ').toLowerCase().includes(term));
+      clear(list);
+      let start = 0;
+      function more() {
+        for (const row of rows.slice(start, start + 100)) {
+          list.append(h('article', null,
+            h('strong', null, '#' + row.cue + ' · ' + time(row.start) + ' – ' + time(row.end)),
+            row.voice && badge(row.voice, 'badge-info'),
+            h('div', null, row.source),
+            row.transcript && h('div', { class: 'muted' }, data.language.toUpperCase() + ' · ' + row.transcript)));
+        }
+        start += 100;
+        if (start < rows.length) list.append(h('button', { class: 'btn', onclick: e => { e.currentTarget.remove(); more(); } }, 'Show more cues'));
+      }
+      if (rows.length) more();
+      else list.textContent = 'No matching cues.';
+    };
+    filter.addEventListener('input', render);
+    content.append(h('strong', null, data.total + ' cues · ' + data.voices + ' voice matches (' + (data.voiceLanguage || 'untagged') +
+      ') · ' + data.transcripts + ' transcripts (' + data.model + ')'),
+      h('p', { class: 'muted' }, 'Only cues with saved results appear here. Voice numbers identify voices within this file. They are not character names.'), filter, list);
+    render();
+  } catch (err) { content.textContent = err.message; }
+}
+
+function chooseAnalysis(file) {
+  const { dialog, content } = fileDialog('Re-translate', file);
+  content.append(h('p', null, 'Reuse saved results for a faster translation. Missing results will be generated. Fresh analysis runs the enabled audio steps again for this file.'),
+    h('p', { class: 'muted' }, 'The current sidecar will be backed up when the translation succeeds.'),
+    h('div', { class: 'file-actions' },
+      h('button', { class: 'btn btn-primary', onclick: () => dialog.close('reuse') }, 'Reuse saved analysis'),
+      h('button', { class: 'btn', onclick: () => dialog.close('fresh') }, 'Run fresh analysis'),
+      h('button', { class: 'btn', onclick: () => dialog.close() }, 'Cancel')));
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+}
+
 async function queueTranslation(file, button) {
   const track = chosenTrackFor(file, detailSelections);
   if (!track || !state.activeView || state.activeView.type !== 'title') return;
   const titleId = state.activeView.id;
+  const profile = state.overview?.languageProfile;
+  const choice = file.hasTargetSub && (profile?.audioSpeakers || profile?.japaneseSpeech)
+    ? await chooseAnalysis(file) : 'reuse';
+  if (!choice || state.activeView?.id !== titleId) return;
   if (button) { button.disabled = true; button.textContent = 'Queueing…'; }
   try {
     await api(`/api/titles/${encodeURIComponent(titleId)}/files/${encodeURIComponent(file.id)}/translate`, {
       method: 'POST',
-      body: { trackId: track.id, ...(file.hasTargetSub ? { replaceTarget: true } : {}) },
+      body: { trackId: track.id, ...(file.hasTargetSub ? { replaceTarget: true, refreshAudio: choice === 'fresh' } : {}) },
     });
     detailSelections[file.id] = track.id;
     toast(file.hasTargetSub ? 'Re-translation queued' : 'Translation queued', 'success');

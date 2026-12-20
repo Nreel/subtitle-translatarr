@@ -286,6 +286,43 @@ class Contract(unittest.TestCase):
             jobs.speech.unload.assert_called_once()
             jobs.speech = None
 
+    def test_whisper_adapter_and_language_guard(self):
+        from speech import Speech, WHISPER, WHISPER_REVISION
+        from unittest.mock import Mock, MagicMock, patch
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            config = dict(model_type="whisper", d_model=384, vocab_size=51865)
+            (path / "config.json").write_text(json.dumps(config))
+            self.assertEqual(Speech(path, "cpu").error, "unsupported_speech_model")
+            (path / "generation_config.json").write_text(json.dumps(
+                dict(is_multilingual=True, lang_to_id={"<|en|>": 1, "<|ja|>": 2})))
+            self.assertEqual(Speech(path, "cpu").error, "missing_model")
+            (path / "model.safetensors").touch()
+            with patch("speech.version", return_value="test"):
+                engine = Speech(path, "cpu")
+            self.assertIsNone(engine.error)
+            self.server.jobs.speech = engine
+            info = self.call("/v1/capabilities")["speech"]
+            self.assertEqual((info["model"], info["revision"]), (WHISPER, WHISPER_REVISION))
+            self.assertEqual(info["languages"], ["en", "ja"])
+            self.assertFalse(info["vocabulary"])
+            opts = dict(language="yue", windows=[[0, 1000]], vocabulary=[])
+            raw = json.dumps(opts).encode()
+            headers = {**TASK, "X-Operation": "transcribe", "X-Options-Bytes": str(len(raw)),
+                       "X-ASR-Revision": WHISPER_REVISION, "X-ASR-Model": WHISPER}
+            self.call("/v1/tasks", "POST", raw + b"audio", headers, 422)
+            samples = MagicMock(shape=(1, 500000))
+            samples[0].numpy.return_value = range(500000)
+            engine.model = Mock()
+            engine.model.recognize.return_value = "Hello"
+            rows = engine.run(samples, dict(opts, language="en", windows=[[100, 30100]]), Mock())
+            self.assertEqual(rows, [dict(start=100, end=30100, text="Hello")])
+            engine.model.recognize.assert_called_once_with(range(1600, 481600), "en")
+            engine.unload()
+            self.assertIsNone(engine.model)
+
     def test_windows(self):
         from speech import parse_options
         for windows in [[], [[False, 4]], [[4, 3]], [[0, 30001]], [[1, 5],[0, 7]], [[0, 1]]*5001]:

@@ -576,6 +576,7 @@ async function runTranslation(options) {
                   ...(speech ? transcriptFields(hint?.transcript || hint?.japanese || '') : {}),
                   speaker: hint?.speakerName || cast[hint?.speaker]?.source || hint?.label || '',
                   gender: hint?.speakerGender || '',
+                  ...(hint?.to && cast[hint.to]?.source ? { listener: cast[hint.to].source } : {}),
                 };
               });
               emit({
@@ -761,6 +762,7 @@ async function runTranslation(options) {
 
     if (signal?.aborted) break;
 
+    if (options.previewOnly) break;
     const rebuilt = subtitle.fromUnits(loaded.subtitle, texts);
 
     let writeFormat = format;

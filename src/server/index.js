@@ -371,8 +371,16 @@ function createHttpServer({ app, staticDir = path.join(__dirname, '..', 'web') }
       const result = app.queueTranslation(id, fileId, body.trackId, {
         replaceTarget: body.replaceTarget === true,
         identifySpeakers: body.identifySpeakers === true,
+        refreshAudio: body.refreshAudio === true,
       });
       sendJson(res, 200, { ok: true, jobId: result.jobId });
+      return true;
+    }
+
+    match = /^\/api\/titles\/([^/]+)\/files\/([^/]+)\/tracks\/([^/]+)\/(analysis|request)$/.exec(pathname);
+    if (match && method === 'GET') {
+      const data = await app.inspectTrack(decodeSegment(match[1]), decodeSegment(match[2]), decodeSegment(match[3]), match[4]);
+      sendJson(res, 200, data);
       return true;
     }
 

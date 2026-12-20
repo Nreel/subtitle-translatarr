@@ -465,7 +465,8 @@ class SettingsStore {
   }
 
   getLanguageProfile() {
-    return { ...this.data.languageProfile, sourceLanguages: [...this.data.languageProfile.sourceLanguages] };
+    return { ...this.data.languageProfile, sourceLanguages: [...this.data.languageProfile.sourceLanguages],
+      ...(this.env.AUDIO_SPEECH_MODEL ? { speechModel: this.env.AUDIO_SPEECH_MODEL } : {}) };
   }
 
   getOutputSettings() {

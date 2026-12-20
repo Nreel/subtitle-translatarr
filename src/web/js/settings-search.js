@@ -236,7 +236,7 @@ function buildLanguageEntries(entries) {
     }),
     makeEntry({
       id: 'audio.japaneseSpeech', section: 'audio', label: 'Use speech for translation',
-      description: 'Off by default. Uses the first supported tagged audio track for meaning. Subtitles supply timing and fallback text. Requires a compatible Inference Server. Active jobs shows both sources. Clear audio analysis removes saved transcripts.',
+      description: 'Off by default. Uses the first supported tagged audio track for meaning. Subtitles supply timing and fallback text. Requires a compatible Inference Server. Active jobs shows both sources. Clear audio analysis removes saved transcripts. The expected speech model must match the Inference Server (Qwen3-ASR or Whisper Tiny).',
       keywords: ['transcription', 'qwen', 'speech recognition', 'audio', 'Japanese', 'ASR'],
       selector: idSelector('lp-japanese-speech'),
     }),

@@ -551,7 +551,7 @@ Set the subtitle server environment variable `AUDIO_ANALYSIS_REVISION` (default
 the same address. Restart the app to use the new [voice cache revision](audio-analysis.md#saved-voice-timings).
 
 **Use speech for translation** (`languageProfile.japaneseSpeech`, default false)
-uses [Qwen on the audio service](audio-analysis.md#speech-for-translation).
+uses [speech recognition on the audio service](audio-analysis.md#speech-for-translation).
 The historical key is retained for compatibility. Subtitles supply timings.
 The first supported tagged audio stream supplies speech. **Prefer matching audio
 and subtitle languages** (`languageProfile.preferMatchingAudio`, default false)
@@ -561,6 +561,8 @@ The subtitle server expects Qwen3-ASR-1.7B at revision
 `7278e1e70fe206f11671096ffdd38061171dd6e5`. Set `AUDIO_SPEECH_MODEL` and
 `AUDIO_SPEECH_REVISION` together for [another speech model](model-setup.md#change-the-speech-model).
 Both identify cached transcripts even when the PC is offline.
+Settings → Audio analysis shows the expected model. For `whisper-tiny`
+the app skips Cantonese and sends no vocabulary hints.
 
 **Use audio to identify speakers** (`languageProfile.audioSpeakers`, default false)
 includes dialogue identification. Add the audio language to **Source languages**.

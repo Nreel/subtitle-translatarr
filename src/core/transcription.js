@@ -50,9 +50,19 @@ async function request(endpoint, headers, signal, init = {}) {
   catch { throw new Error('Invalid speech service response'); }
 }
 
+function transcriptKey({ cache, video, index, url, model = MODEL, revision = REVISION }, options) {
+  return cache.key(video, index, url, [model === MODEL ? 'qwen3-asr-1.7b' : model, revision, 'windows-120ms-v1', options]);
+}
+
+async function readTranscript(cache, key, windows) {
+  if (!key) return null;
+  try { return validate(await cache.read(key, 'segments'), windows); }
+  catch { return null; }
+}
+
 // Times are source windows in milliseconds, never inferred word boundaries.
 async function transcribe({ video, index, tools, windows, language = 'ja', vocabulary = [], url, token, cache,
-  model = MODEL, revision = REVISION, signal, progress = () => {}, pollMs = 1000, group, episode }) {
+  model = MODEL, revision = REVISION, signal, progress = () => {}, pollMs = 1000, group, episode, refresh = false }) {
   if (![model, revision].every(id => typeof id === 'string' && /^[a-zA-Z0-9_./-]{1,128}$/.test(id))
       || (model !== MODEL && revision === REVISION)) throw new Error('Set the speech model name and matching revision');
   if (!Number.isInteger(index) || index < 0 || !windows.length || !token || !revision) {
@@ -62,20 +72,15 @@ async function transcribe({ video, index, tools, windows, language = 'ja', vocab
   vocabulary = structuredClone(vocabulary);
   const options = { language, windows, vocabulary };
   if (Buffer.byteLength(JSON.stringify(options)) > 131072) throw new Error('Speech options too large');
-  const identity = [model === MODEL ? 'qwen3-asr-1.7b' : model, revision, 'windows-120ms-v1', options];
-  const getKey = () => cache.key(video, index, url, identity);
+  const getKey = () => transcriptKey({ cache, video, index, url, model, revision }, options);
   signal.throwIfAborted();
   const key = await getKey();
-  if (key) {
-    const saved = await cache.read(key, 'segments').catch(() => null);
+  if (key && !refresh) {
+    const saved = await readTranscript(cache, key, windows);
     signal.throwIfAborted();
     if (saved) {
-      let valid;
-      try { valid = validate(saved, windows); } catch { /* Recompute damaged results. */ }
-      if (valid) {
-        progress('Reusing transcript');
-        return valid;
-      }
+      progress('Reusing transcript');
+      return saved;
     }
   }
 
@@ -84,7 +89,7 @@ async function transcribe({ video, index, tools, windows, language = 'ja', vocab
   const capabilities = await request(new URL('/v1/capabilities', url), auth, limited(8000));
   if (!capabilities.operations?.includes('transcribe') || capabilities.speech?.revision !== revision ||
       (capabilities.speech.model ?? MODEL) !== model) {
-    throw new Error('Speech model unavailable or changed');
+    throw new Error('Speech model unavailable or changed. Check the expected model and revision in Inference Server.');
   }
   const languages = capabilities.speech.languages ?? [capabilities.speech.language];
   if (!Array.isArray(languages) || !languages.includes(language)) {
@@ -101,7 +106,8 @@ async function transcribe({ video, index, tools, windows, language = 'ja', vocab
     progress('Extracting ' + language.toUpperCase() + ' audio');
     await withAudio(video, index, tools, deadline, async audio => {
       sent = await audioWindows(audio, windows);
-      const prefix = Buffer.from(JSON.stringify({ ...options, windows: sent }));
+      const prefix = Buffer.from(JSON.stringify({ ...options, windows: sent,
+        vocabulary: capabilities.speech.vocabulary === false ? [] : vocabulary }));
       const headers = { ...auth, 'X-Operation': 'transcribe', 'X-ASR-Revision': revision,
         'X-ASR-Model': model, 'X-Task-Id': id, 'X-Options-Bytes': String(prefix.length) };
       if (Number.isInteger(episode?.seasonNumber) && Number.isInteger(episode?.episodeNumber)) {
@@ -191,7 +197,8 @@ function speechPlan(events) {
   return { windows, indices };
 }
 
-function vocabularyFor(profile) {
+function vocabularyFor(profile, model = MODEL) {
+  if (model === 'whisper-tiny') return [];
   const terms = new Set();
   for (const { source } of [...(profile?.characters || []), ...(profile?.glossary || [])]) {
     if (typeof source !== 'string' || !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー・]{1,64}$/u.test(source)) continue;
@@ -201,4 +208,4 @@ function vocabularyFor(profile) {
   return [...terms];
 }
 
-module.exports = { transcribe, REVISION, speechPlan, vocabularyFor };
+module.exports = { transcribe, REVISION, MODEL, speechPlan, vocabularyFor, transcriptKey, readTranscript };

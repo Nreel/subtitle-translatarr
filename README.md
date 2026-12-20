@@ -14,7 +14,9 @@ how to leave GPU memory for voice analysis, and results from subtitle tests.
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
 Use the [standalone installation guide](inference-server/README.md) for native Windows or Linux Compose with CPU or NVIDIA GPU.
 [Speech recognition](docs/inference-server.md#speech-recognition) is an optional queue step. Keep existing subtitle timings and see both sources in Active jobs. [Wrapped dialogue](docs/translation-pipeline.md#speaker-and-listener-hints) shares a single transcript across its lines when they fit in one request.
-Repeat translations [reuse saved speaker timings](docs/audio-analysis.md#saved-voice-timings), even when the audio service is offline.
+Repeat translations [reuse saved audio](docs/audio-analysis.md#saved-voice-timings), even when the audio service is offline. Choose fresh analysis for a single file when needed.
+Select a subtitle track to [inspect saved cues and preview the first translation request](docs/audio-analysis.md#inspect-an-episode).
+The companion supports [Qwen3-ASR and multilingual Whisper Tiny](docs/model-setup.md#change-the-speech-model).
 With context enabled, [surrounding dialogue](docs/translation-pipeline.md#surrounding-dialogue) shows the translator which lines belong together and who speaks when known. Suspicious shifts between cues trigger a retry.
 With speaker identification enabled, [episode cast matching](docs/translation-pipeline.md#episode-cast-matching) can recognize alternative names and fill gaps in generated casts without editing your season cards.
 With audio enabled, [automatic grouping](docs/queue-and-backends.md#automatic-audio-groups) starts a single episode immediately and processes backlogs in groups of up to four.

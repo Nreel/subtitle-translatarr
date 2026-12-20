@@ -58,14 +58,14 @@ const {
   contextMatchesTargetLang,
   stripConflictingNoTranslate,
   isContextEmpty,
-  formatLLMContext,
   normalizeSeasonNumber,
   seasonKeyFor,
   seasonLabelFor,
   parseSeasonEpisode,
 } = require('./context');
-const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode, speechStream } = require('./tracks');
+const { selectSourceTrack, hasTargetSubtitle, trackLanguageCode, speechStream, voiceStream } = require('./tracks');
 const { languageProfileKey } = require('./language-profile');
+const { translationLimits } = require('./inspection');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
 const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
@@ -1288,10 +1288,14 @@ class Worker {
   speakerProgress(job, stage, message, backendName = null, error = null, done = 0, total = null) {
     this.queue.setProgress(job, {
       phase: 'speakers', message, backendName, done, total,
+      step: stage === 'progress' ? job.progress?.step
+        : stage.startsWith('speech-') ? 'Speech recognition'
+        : stage.startsWith('audio-') ? 'Voice matching'
+        : ['preparing', 'prepared'].includes(stage) ? 'Subtitle labels' : 'Speakers and listeners',
       percent: total ? Math.round(done * 100 / total) : null,
     });
     // Batch counters belong to the live job. Keep audio milestones and errors in History.
-    if (stage === 'progress' && total != null && !error) return;
+    if (stage === 'progress' && !error && !/^(Reusing|Using .*only)/.test(message)) return;
     this.queue.emitQueueEvent(job, 'speakers-' + stage, {
       summary: message + ' — ' + this.queue.jobDescription(job), ok: !error, error,
     });
@@ -1311,7 +1315,7 @@ class Worker {
       return { nextStep: 'Waiting for translation' };
     };
     let canRetry = false;
-    report('speech-started', 'Checking speech and saved transcript');
+    report('speech-started', job.refreshAudio ? 'Preparing a new transcript' : 'Checking speech and saved transcript');
     try {
       if (!file.tracks?.some(track => track.audioStreams)) await this.library.reprobeFile(file);
       if (profile.preferMatchingAudio && !job.manual && file.tracks?.length) {
@@ -1337,7 +1341,7 @@ class Worker {
       }
       const season = this.library.seasonNumberForFile(title, file);
       const language = languageProfileKey(stream.code).toLowerCase();
-      const vocabulary = language === 'ja' ? vocabularyFor(this.library.contextForSeason(title, season)?.profile) : [];
+      const vocabulary = language === 'ja' ? vocabularyFor(this.library.contextForSeason(title, season)?.profile, this.speechModel.model) : [];
       canRetry = true;
       const mediaKey = await this.audioCache.key(file.path, stream.index, connection.url);
       let lastStage;
@@ -1345,7 +1349,7 @@ class Worker {
         this.speechGroup ??= { id: randomUUID(), members: new Set(this.audioGroup), url: connection.url, owner: job };
       }
       const rows = await transcribe({ video: file.path, index: stream.index, tools: this.tools,
-        ...connection, ...this.speechModel, language, windows, vocabulary, cache: this.audioCache, signal, episode: file,
+        ...connection, ...this.speechModel, language, windows, vocabulary, cache: this.audioCache, refresh: job.refreshAudio, signal, episode: file,
         group: this.speechGroup?.members.has(job) ? this.speechGroup : null,
         progress: (message, percent) => {
           if (percent == null && lastStage === message) return;
@@ -1409,29 +1413,24 @@ class Worker {
   }
 
   async prepareAudio(job, track, profile, signal, file) {
-    const streams = track.audioStreams || [];
-    const code = languageProfileKey(trackLanguageCode(track, profile.sourceLangMode, profile));
-    const match = streams.find((entry) => code && languageProfileKey(entry.code) === code);
+    const { match, stream } = voiceStream(track, profile);
     if (!match && !job.manual && profile.audioMismatch === 'skip') {
       return { skip: true, reason: 'No audio matches the source subtitle language' };
     }
-    const analyze = (profile.audioMismatch ?? 'analyze') === 'analyze';
-    const spoken = profile.japaneseSpeech && analyze && speechStream(track, profile);
-    const stream = spoken || match || (analyze && streams[0]);
     if (!stream) {
       this.speakerProgress(job, 'audio-skipped', 'No matching audio available. Using subtitle text');
       return;
     }
     const language = stream.code || 'untagged';
     const progress = (message) => this.speakerProgress(job, 'progress', message, 'pyannote');
-    this.speakerProgress(job, 'audio-started', 'Checking saved analysis for ' + language + ' audio' +
+    this.speakerProgress(job, 'audio-started', (job.refreshAudio ? 'Preparing fresh analysis for ' : 'Checking saved analysis for ') + language + ' audio' +
       (match === stream ? '' : ' without a subtitle language match'), 'pyannote');
     try {
       const { subtitle: source } = await this.loader.loadTrack(track, { signal });
       const connection = this.settings.getAudioConnection();
       const mediaKey = await this.audioCache?.key(file.path, stream.index, connection.url).catch(() => null);
       const voices = await analyzeAudio({ track, stream, file, tools: this.tools, events: source.events,
-        signal, progress, cache: this.audioCache, ...connection });
+        signal, progress, cache: this.audioCache, refresh: job.refreshAudio, ...connection });
       const count = Object.keys(voices).length;
       job.audioMap = { trackId: track.id, voices, mediaKey, index: stream.index,
         key: speakerKey(track.id, subtitle.toUnits(source), [], source.events) };
@@ -1523,18 +1522,7 @@ class Worker {
     const { signal } = controller;
 
     client.sequential = true;
-    const llmContext = formatLLMContext(contextProfile);
-    const historyLines = Number.isFinite(client.historyLines) ? client.historyLines : 12;
-    const historyEstimate = client.contextMode === 'window' && historyLines > 0
-      ? Array.from({ length: historyLines }, () => ({ source: 'x'.repeat(320), target: 'x'.repeat(320) }))
-      : [];
-    let batchBytes = null;
-    let batchLines = null;
-    if (typeof client.batchLimits === 'function') {
-      const limits = client.batchLimits({ context: llmContext, history: historyEstimate });
-      batchBytes = limits.bytes;
-      batchLines = limits.lines;
-    }
+    const { batchBytes, batchLines, historyLines } = translationLimits(client, contextProfile);
 
     const backendName = backend.name || backend.id || 'OpenAI-compatible';
 
@@ -1588,8 +1576,8 @@ class Worker {
               retrying = true;
             },
             onGap: (first, last) => gaps.push(first + '–' + last),
-            progress: (done, total) => this.speakerProgress(job, 'progress',
-              'Checking dialogue ' + done + ' / ' + total, backendName, null, done, total),
+            progress: (done, total, matches = 0) => this.speakerProgress(job, 'progress',
+              'Checked ' + done + ' / ' + total + ' lines · ' + matches + ' with character matches', backendName, null, done, total),
           });
           if (signal.aborted) throw this.cancellationError();
           job.speakerMap = { key, rows, focusListeners };
@@ -1698,6 +1686,8 @@ class Worker {
         const from = Number.isFinite(event.from) ? event.from : null;
         const to = Number.isFinite(event.to) ? event.to : from;
         this.queue.setProgress(job, {
+          phase: 'translating', backendName,
+          message: 'Working on lines ' + from + (to > from ? '–' + to : '') + ' of ' + event.totalLines,
           live: {
             active: {
               from,
@@ -1731,6 +1721,7 @@ class Worker {
         const stateText = String(event.state ?? 'Working');
         this.queue.setProgress(job, {
           phase: /translating/i.test(stateText) ? 'translating' : 'working',
+          ...(stateText.startsWith('writing') ? { percent: null, done: null, total: null } : {}),
           message: stateText,
           backendName,
         });
@@ -1828,6 +1819,9 @@ class Worker {
       const currentTitle = this.state.titles[job.titleId] || title;
       const currentFile = Object.values(currentTitle.files || {}).find((entry) => entry.path === job.filePath);
       if (currentFile) file = currentFile;
+      this.queue.setProgress(job, { phase: 'working', percent: null, done: null, total: null,
+        message: job.replaceTarget ? 'Checking subtitles and backing up the previous file' : 'Checking subtitle output',
+        backendName });
       let outputPath = resultItems[0].target;
       const normalizedOutput = normalizePath(outputPath);
       // Never mark a job done on a suspicious output file: a truncated/empty

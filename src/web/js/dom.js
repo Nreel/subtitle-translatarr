@@ -168,7 +168,7 @@ function buildLivePreview(live) {
       label = total !== null ? `${range} of ${total}` : range;
     }
     const action = {
-      glossary: 'Retrying terminology', agreement: 'Checking gender', address: 'Checking ты / вы', retry: 'Retrying translation',
+      glossary: 'Retrying terminology', agreement: 'Checking gender', address: 'Checking form of address', retry: 'Retrying translation',
     }[active.stage] || 'Translating';
     const lines = active.lines?.length ? active.lines : [{ line: from, source: active.source }];
     const group = h('section', { class: 'live-group live-active' },
@@ -177,8 +177,8 @@ function buildLivePreview(live) {
       group.appendChild(h('div', { class: 'live-row' },
         h('span', { class: 'live-tag' }, entry.line ?? '–'),
         h('span', { class: 'live-text live-source' },
-          entry.speaker ? h('span', { class: 'live-speaker' },
-            [entry.speaker, entry.gender].filter(Boolean).join(' · ') + ' ') : null,
+          entry.speaker || entry.listener ? h('span', { class: 'live-speaker' },
+            [entry.speaker || 'Unknown', entry.gender].filter(Boolean).join(' · ') + (entry.listener ? ' → ' + entry.listener : '') + ' ') : null,
           entry.source || '…', speechEvidence(entry))));
     }
     box.appendChild(group);
@@ -216,11 +216,16 @@ export function buildProgress(job) {
   wrap.appendChild(barWrap);
 
   const bits = [];
-  if (progress.phase) bits.push(String(progress.phase));
+  const step = progress.step || ({
+    translating: 'Translation', speakers: 'Speakers and listeners', waiting: 'Waiting',
+    language: 'Source language', working: 'Processing', address: 'Form of address',
+    agreement: 'Gender agreement', queued: 'Queued',
+  })[progress.phase] || progress.phase;
+  if (step) bits.push(String(step));
   if (percent !== null) bits.push(`${Math.round(percent)}%`);
   else if (typeof progress.done === 'number' && typeof progress.total === 'number') {
     bits.push(`${progress.done}/${progress.total}`);
-  } else if (typeof progress.done === 'number') bits.push(`${progress.done}`);
+  } else if (progress.done > 0) bits.push(`${progress.done}`);
   if (progress.message) bits.push(String(progress.message));
   if (progress.backendName) bits.push(String(progress.backendName));
   if (bits.length === 0) bits.push(job.state === 'queued' ? 'Queued' : 'Working…');

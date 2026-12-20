@@ -24,7 +24,7 @@ test('Japanese transcription validates results and caches only complete matching
     const reply = body => res.end(JSON.stringify(body));
     if (req.url === '/v1/capabilities') {
       return reply({ operations:['transcribe'], speechGroups: mode === 'alternate',
-        speech: mode === 'alternate' ? { model: 'alternate', language: 'ja', revision: 'v2' }
+        speech: mode === 'alternate' ? { model: 'alternate', language: 'ja', revision: 'v2', vocabulary: false }
           : { language:'ja', languages: mode === 'en' ? ['ja','en'] : undefined, revision:REVISION } });
     }
     if (req.method === 'POST') {
@@ -39,6 +39,7 @@ test('Japanese transcription validates results and caches only complete matching
       const bytes = Buffer.concat(chunks);
       const size = Number(req.headers['x-options-bytes']);
       const opts = JSON.parse(bytes.subarray(0, size));
+      if (mode === 'alternate') assert.deepEqual(opts.vocabulary, []);
       assert.equal(opts.language, mode === 'en' ? 'en' : 'ja');
       if (mode === 'en') assert.deepEqual(opts.windows, [[0, 1000]]);
       assert.equal(bytes.subarray(size, size + 4).toString(), 'fLaC');
@@ -88,6 +89,8 @@ test('Japanese transcription validates results and caches only complete matching
   mode = 'alternate';
   const offline = { ...alternate, cache: new AudioCache(cache.dir), group: {} };
   await new Promise(resolve => server.close(resolve));
+  assert.deepEqual(await transcribe(offline), rows);
+  await assert.rejects(transcribe({ ...offline, refresh: true }), /fetch failed/);
   assert.deepEqual(await transcribe(offline), rows);
   assert.equal(offline.group.release, undefined);
   for (const change of [{ model:'other' }, { revision:'v3' }, { vocabulary:[] }, { windows:[[1,900]] }]) {
@@ -156,6 +159,15 @@ test('missing or unsupported audio uses subtitles even under the wait policy', a
     assert.deepEqual(worker.speech.get(job), { trackId: 's' });
     assert.equal(job.audioRetryAt, undefined);
   }
+});
+
+test('Whisper Tiny skips unsupported tracks for recognition and suppresses vocabulary hints', () => {
+  const { speechStream } = require('../src/core/tracks');
+  const { vocabularyFor } = require('../src/core/transcription');
+  const track = { audioStreams: [{ index: 0, code: 'YUE' }, { index: 1, code: 'EN' }] };
+  assert.equal(speechStream(track, {}).index, 0);
+  assert.equal(speechStream(track, { speechModel: 'whisper-tiny' }).index, 1);
+  assert.deepEqual(vocabularyFor({ characters: [{ source: '名前' }] }, 'whisper-tiny'), []);
 });
 
 test('speech pairing follows allowed dialogue languages and never forces a match when disabled', () => {

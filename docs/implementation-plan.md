@@ -1,6 +1,93 @@
 # Audio translation implementation and handoff
 
-## Resume here — history and audio tasks 1–4 complete locally
+## Resume here — tasks 5–9 complete locally, pause before 10
+
+Based on 37ecd6c. Read this handoff and the linked guides first. Inspect Git
+status and recent commits. No push, release, deployment, service replacement,
+live queue changes or edits to installed profiles. The previous Ubuntu
+deployment checkpoint still applies. Work without subagents. Preserve user
+settings, installed models, manual context, relationships and existing sidecars.
+Keep media, credentials and operator language preferences out of Git.
+
+### Completed and tested
+
+5. [Re-translate](audio-analysis.md#inspect-an-episode) already reused compatible
+   results. The new dialog offers reuse, fresh analysis or cancel when audio
+   is enabled. A fresh manual replacement persists `refreshAudio`, rejects
+   another active translation and bypasses both enabled cache reads. Each
+   successful step stores its result normally. No pre-emptive deletion.
+   Cancel before queueing does nothing. Existing .bak handling is unchanged.
+6. [Live queue](queue-and-backends.md) distinguishes labels, voice matching,
+   recognition and dialogue mapping. Provisional match counts, current lines,
+   available speaker/listener, speech evidence, retries, completed batches
+   and output checks appear as available. No streaming of partial model tokens.
+   Avoid per-batch History events. First full run exposed a missing backend
+   name at final verification. Fixed and retested failover and the full suite.
+7. The episode inspector shows only compatible cached cues, anonymous voice
+   IDs, subtitle timings, source and speech. Search spans all returned cues.
+   Character guesses are temporary. Session-only routes reuse serialized
+   subtitle reads, current media identity, cue windows, model, revision,
+   vocabulary, expiry and integrity checks. No new transcript history.
+8. [First translation request](translation-pipeline.md#preview-the-first-translation-request)
+   uses the first enabled backend, real batching, profile, context and cached
+   speech. The isolated client stops at the transport boundary, uses an
+   allowlist, and the pipeline independently guards writes. No probes, language
+   confirmation or new speaker inference. Runtime fallback and new evidence
+   can change messages. Mock integration matched the actual initial request
+   for the cached speech fixture. Custom prompt and secret omission tested.
+9. [Model switching](model-setup.md#change-the-speech-model) adds multilingual
+   Whisper Tiny via local Transformers safetensors. The adapter supports 29
+   shared codes (excludes Cantonese), no vocabulary hints. Original Qwen
+   choices remain. Dashboard shows revision, languages and hints. Change
+   folder and matching app model/revision while idle, restart both. No
+   hot swapping during jobs. Explicit identity protects offline cache reuse.
+   New Linux Compose mount variable `ASR_MODEL_DIR` defaults to the old path.
+
+### Validation and findings
+
+* All 600 Node tests and 23 companion tests passed. Browser module syntax,
+  standalone ZIP integrity, HF download dry-run and Compose mount resolution
+  checked. Isolated Chrome checked queue stage, analysis results, request
+  redaction, cancel/reuse/fresh, audio settings and companion Models using
+  fixtures. No live Linux CUDA run or full episode quality comparison.
+* Checked idle Ubuntu queue and local backend before tests. Downloaded
+  Whisper Tiny and Qwen3-ASR-0.6B separately under the Windows temporary
+  directory (`st-asr-whisper-tiny`, `st-asr-qwen-small`). Used the installed
+  environment read-only, a separate loopback companion, real Community-1
+  CPU engine, FFmpeg, Node transcribe and isolated cache. Limited free RAM
+  motivated using the smaller Qwen for CPU. No PolyStrata control in this test.
+* On synthetic English speech the system default voice gave poor Whisper
+  text. Selecting an English voice gave exact words on GPU (6.03 s) and CPU.
+  In one isolated CPU session loaded Whisper (712 ms), unloaded and switched
+  to Qwen small (4,133 ms), then selected Whisper again (2 ms cache hit).
+  Both uncached calls matched the spoken words. These are single clip timings
+  with different warm-up costs. No speed or quality ranking. This exercised
+  service adapters and model-specific caching, not the production restart
+  procedure or real shared-GPU restoration. Keep the default model.
+* Profile question checked against launcher, installed tasks code, startup
+  logs and backup. Managed standby surrounds speech recognition only.
+  Community-1 remains resident and can group voices with Gemma loaded.
+  Current 32,768 context and 3,072 MiB reserve left about 4,240 MiB free
+  in one idle snapshot. Latest load logged 2,306 of 3,840 routed experts
+  on GPU. Earlier matched comparison recorded 2,366 in both configurations.
+  The old 131,072 context without explicit reserve has no demonstrated speed
+  advantage. Keep current settings. Only if requested, try a separate profile
+  at fixed 32,768 with a slightly smaller reserve, measuring uncached voice
+  peak, ASR recovery, experts, throughput and stability before any rollout.
+
+### Next session — task 10 only
+
+After compact, review the translation pipeline, settings combinations and
+Arr lifecycle for reliability. Cover monitor changes, manual jobs, replacements,
+deletion, target arrivals, retries, cancellation, restart, grouping and recovery.
+Include refresh flags after interruptions, preview vs runtime differences,
+model revision mismatches and stale cache risks. Add regression tests, fix
+confirmed issues, update docs and commit locally. Check service/queue activity
+before any live tests. Use isolated fixtures. For reference comparisons verify
+both translation history and actual subtitle origins. No deployment or publishing
+without a fresh request.
+
+## Previous checkpoint — history and audio tasks 1–4 complete locally
 
 Pause for compact. No deployment, push, release, model installation, episode
 rerun or live settings change. The deployment checkpoint below still applies.
@@ -50,7 +137,7 @@ data and target-language preferences out of public files.
   Model calls in automated tests used doubles. Multilingual GPU quality
   remains unverified. No weights or private clips belong in Git.
 
-### Next scope — tasks 5–9, then pause again
+### Original scope — tasks 5–9 (completed above)
 
 5. Re-translate currently reuses compatible caches. Offer reuse vs fresh
    analysis when safe. Preserve backups, cancellation, queue exclusions

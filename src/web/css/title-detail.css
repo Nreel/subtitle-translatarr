@@ -554,3 +554,21 @@
       0 0 0 6px transparent;
   }
 }
+
+.file-dialog {
+  width: min(850px, 94vw);
+  max-height: 88vh;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.file-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.file-dialog > .file-actions { justify-content: space-between; margin: 0; }
+.file-dialog h2 { margin: 0; }
+.inspection-body { max-height: 65vh; overflow: auto; }
+.inspection-body pre { white-space: pre-wrap; background: var(--surface-2); padding: 12px; }
+.analysis-cues article { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.analysis-cues .badge { margin-left: 10px; }

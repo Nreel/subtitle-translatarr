@@ -27,7 +27,7 @@ machine that will process audio. Your library stays on the subtitle server.
 | --- | --- |
 | Translate existing subtitles only | An OpenAI-compatible translation backend. Skip this companion. |
 | Identify recurring voices | Community-1 and the companion |
-| Also use speech for meaning | Add Qwen3-ASR and its Python packages |
+| Also use speech for meaning | Add Qwen3-ASR or multilingual Whisper Tiny and the ASR packages |
 | Share the GPU with Gemma automatically | Add the local PolyStrata options below |
 
 Community-1 is required by this companion even when the voice option in the
@@ -163,7 +163,7 @@ trusted clients. Use TLS or a tunnel across networks.
 In Subtitle Translator open Settings → Audio analysis. Enter the reachable
 URL and contents of `service.token`, test and save. Enable the desired options.
 Try one uncached episode and check Activity. Speech needs a compatible
-subtitle app and supported tagged audio. Only the first transcription exercises Qwen
+subtitle app and supported tagged audio. Only an uncached transcription exercises speech model
 loading. Qwen requires at least 6 GiB free before loading on CUDA. The
 provided Linux Compose files use independently managed translation backends.
 
@@ -185,6 +185,45 @@ Keep PolyStrata open until recovery finishes.
 
 Read `progress.log` for stage changes. On Windows use
 `Get-Content .\progress.log -Tail 15 -Wait` in a second window.
+
+## Switch speech models
+
+### Try multilingual Whisper Tiny
+
+Use the same Community-1 installation and optional packages. Keep the
+original speech folder for rollback. This option uses the multilingual
+[OpenAI checkpoint](https://huggingface.co/openai/whisper-tiny). The English-only
+variant and arbitrary model directories are unsupported.
+
+1. In the companion folder, download the pinned weights to a new directory.
+
+~~~powershell
+hf download openai/whisper-tiny --revision 169d4a4341b33bc18d8881c4b69c2e104e1cc0af --include "*.json" --include "merges.txt" --include "model.safetensors" --local-dir .\whisper-tiny
+~~~
+
+2. Wait for the queue and any shared GPU group to finish. Stop the companion.
+   Start it with your usual options, replacing the speech path with
+   `-AsrModel .\whisper-tiny`. For Linux Compose with the GPU ASR override,
+   set `ASR_MODEL_DIR=./whisper-tiny` in the companion project environment
+   and recreate the service. The mount stays read-only.
+3. Under **Models**, check the reported name, revision and language codes.
+   Merge both values below into the subtitle app service environment.
+   Recreate the subtitle container while idle.
+
+~~~yaml
+environment:
+  AUDIO_SPEECH_MODEL: whisper-tiny
+  AUDIO_SPEECH_REVISION: 169d4a4341b33bc18d8881c4b69c2e104e1cc0af
+~~~
+
+4. Check **Settings → Audio analysis** for the expected model. With speech
+   enabled, try an uncached episode. Watch **Active jobs** and inspect
+   **View audio analysis**. This adapter supports 29 of the app's 30 audio
+   languages, excluding Cantonese. It transcribes each cue independently
+   without vocabulary hints. Short or noisy clips can produce poor text.
+5. To return to the default model, restore the original launch path and
+   remove the two subtitle environment overrides. Restart both services.
+   Each model uses a separate transcript cache. Voice timings can be reused.
 
 ## Upgrade and rollback
 

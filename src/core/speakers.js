@@ -137,6 +137,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
   })));
   const cues = units.map(unit => vocatives(unit.text).map(name => mentions.get(nameKey(name))).filter(Boolean));
   const mapped = {};
+  const report = end => progress(end, units.length, Object.values(mapped).filter(row => row.speaker || row.to).length);
   const size = 24;
   async function batch(start, end, retry) {
     if (signal.aborted) throw new Error('cancelled');
@@ -163,7 +164,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
     const supported = (scene, id) => scene.ids.has(id) || (!provisional.has(id) && (scene.labelled || !grounded));
     const local = Object.fromEntries(Object.entries(cast).filter(([id]) => scenes.some(scene => supported(scene, id))));
     if (!Object.keys(local).length) {
-      progress(end, units.length);
+      report(end);
       return;
     }
     const keyed = !focusListeners && Object.keys(local).length === 2 &&
@@ -185,7 +186,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
         await batch(middle, end, true);
       } else {
         onGap(start + 1, end);
-        progress(end, units.length);
+        report(end);
       }
       return;
     }
@@ -228,7 +229,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
       if (!scene.labelled && provisional.has(result.to) && !result.speaker && result.to !== addressed) delete result.to;
       if (Object.keys(result).length) mapped[index] = result;
     }
-    progress(end, units.length);
+    report(end);
   }
   for (let start = 0; start < units.length; start += size) {
     await batch(start, Math.min(start + size, units.length), false);

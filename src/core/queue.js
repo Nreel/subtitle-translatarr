@@ -694,8 +694,8 @@ class Queue {
         count: Number.isFinite(active.count) ? active.count : null,
         source: typeof active.source === 'string' ? active.source : '',
         stage: active.stage || 'translate',
-        lines: Array.isArray(active.lines) ? active.lines.map(({ line, source, speaker, gender, japanese, transcript, speechLanguage }) =>
-          ({ line, source, speaker, gender, ...(typeof transcript === 'string' ? { transcript, speechLanguage } : {}),
+        lines: Array.isArray(active.lines) ? active.lines.map(({ line, source, speaker, gender, listener, japanese, transcript, speechLanguage }) =>
+          ({ line, source, speaker, gender, ...(listener ? { listener } : {}), ...(typeof transcript === 'string' ? { transcript, speechLanguage } : {}),
             ...(typeof japanese === 'string' ? { japanese } : {}) })) : [],
       } : null,
       results: results.map((entry) => ({
@@ -725,6 +725,7 @@ class Queue {
       userQueued: Boolean(job.userQueued),
       progress: {
         phase: progress.phase ?? 'queued',
+        ...(progress.phase === 'speakers' && progress.step ? { step: progress.step } : {}),
         percent: typeof progress.percent === 'number' ? progress.percent : null,
         done: typeof progress.done === 'number' ? progress.done : null,
         total: typeof progress.total === 'number' ? progress.total : null,

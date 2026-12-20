@@ -130,11 +130,18 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     if (mismatchBtn) {
       mismatchBtn.addEventListener('click', () => handlers.onQueueMismatch?.(file, mismatchBtn));
     }
+    const inspectButton = (mode, label) => h('button', {
+      type: 'button', class: 'btn small', onclick: () => handlers.onInspect(file, mode),
+    }, label);
+    const analysis = inspectButton('analysis', 'View audio analysis');
+    const request = inspectButton('request', 'Preview translation request');
     const setQueueButtonState = () => {
       const selectedTrack = chosenTrackFor(file, selections);
-      queueBtn.disabled = !file.exists || !scanned || !selectedTrack;
+      request.disabled = analysis.disabled = !file.exists || !scanned || !selectedTrack;
+      queueBtn.disabled = request.disabled || Boolean(file.activeJobId);
       queueBtn.textContent = queueLabel;
-      if (!file.exists) queueBtn.title = 'File is missing';
+      if (file.activeJobId) queueBtn.title = 'Wait for the current job to finish';
+      else if (!file.exists) queueBtn.title = 'File is missing';
       else if (!scanned) queueBtn.title = 'Use Rescan title to inspect subtitle tracks first';
       else if (!selectedTrack) {
         queueBtn.title = file.hasTargetSub
@@ -378,6 +385,8 @@ export function renderFilesSection(detail, selections, handlers, selectedFileIds
     clearAudio?.addEventListener('click', () => handlers.onClearAudio(file, clearAudio));
     fileCard.appendChild(h('div', { class: 'file-actions' },
       queueBtn,
+      scanned && request,
+      scanned && handlers.onClearAudio && analysis,
       clearAudio,
       mismatchBtn,
       !scanned

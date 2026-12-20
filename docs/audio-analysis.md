@@ -18,7 +18,7 @@ group. Leave enough GPU memory available for each step.
    For a shared GPU, follow the [PolyStrata launch instructions](model-setup.md#3-start-both-services).
 2. Save its URL and service token under **Settings → Audio analysis** and turn on
    **Use speech for translation**. Voice matching is optional. The
-   header checks the base service, so Online alone cannot confirm Qwen availability.
+   header checks the base service, so Online alone cannot confirm speech model availability.
 3. Include the subtitle languages you allow in **Language profile**. Speech
    uses the first supported tagged track, default audio first. A different
    subtitle language is fine. For a closer match, turn on **Prefer matching
@@ -28,7 +28,7 @@ group. Leave enough GPU memory available for each step.
    applies. Manual selections stay in effect. Voice matching has its own
    existing preference for matching tracks and mismatch policy.
 4. Queue a translation. The app sends audio and eligible cue times to the
-   companion. For Japanese audio it can also send up to 64 Japanese source
+   companion. For Japanese audio with Qwen it can also send up to 64 Japanese source
    names and terms from saved context. Other languages use no vocabulary
    hints. Both audio steps may upload audio if neither result is cached.
 5. In **Queue → Active jobs** look for the audio language code below a subtitle in the current
@@ -53,6 +53,29 @@ group. Leave enough GPU memory available for each step.
 The speech model transcribes dialogue. It cannot establish character identity
 or relationships. Keep checking names and ambiguous wording against the scene.
 This option requires existing subtitles and does not generate new cue timings.
+
+## Inspect an episode
+
+Open the title, find the file and select a source subtitle track.
+
+* **View audio analysis** appears with audio enabled. Search all matched
+  cues by subtitle text, recognized speech or anonymous voice ID. Times refer
+  to the selected subtitle. Each row has one or both kinds of evidence.
+  A voice number is local to the recording. Character guesses from the
+  translation pass are temporary. Different subtitle timings, models or
+  vocabulary can hide a previous result. This view never starts analysis.
+* **Preview translation request** shows the first enabled backend's system
+  prompt, user message and standard request settings. Save settings first.
+  The app reads the selected subtitles and any compatible transcript with
+  speech enabled. It skips network calls, model discovery, language confirmation
+  and new speaker mapping. Actual backend selection, new analysis and
+  context updates can change the request. Treat this preview as private.
+* With audio enabled, **Re-translate** offers **Reuse saved analysis** or
+  **Run fresh analysis**. Reuse runs any missing steps. Fresh bypasses
+  existing results for enabled steps on this file only. Each successful
+  step can replace its own cache entry, even if translation later stops.
+  Cancelling the dialog changes nothing. Existing offline and backup rules
+  still apply. **Clear audio analysis** removes all saved versions for the file.
 
 ## Saved voice timings
 
@@ -150,6 +173,13 @@ translation speed. In this setup the log showed 7.4 GiB of routed experts on
 the GPU, 5.4 GiB of pinned memory for offloaded experts and a 3,152 MiB effective
 reserve. The GPU expert count stayed at 2,366 of 3,840 after the change. The
 smaller context made room without forcing more experts off the GPU in this run.
+
+Managed standby frees the translator for speech recognition only. Community-1
+stays loaded and voice grouping can overlap with a resident translation model.
+Keep enough room for this step even when the queue runs requests one at a time.
+If tuning, keep the context fixed, vary the reserve separately and compare
+uncached voice grouping, translation throughput and peak memory before adopting
+a change.
 
 ## 2. Install pyannote on Windows
 

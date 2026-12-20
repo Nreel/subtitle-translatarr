@@ -16,8 +16,22 @@ const { createCancelledError, isCancelledError } = require('./util');
 // Codes in the language profile, including TL for Filipino.
 const speechLanguages = new Set('ZH EN YUE AR DE FR ES PT ID IT KO RU TH VI JA TR HI MS NL SV DA FI PL CS TL FA EL RO HU MK'.split(' '));
 
+function supportsSpeech(stream, profile) {
+  const code = languageProfileKey(stream.code);
+  return speechLanguages.has(code) && !(profile.speechModel === 'whisper-tiny' && code === 'YUE');
+}
+
+function voiceStream(track, profile) {
+  const streams = track.audioStreams || [];
+  const code = languageProfileKey(trackLanguageCode(track, profile.sourceLangMode, profile));
+  const match = streams.find(entry => code && languageProfileKey(entry.code) === code);
+  const analyze = (profile.audioMismatch ?? 'analyze') === 'analyze';
+  const spoken = profile.japaneseSpeech && analyze && speechStream(track, profile);
+  return { match, stream: spoken || match || (analyze && streams[0]) };
+}
+
 function speechStream(track, profile) {
-  const streams = (track?.audioStreams || []).filter(s => speechLanguages.has(languageProfileKey(s.code)));
+  const streams = (track?.audioStreams || []).filter(s => supportsSpeech(s, profile));
   const requireMatch = profile.audioSpeakers && ['skip', 'text'].includes(profile.audioMismatch);
   if (profile.preferMatchingAudio || requireMatch) {
     const code = languageProfileKey(trackLanguageCode(track, profile.sourceLangMode, profile));
@@ -382,8 +396,8 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
   const audio = (profile.audioSpeakers || (profile.japaneseSpeech && profile.preferMatchingAudio)) && list.find((track) => track?.audioStreams)?.audioStreams;
   if (audio && priority.length) {
     const eligible = profile.japaneseSpeech && profile.preferMatchingAudio
-      ? [...audio.filter(s => speechLanguages.has(languageProfileKey(s.code))),
-        ...(profile.audioSpeakers ? audio.filter(s => !speechLanguages.has(languageProfileKey(s.code))) : [])]
+      ? [...audio.filter(s => supportsSpeech(s, profile)),
+        ...(profile.audioSpeakers ? audio.filter(s => !supportsSpeech(s, profile)) : [])]
       : audio;
     const ordered = eligible.map(({ code }) => priority.find((lang) =>
       languageProfileKey(lang) === languageProfileKey(code))).filter(Boolean);
@@ -819,7 +833,7 @@ class TrackLoader {
 }
 
 module.exports = {
-  speechStream,
+  speechStream, voiceStream,
   classifyDialogueHints,
   classifyTrackFlags,
   detectAssDialogue,

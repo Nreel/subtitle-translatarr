@@ -14,6 +14,7 @@ const { fetchArrLibrary, testArrConnection } = require('./arr-sync');
 const { testBazarrConnection, requestBazarrScan } = require('./bazarr');
 const { probeMetadataProvider, getProvider } = require('./metadata');
 const { probeAudio } = require('./audio-speakers');
+const { inspectTrack } = require('./inspection');
 const { AudioCache } = require('./audio-cache');
 const { AvailabilityMonitor } = require('./availability');
 const { cleanupMediaTempFiles, cleanupDataTempFiles, cleanupCacheTempFiles } = require('./temp');
@@ -826,6 +827,12 @@ class App {
     if (!file) throw httpError(404, 'File not found');
     if (this.queue.findActiveForFile(file.path)) throw httpError(409, 'Wait for the queued translation to finish first.');
     return { removed: await this.audioCache.clear(file.path) };
+  }
+
+  inspectTrack(titleId, fileId, trackId, mode) {
+    const run = this.previewChain.then(() => inspectTrack(this, titleId, fileId, trackId, mode));
+    this.previewChain = run.catch(() => {});
+    return run;
   }
 
   async previewTrack(titleId, fileId, trackId) {

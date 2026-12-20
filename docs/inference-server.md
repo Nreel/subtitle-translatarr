@@ -71,7 +71,12 @@ Do not expose the Python server to the public internet.
 
 ## Speech recognition
 
-The companion supports the 30 languages of [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B).
+[Model switching instructions](model-setup.md#change-the-speech-model) cover Qwen3-ASR
+and multilingual Whisper Tiny. Choose one speech folder at startup.
+`speech.vocabulary` reports support for hints. Whisper uses the intersection of
+the app languages and the checkpoint language tokens, excluding Cantonese.
+It loads local safetensors through Transformers and never runs downloaded code.
+The default companion configuration with Qwen supports the 30 languages of [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B).
 Choose a code from `speech.languages` in `GET /v1/capabilities` for the
 `language` field. Codes are lowercase, including `tl` for Filipino and
 `yue` for Cantonese. Older companions advertise only `speech.language`
@@ -83,7 +88,7 @@ To try it on this checkout, install the optional model below. In the subtitle
 app open **Settings → Audio analysis**, save the companion URL and service
 token, then enable **Use speech for translation**. Leave this off
 for the legacy pyannote service. The connection test checks the base service.
-The queue checks Qwen support on a cache miss. Follow the
+The queue checks model and language support on a cache miss. Follow the
 [translation guide](audio-analysis.md#speech-for-translation)
 for track choice, evidence and retries. The dashboard displays live progress.
 
@@ -106,8 +111,8 @@ append `--asr-model /speech` to the image command. This path needs Linux testing
 Community-1 must be ready. Qwen loads on demand. On CUDA it requires at least
 6 GiB free before loading, a conservative check for the tested setup.
 Free memory first and prevent competing inference. Without managed standby the companion leaves translation models alone and
-releases Qwen after 60 idle seconds or before the next voice job. With
-standby enabled it releases Qwen before restoring the local profile. Cancellation takes effect between windows.
+releases the speech model after 60 idle seconds or before the next voice job. With
+standby enabled it releases the speech model before restoring the local profile. Cancellation takes effect between windows.
 Loading and a single window can take time.
 
 For POST /v1/tasks use X-Operation transcribe, X-ASR-Model matching the model name and X-ASR-Revision matching
@@ -145,7 +150,7 @@ With managed standby enabled, capabilities report `speechGroups: true` and
 on consecutive transcribe tasks. Use the task ID character and length limits.
 Each task still needs its own ID. Poll the active task regularly. A grouped
 task checks for lost contact after 90 seconds at model progress callbacks.
-On success the service holds Qwen for the next member. Other groups and voice
+On success the service holds the speech model for the next member. Other groups and voice
 jobs must wait. Single ungrouped tasks restore immediately.
 
 After the last task, send authenticated `DELETE /v1/groups/{id}`. A successful

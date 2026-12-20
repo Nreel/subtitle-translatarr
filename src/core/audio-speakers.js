@@ -61,11 +61,11 @@ async function probeAudio({ url, token }, fetchImpl = fetch, signal) {
   }
 }
 
-async function analyzeAudio({ file: episode, track, stream, tools, events, signal, progress, url, token, cache }) {
+async function analyzeAudio({ file: episode, track, stream, tools, events, signal, progress, url, token, cache, refresh = false }) {
   if (!Number.isInteger(stream.index)) throw new Error('Missing audio stream index');
   signal.throwIfAborted();
   const key = await cache?.key(track.videoPath, stream.index, url).catch(() => null);
-  if (key) {
+  if (key && !refresh) {
     const saved = await cache.read(key).catch(() => null);
     signal.throwIfAborted();
     if (saved) {
