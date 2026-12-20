@@ -178,6 +178,11 @@ provided Linux Compose files use independently managed translation backends.
 | Speech is missing | Check Models, the optional dependencies, Japanese audio tag, selected subtitle track and Queue history. Cache hits intentionally skip the PC. |
 | PolyStrata recovery needed | Keep the original profile running and idle. Check its port and model name. Restart the companion to retry recovery. Preserve `restore-polystrata.json` while recovery is pending. |
 
+For several episodes, the service may keep the speech model loaded between
+requests. Watch the dashboard for GPU recovery after the last episode. If
+the subtitle server disconnects, an idle group expires after 60 seconds.
+Keep PolyStrata open until recovery finishes.
+
 Read `progress.log` for stage changes. On Windows use
 `Get-Content .\progress.log -Tail 15 -Wait` in a second window.
 

@@ -92,6 +92,34 @@ class SwitchingTest(unittest.TestCase):
             self.assertFalse(manager.file.exists())
             self.assertEqual(self.posts, ["unload?wait=0", "load"])
 
+    def test_worker_hard_exit_leaves_recoverable_reservation(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            # Crash a disposable process after the durable write. No live GPU needed.
+            child = """
+import os, sys
+from pathlib import Path
+from test_polystrata import SwitchingTest, Standby
+case = SwitchingTest()
+case.setUp()
+manager = Standby(Path(sys.argv[1]), 1234, "original")
+manager.client.request = case.request
+manager.reserve()
+os._exit(25)
+"""
+            result = subprocess.run([sys.executable, "-c", child, directory],
+                                    cwd=Path(__file__).parent, timeout=10)
+            self.assertEqual(result.returncode, 25)
+            manager = Standby(Path(directory), 1234, "original")
+            self.assertEqual(manager.state, "Recovery needed")
+            self.state["loaded"] = False
+            manager.client.request = self.request
+            manager.recover()
+            manager.recover()
+            self.assertFalse(manager.file.exists())
+            self.assertEqual(self.posts, ["load"])
+
     def test_managed_busy_sleeping_and_external_wake(self):
         with tempfile.TemporaryDirectory() as directory:
             m = Standby(Path(directory), 1234, "original")

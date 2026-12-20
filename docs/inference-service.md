@@ -4,7 +4,7 @@
 [Manual PolyStrata switching](inference-server.md#check-polystrata-standby) has passed a live test.
 [Japanese transcription and caching](inference-server.md#japanese-transcription-preview)
 are available in the queue when enabled. The Node worker [groups audio work](queue-and-backends.md#automatic-audio-groups)
-automatically. Automatic PolyStrata switching remains planned. For the working 2.13.0 setup, use the
+automatically. The companion can [manage local PolyStrata standby](model-setup.md#3-start-both-services) during speech recognition. For voices only, use the
 [audio guide](audio-analysis.md). Track implementation in the [handoff](implementation-plan.md).
 
 ## Ownership
@@ -68,15 +68,14 @@ killing. The companion manages its own Python audio models in memory.
 If API support disappears after an upgrade, disable switching and explain
 the mismatch. Do not fall back to controlling operating system processes.
 
-Use one exclusive reservation per shared GPU with an owner, expiry and
-heartbeat. Record the original model state before switching. Drain active
-requests, defer new generation calls, check free VRAM after unloading and
-before launching each worker, and wait for readiness. Use bounded retries.
-If another client reloads the LLM, stop scheduling new work and reconcile
-state. On cancellation, timeout or restart, reconcile actual state and
-restore previously running managed models when safe. Preserve completed
-results if restoration fails. Show standby, switching, busy and offline
-separately. Health checks must never wake a sleeping model.
+The companion serializes tasks. When explicitly configured for a local
+PolyStrata profile, it checks for busy requests and records the profile and
+server identity before unloading an idle model. Qwen checks free GPU memory.
+An unrelated client can still wake Gemma. The service checks for this during
+transcription. A pending recovery marker survives restart. Keep it with the
+original profile until recovery completes. See the [group protocol](inference-server.md#speech-groups)
+for the polling, release and recovery rules. Coordination assumes one trusted
+subtitle server. There is no GPU-wide lock on other applications.
 
 ## Service contract and WebUI
 

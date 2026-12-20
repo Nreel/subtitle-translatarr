@@ -13,7 +13,7 @@ group. Leave enough GPU memory available for each step.
 ## Japanese speech for translation
 
 1. Install the [Inference Server with Qwen3-ASR-1.7B](inference-server.md#japanese-transcription-preview).
-   Keep enough memory free for recognition. Automatic model switching is still planned.
+   For a shared GPU, follow the [PolyStrata launch instructions](model-setup.md#3-start-both-services).
 2. Save its URL and service token under **Settings → Audio analysis** and turn on
    **Use Japanese speech for translation**. Voice matching is optional. The
    header checks the base service, so Online alone cannot confirm Qwen availability.
@@ -146,7 +146,7 @@ Use your own folder and PC address throughout this guide.
 ```powershell
 $audioDir = 'E:\Personal\AI\pyannote-audio'
 New-Item -ItemType Directory -Force -Path $audioDir
-$files = 'server.py','tasks.py','engine.py','speech.py','requirements-asr.txt','ui.css','ui.js','index.html','requirements.txt','start.ps1'
+$files = 'server.py','standby.py','check_polystrata.py','tasks.py','engine.py','speech.py','requirements-asr.txt','ui.css','ui.js','index.html','requirements.txt','start.ps1'
 foreach ($file in $files) {
   Copy-Item -LiteralPath ".\inference-server\$file" -Destination $audioDir
 }

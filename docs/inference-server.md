@@ -6,7 +6,8 @@ timings, character matching, translation and the durable queue. PolyStrata stays
 under your control. [Japanese transcription](#japanese-transcription-preview) is an optional translation step.
 The Node queue [groups requests](queue-and-backends.md#automatic-audio-groups)
 to allow reuse of a warm speech model. It never sends load or unload commands
-to PolyStrata. Speech without subtitle timings and automatic PolyStrata switching are still planned.
+to PolyStrata. The companion can do this locally when [explicitly configured](model-setup.md#3-start-both-services).
+Subtitle timings are required.
 
 ## Standalone package
 
@@ -94,12 +95,12 @@ append `--asr-model /qwen` to the image command. This path needs Linux testing.
 
 Community-1 must be ready. Qwen loads on demand. On CUDA it requires at least
 6 GiB free before loading, a conservative check for the tested setup.
-Free memory first and prevent competing inference. The companion never
-unloads an external LLM. It releases Qwen after 60 idle seconds or before
-another voice grouping job. Cancellation takes effect between windows.
+Free memory first and prevent competing inference. Without managed standby the companion leaves translation models alone and
+releases Qwen after 60 idle seconds or before the next voice job. With
+standby enabled it releases Qwen before restoring the local profile. Cancellation takes effect between windows.
 Loading and a single window can take time.
 
-For POST /v1/tasks use X-Operation transcribe and X-ASR-Revision matching
+For POST /v1/tasks use X-Operation transcribe, X-ASR-Model matching the model name and X-ASR-Revision matching
 the speech revision from GET /v1/capabilities. Prefix the FLAC bytes with
 UTF-8 JSON and supply its byte length in X-Options-Bytes (maximum 131072).
 The total upload limit still applies. Example prefix:
@@ -126,6 +127,26 @@ alone preserves reuse. Changing timings requires new recognition. For other
 weights set --asr-revision on the Python command and pass the same revision
 to Node. This is an operator declaration. The server does not hash weights.
 Clear old results when replacing a model in place.
+
+## Speech groups
+
+With managed standby enabled, capabilities report `speechGroups: true` and
+`switching`. The subtitle worker can send the same random `X-Speech-Group`
+on consecutive transcribe tasks. Use the task ID character and length limits.
+Each task still needs its own ID. Poll the active task regularly. A grouped
+task checks for lost contact after 90 seconds at model progress callbacks.
+On success the service holds Qwen for the next member. Other groups and voice
+jobs must wait. Single ungrouped tasks restore immediately.
+
+After the last task, send authenticated `DELETE /v1/groups/{id}`. A successful
+release or an already idle service returns HTTP 200 with `{"released":true}`.
+A different owner or active task returns 409. A failed restoration returns
+503 with `restore_pending`. Idle groups expire after 60 seconds. The companion
+retries failed recovery and shows the stage and elapsed time on the dashboard.
+Keep the service running during recovery. After an interruption restart it
+with the same profile and configuration directory. Check the original server
+and model if recovery remains pending. Never discard the restore marker to
+force a different profile to load.
 
 ## Companion HTTP API
 

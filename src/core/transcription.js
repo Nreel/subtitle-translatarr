@@ -86,13 +86,18 @@ async function transcribe({ video, index, tools, windows, vocabulary = [], url, 
         headers['X-Episode'] = 'S' + String(episode.seasonNumber).padStart(2, '0') + 'E' + String(episode.episodeNumber).padStart(2, '0');
       }
       if (group && capabilities.speechGroups === true) headers['X-Speech-Group'] = group.id;
+      // The server can accept the upload even when its reply is lost.
+      if (headers['X-Speech-Group']) {
+        group.release = async () => {
+          const reply = await request(new URL('/v1/groups/' + group.id, url), auth,
+            AbortSignal.timeout(140000), { method: 'DELETE' });
+          if (reply?.released !== true) throw new Error('Speech group release unconfirmed');
+          return reply;
+        };
+      }
       submitted = true;
       const task = await request(tasks, headers, deadline, { method: 'POST', body: new Blob([prefix, audio]) });
       if (task.id !== id) throw new Error('Unexpected speech task');
-      if (headers['X-Speech-Group']) {
-        group.release = () => request(new URL('/v1/groups/' + group.id, url), auth,
-          AbortSignal.timeout(140000), { method: 'DELETE' });
-      }
     });
     for (;;) {
       const task = await request(endpoint, auth, AbortSignal.any([deadline, AbortSignal.timeout(30000)]));

@@ -1,6 +1,24 @@
 # Audio translation implementation and handoff
 
-## Resume here — post-benchmark checkpoint, phases 9–13
+## Resume here — recovery validation after 4f4519f
+
+The previous checkpoint was pushed on main without a release. Work without
+subagents. This follow-up is local. The installed services still use 4f4519f.
+
+* Group release now validates the response and registers cleanup before upload.
+  A failed release has a bounded retry window and a changed endpoint can move
+  on. Watch for unconfirmed recovery in history. The companion holds its
+  inference slot during restoration but leaves dashboard progress accessible.
+* 552 Node and 20 Python tests passed. Tested failed release, changed URL,
+  retry and expiry, offline model/revision/window/hint identity, concurrent
+  recovery and abrupt subprocess exit with a simulated PolyStrata API.
+  Live hard crash and Linux NVIDIA execution remain unverified.
+* Reconciled setup, configuration, queue, benchmark and API docs. Rebuilt
+  the ZIP, compared all 19 entries to source and checked local Markdown links.
+  No installed files replaced. Continue with the real two-episode trial
+  and wrapped cue investigation below.
+
+## Previous checkpoint — post-benchmark, phases 9–13
 
 Stopped at the operator's usage limit. This section supersedes older plans
 below. Local work based on e783e97. No push or release. Work without subagents.

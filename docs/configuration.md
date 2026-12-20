@@ -552,7 +552,11 @@ the same address. Restart the app to use the new [voice cache revision](audio-an
 **Use Japanese speech for translation** (`languageProfile.japaneseSpeech`, default false)
 uses [Qwen on the audio service](audio-analysis.md#japanese-speech-for-translation).
 Existing subtitles supply timings. The first tagged Japanese audio supplies speech.
-The same `audioOffline` policy controls retries. Enabled independently of voice matching.
+Enabled independently of voice matching. The same `audioOffline` policy controls retries.
+The subtitle server expects Qwen3-ASR-1.7B at revision
+`7278e1e70fe206f11671096ffdd38061171dd6e5`. Set `AUDIO_SPEECH_MODEL` and
+`AUDIO_SPEECH_REVISION` together for [another speech model](model-setup.md#change-the-speech-model).
+Both identify cached transcripts even when the PC is offline.
 
 **Use audio to identify speakers** (`languageProfile.audioSpeakers`, default false)
 includes dialogue identification. Add the audio language to **Source languages**.

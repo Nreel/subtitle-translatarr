@@ -87,8 +87,13 @@ and becomes eligible again after its delay. Text fallback stays in the group.
 The worker checks the selected track between passes and checks saved media
 fingerprints before using the results. After a restart it rebuilds groups from
 the saved jobs, checks for completed output and reuses valid cached audio.
-The group has no separate job or progress events. Follow each episode in
-**Queue → Active jobs**.
+Follow each episode in **Queue → Active jobs**. With [managed standby](inference-server.md#speech-groups)
+the worker asks the companion to release Qwen before translation. Watch
+recovery on its dashboard and check Queue history for the result. If release
+cannot be confirmed the worker retries at the backend check interval. After
+150 seconds from the first attempt, or if the connection address changes
+after failure, it reports the uncertainty and resumes on the next check.
+Confirm that the old service recovered before using its GPU for other work.
 
 ### When settings changes take effect
 

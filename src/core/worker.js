@@ -320,7 +320,16 @@ class Worker {
         if (this.speechGroup && (!speech || !this.speechGroup.members.has(job)
             || this.settings.getAudioConnection().url !== this.speechGroup.url)) {
           const group = this.speechGroup;
-          if (group.release) {
+          // A lost response must not pin the entire queue to a retired service.
+          // Allow for both the polling lease (90s) and idle expiry (60s).
+          const changed = this.settings.getAudioConnection().url !== group.url;
+          if (group.failed && (changed || Date.now() >= group.deadline)) {
+            this.queue.emitQueueEvent(group.owner, 'speakers-restore-unconfirmed', {
+              summary: 'Resuming the queue without confirmation from the previous audio service',
+              ok: false, error: 'Check GPU memory and PolyStrata recovery on the previous audio service.',
+            });
+          } else if (group.release) {
+            group.deadline ??= Date.now() + 150000;
             try {
               await group.release();
               this.queue.emitQueueEvent(group.owner, 'speakers-restored', {
@@ -332,6 +341,7 @@ class Worker {
                 error: 'Unable to confirm speech model release. Check Inference Server and PolyStrata.',
               });
               group.failed = true;
+              if (changed || Date.now() >= group.deadline) continue;
               this.scheduleRetry();
               return;
             }

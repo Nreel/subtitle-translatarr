@@ -76,6 +76,26 @@ test('managed group releases the GPU before the first translation', async t => {
   assert.equal(await drain(), 'vA vB sA sB restore tA tB');
 });
 
+for (const recovery of ['retry', 'changed', 'expired']) {
+  test('lost speech release response: ' + recovery, async t => {
+    const { worker, add, drain, log } = setup(t);
+    const owner = add('A');
+    let url = 'original';
+    worker.settings.getAudioConnection = () => ({ url });
+    const group = worker.speechGroup = { owner, url, members: new Set(), release: async () => {
+      log.push('release');
+      if (!group.failed) throw new Error('Disconnected');
+    } };
+    await worker.pump();
+    assert.deepEqual(log, ['release']);
+    assert.ok(worker.retryTimer);
+    if (recovery === 'changed') url = 'replacement';
+    if (recovery === 'expired') group.deadline = Date.now() - 1;
+    assert.equal(await drain(), recovery === 'retry' ? 'release release vA sA tA' : 'release vA sA tA');
+    assert.equal(worker.speechGroup, null);
+  });
+}
+
 test('bounded membership ignores arrivals, preserves FIFO and honors context blockers', async t => {
   const { add, drain, worker, queue } = setup(t);
   for (const id of 'ABCDE') add(id);

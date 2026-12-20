@@ -43,7 +43,7 @@ test('Japanese transcription validates results and caches only complete matching
       id = req.headers['x-task-id'];
       return reply({ id });
     }
-    if (req.method === 'DELETE' && req.url === '/v1/groups/batch') return reply({ released: true });
+    if (req.method === 'DELETE' && req.url === '/v1/groups/batch') return reply({ released: mode !== 'unconfirmed' });
     if (req.method === 'DELETE') { deletes++; return reply({}); }
     const result = { id, operation:'transcribe', state:'finished' };
     if (mode === 'abort') return reply({ ...result, state:'running' });
@@ -81,6 +81,17 @@ test('Japanese transcription validates results and caches only complete matching
   await transcribe(alternate);
   assert.deepEqual(await group.release(), { released: true });
   await assert.rejects(transcribe(options), /changed/);
+  mode = 'unconfirmed';
+  await assert.rejects(group.release(), /unconfirmed/);
+  mode = 'alternate';
+  const offline = { ...alternate, cache: new AudioCache(cache.dir), group: {} };
+  await new Promise(resolve => server.close(resolve));
+  assert.deepEqual(await transcribe(offline), rows);
+  assert.equal(offline.group.release, undefined);
+  for (const change of [{ model:'other' }, { revision:'v3' }, { vocabulary:[] }, { windows:[[1,900]] }]) {
+    await assert.rejects(transcribe({ ...offline, ...change }), /fetch failed/);
+  }
+  await new Promise(resolve => server.listen(Number(new URL(options.url).port), '127.0.0.1', resolve));
   await cache.clear(video);
   mode = 'changed';
   await assert.rejects(transcribe(options), /Media changed/);

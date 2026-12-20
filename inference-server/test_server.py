@@ -211,8 +211,43 @@ class Contract(unittest.TestCase):
             jobs.group = "expired"
             jobs.last_speech -= 61
             jobs.prune()
-            self.assertFalse(jobs.group)
-            self.assertEqual(jobs.standby.release.call_count, 2)
+            self.assertEqual(jobs.active.state, "restoring")
+        for _ in range(200):
+            if not jobs.active:
+                break
+            time.sleep(.01)
+        self.assertFalse(jobs.group)
+        self.assertEqual(jobs.standby.release.call_count, 2)
+
+    def test_restore_progress_busy_and_retry(self):
+        from unittest.mock import Mock
+        jobs = self.server.jobs
+        jobs.group = "batch"
+        jobs.last_speech = time.monotonic()
+        jobs.standby = Mock(state="Ready")
+        def fail():
+            self.engine.start.set()
+            self.engine.resume.wait(3)
+            raise TimeoutError()
+        jobs.standby.release.side_effect = fail
+        with self.server.jobs.lock:
+            self.assertIsNone(jobs.active)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(1) as executor:
+            pending = executor.submit(self.call, "/v1/groups/batch", "DELETE", status=503)
+            self.assertTrue(self.engine.start.wait(1))
+            try:
+                self.assertEqual(jobs.active.state, "restoring")
+                self.call("/v1/tasks", "POST", b"input", TASK, 409)
+                self.call("/v1/groups/batch", "DELETE", status=409)
+            finally:
+                self.engine.resume.set()
+            pending.result()
+        self.assertEqual(jobs.group, "batch")
+        self.assertIsNone(jobs.active)
+        jobs.standby.release.side_effect = None
+        self.call("/v1/groups/batch", "DELETE")
+        self.assertFalse(jobs.group)
 
     def test_idle_speech_release(self):
         from unittest.mock import Mock

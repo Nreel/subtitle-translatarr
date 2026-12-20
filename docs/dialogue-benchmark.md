@@ -164,15 +164,13 @@ passed five feature checks on S03E12. History kept the same term across
 three occurrences. A reply about rarely needing it still sounded unnatural.
 On the original scenes each passed 15 of 16 checks. The superior's reply
 remained formal, even after the targeted retry. These checks do not measure
-overall fluency, courtship subtext or full-episode accuracy. Focused mapping
-is experimental and cannot be enabled in the deployed app by changing
-translation settings alone.
+overall fluency, courtship subtext or full-episode accuracy. Later builds automatically use focused mapping for fully labelled batches with address rules and retry malformed batches in smaller parts.
 
 ### Pipeline finding and priorities
 
 The Ubuntu job logged `speakers-fallback` with `No usable speaker map returned`.
 The observed error does not identify why the reply was unusable. In the
-current code, `mapSpeakers` accumulates results across batches locally and
+benchmarked revision, `mapSpeakers` accumulates results across batches locally and
 returns only after the last one succeeds. A parsing exception can therefore
 discard every successful batch. The worker falls back to existing labels and
 voice matches, which supply no listeners. The directed rule and address check

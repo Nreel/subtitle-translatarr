@@ -72,34 +72,60 @@ class Tasks:
             if self.active:
                 raise Problem(409, "busy")
             if not self.group:
+                if self.standby and self.standby.state == "Recovery needed":
+                    raise Problem(503, "restore_pending")
                 return
             if self.group != owner:
                 raise Problem(409, "another_group")
-            try:
+            task = self.begin_restore()
+        self.restore(task)
+
+    def begin_restore(self):
+        # Reserve the slot while still under lock, then release it for HTTP polling.
+        task = Task("", "GPU recovery", True, operation="restore", state="restoring")
+        self.active = task
+        self.update(task, "Releasing speech model and restoring PolyStrata")
+        return task
+
+    def restore(self, task):
+        failed = False
+        try:
+            if self.speech:
                 self.speech.unload()
-                self.engine.release()
-                self.standby.release()
-                self.group = ""
-                log.info("Released speech group")
-            except Exception:
+            self.engine.release()
+            self.standby.release()
+        except Exception:
+            failed = True
+        with self.lock:
+            self.active = None
+            if failed:
                 self.standby.state = "Recovery needed"
                 self.release_retry = time.monotonic() + 30
-                raise Problem(503, "restore_pending") from None
+                task.state, task.error = "failed", "restore_pending"
+                self.update(task, "PolyStrata recovery pending")
+                raise Problem(503, "restore_pending")
+            self.group = ""
+            self.release_retry = 0
+            task.state = "finished"
+            self.update(task, "Speech model released")
+
+    def restore_idle(self, task):
+        try:
+            self.restore(task)
+        except Problem:
+            log.error("PolyStrata recovery pending")
 
     def prune(self):
-        if (self.standby and not self.active and not self.group and self.standby.state == "Recovery needed"
-                and time.monotonic() >= self.release_retry):
-            self.release_retry = time.monotonic() + 60
+        now = time.monotonic()
+        if (self.standby and not self.active and now >= self.release_retry
+                and (now >= self.last_speech + 60 if self.group else self.standby.state == "Recovery needed")):
+            task = self.begin_restore()
             try:
-                self.standby.release()
-                log.info("Recovered PolyStrata after interrupted speech task")
-            except Exception:
-                log.error("PolyStrata recovery still pending")
-        if self.group and not self.active and time.monotonic() >= max(self.last_speech + 60, self.release_retry):
-            try:
-                self.release_group(self.group)
-            except Problem:
-                log.error("Speech group recovery pending")
+                threading.Thread(target=self.restore_idle, args=(task,)).start()
+            except RuntimeError:
+                self.active = None
+                self.release_retry = now + 30
+                log.error("Could not start recovery worker")
         if (not self.group and not self.active and self.speech and self.speech.model is not None
                 and time.monotonic() - self.last_speech >= 60):
             self.speech.unload()
