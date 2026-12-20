@@ -1,6 +1,6 @@
 {
   "name": "subtitle-translator",
-  "version": "2.14.1",
+  "version": "2.15.0",
   "description": "Webhook-driven subtitle translator for Sonarr/Radarr with an OpenAI-compatible backend priority queue",
   "author": "Subtitle Translator",
   "repository": {

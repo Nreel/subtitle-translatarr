@@ -2,6 +2,24 @@
 
 Versions follow semver.
 
+## 2.15.0
+
+- Share one GPU across voice analysis, speech recognition and translation.
+  Choose Automatic, Memory saving, Performance or External in Inference Server.
+  Existing setups keep Performance mode. Local PolyStrata control is opt-in.
+- Support multilingual speech, optional matching audio and subtitle languages,
+  and multilingual Whisper Tiny as an alternative to Qwen3-ASR.
+- Inspect episode audio results and preview the first translation request.
+  Choose whether to reuse or refresh analysis when retranslating.
+- Show clearer live stages and a unified searchable event history.
+- Give the translator surrounding dialogue and retry misplaced content.
+- Handle subtitle windows past the end of audio and invalidate stale analysis
+  when the media file is replaced.
+
+Back up your data, wait for idle services and refresh browser tabs after
+upgrading. Download `inference-server.zip` for the companion update.
+Keep your model folders, configuration and credentials.
+
 ## 2.14.1
 
 The v2.14.0 tag did not publish. This release includes its changes and

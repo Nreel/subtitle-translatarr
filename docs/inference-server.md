@@ -11,7 +11,7 @@ Subtitle timings are required.
 
 ## Standalone package
 
-Download `inference-server.zip` from the [v2.14.1 release](https://github.com/Nreel/subtitle-translatarr/releases/tag/v2.14.1)
+Download `inference-server.zip` from the [v2.15.0 release](https://github.com/Nreel/subtitle-translatarr/releases/tag/v2.15.0)
 or run `python inference-server/package_server.py` from the repository root
 with Python 3.12+. Extract the ZIP (local builds use `dist/inference-server.zip`) to a new private
 directory and follow the included [installation and rollback guide](../inference-server/README.md).

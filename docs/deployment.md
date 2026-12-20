@@ -6,7 +6,12 @@ Its dependencies and weights stay out of the subtitle image. Upgrade one
 service at a time while idle. Verify the audio connection before enabling
 speech and disable that option before reverting to a legacy service.
 
-## Upgrading to 2.14.1
+## Upgrading to 2.15.0
+
+Upgrade the companion for multilingual recognition and shared GPU support.
+Existing configurations retain Performance mode. Select **Settings → Model
+memory → Memory saving** in Inference Server to load one model at a time
+when using explicit local PolyStrata control. See [setup](model-setup.md).
 
 Back up the data directory and wait for an idle queue before restarting.
 Refresh open tabs after the upgrade. Text translation and existing voice
@@ -35,8 +40,8 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.14.1   (from tag v2.14.1)
-ghcr.io/nreel/subtitle-translatarr:2.14
+ghcr.io/nreel/subtitle-translatarr:2.15.0   (from tag v2.15.0)
+ghcr.io/nreel/subtitle-translatarr:2.15
 ghcr.io/nreel/subtitle-translatarr:2
 ```
 
@@ -73,7 +78,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.14.1 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.15.0 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
@@ -149,7 +154,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.13.0` → `2.14.1`), then
+- Compose: change the image tag (e.g. `2.14.1` → `2.15.0`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`
@@ -163,8 +168,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 1. **test** job: Node 24 + ffmpeg, runs `node --test`.
 2. **publish** job: Buildx builds `linux/amd64` + `linux/arm64`, pushes tags from
    `docker/metadata-action` (`version`, `major.minor`, `major`, `latest`) to
-   `ghcr.io/nreel/subtitle-translatarr`, then creates a GitHub release with generated notes
-   if one does not exist.
+   `ghcr.io/nreel/subtitle-translatarr`, then creates a GitHub release with changelog notes
+   and the tested standalone Inference Server ZIP if one does not exist.
 
 Release steps:
 
