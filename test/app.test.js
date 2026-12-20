@@ -4969,7 +4969,11 @@ test('Japanese speech retries independently, preserves English ASS cues and can 
     const request = mock.requests.find(r => r.lastUser.includes('ここで待って'));
     assert.match(request.system, /primary source/);
     const lines = JSON.parse(request.lastUser).lines;
-    assert.deepEqual(lines.filter(r => r.japanese).map(r => r.cuePart), ['1/2', '2/2']);
+    assert.ok(lines.every(r => !r.japanese && !r.speechCue));
+    const [cue] = JSON.parse(request.lastUser).cues;
+    assert.equal(cue.japanese, 'ここで待って');
+    assert.deepEqual(cue.lines, [cue.lines[0], cue.lines[0] + 1]);
+    assert.equal(request.lastUser.split(cue.japanese).length, 2);
     const ass = fs.readFileSync(job.outputPath, 'utf8');
     assert.match(ass, /0:00:06\.00,0:00:08\.00,Default,.*\\N/);
     assert.doesNotMatch(ass, /ここで待って/);

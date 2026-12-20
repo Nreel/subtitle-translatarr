@@ -8,25 +8,36 @@ function byteLength(text) {
  * Split translation units into request-sized batches, keeping input order.
  * A single unit longer than the cap still gets its own batch.
  */
-function chunkUnits(units, maxBytes = 96_000, maxLines = Infinity) {
+function chunkUnits(units, maxBytes = 96_000, maxLines = Infinity, groupKey = null) {
   const batches = [];
   let current = [];
   let bytes = 0;
 
-  for (const unit of units) {
-    const size = byteLength(JSON.stringify(unit.text)) + 1; // JSON quoting/escaping plus separator
-    if (current.length > 0 && (bytes + size > maxBytes || current.length >= maxLines)) {
+  const cost = unit => byteLength(JSON.stringify(unit.text)) + 1;
+  const append = (start, end, size) => {
+    const count = end - start;
+    if (current.length && (bytes + size > maxBytes || current.length + count > maxLines)) {
       batches.push(current);
       current = [];
       bytes = 0;
     }
-    current.push(unit);
+    for (let i = start; i < end; i++) current.push(units[i]);
     bytes += size;
-    if (bytes >= maxBytes || current.length >= maxLines) {
-      batches.push(current);
-      current = [];
-      bytes = 0;
+  };
+  for (let i = 0; i < units.length;) {
+    const key = groupKey?.(units[i]);
+    let end = i + 1;
+    let size = cost(units[i]);
+    if (key != null) {
+      while (end < units.length && groupKey(units[end]) === key) size += cost(units[end++]);
     }
+    // Keep the hard caps even if a whole cue cannot fit an empty request.
+    if (end - i > 1 && (size > maxBytes || end - i > maxLines)) {
+      for (let j = i; j < end; j++) append(j, j + 1, cost(units[j]));
+    } else {
+      append(i, end, size);
+    }
+    i = end;
   }
   if (current.length > 0) batches.push(current);
   return batches;

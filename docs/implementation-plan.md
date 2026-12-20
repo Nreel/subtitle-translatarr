@@ -1,6 +1,48 @@
 # Audio translation implementation and handoff
 
-## Resume here — recovery validation after 4f4519f
+## Resume here — wrapped subtitle validation
+
+Work without subagents. The last pushed checkpoint was 4f4519f. Recovery
+work is in local commit 4d395a2. This trial used a private Ubuntu process
+with the working Node modules and the installed Windows companion. No
+deployment, settings change, push, release or library replacement.
+
+* An isolated Worker.pump queue used copies of the two full Japanese audio
+  and English ASS tracks, without the video. Synthetic track IDs were invalid
+  after preflight rescanned the copies, so that attempt tested only audio.
+  The second run used actual scanner IDs. Both completed voice analysis
+  by 40 seconds and speech by 249 seconds, with one group release returning
+  HTTP 200 at 260 seconds. Gemma was back before the first speaker pass.
+  Both translations finished in 440 seconds total. S03E11 yielded 252 cues
+  with one unresolved agreement warning (line 113, Rikuson). Temporary
+  files removed. The live worker ran before final batching cleanup and
+  monitoring refinements. The final code was tested on the focused scene.
+* Live crash recovery passed separately. An isolated controller reserved
+  the real Gemma profile and exited abruptly with its restore marker intact.
+  A fresh manager with the updated task scheduler and a dummy audio engine
+  restored the profile in 11.5 seconds and cleared the marker. The installed
+  companion was never interrupted. This did not simulate a PC power loss.
+* Wrapped speech now travels once per complete cue. Partial retries use
+  subtitle evidence alone. See [request shape](translation-pipeline.md#speaker-and-listener-hints).
+  Verified 556 Node tests and 20 companion tests. Ran Compose validation
+  for CPU, GPU and GPU plus ASR and the isolated Linux console smoke from
+  the rebuilt ZIP. Ubuntu lacks an NVIDIA runtime. Docker Desktop was offline.
+* S03E12 retained all 271 cues and 370 units. The three specific repetition
+  errors from the earlier run did not recur. Remaining issues include an
+  unnecessary adverb in the first question, inconsistent rendering of the
+  repeated ambiguous term, and a Russian name case error. The reference
+  uses a courtship interpretation. Avoid treating the reference as ground truth.
+  See [the controlled comparison](scene-evaluation.md#wrapped-dialogue-follow-up).
+  Next, evaluate sense consistency and redundant phrasing across more scenes.
+  Check the S03E11 warning before making any automatic corrections. The
+  installed Windows service was started with Start GPU.cmd and left running.
+  At final check Gemma was loaded and idle. No live retranslation was queued.
+* Separate finding outside wrapped dialogue: one single-line animated Title
+  cue around 6.4 s changes from transparent to visible mid-line. The existing
+  ASS serializer intentionally drops inline styles, including that visibility
+  change. Investigate layered title rendering separately before changing it.
+
+## Recovery validation after 4f4519f
 
 The previous checkpoint was pushed on main without a release. Work without
 subagents. This follow-up is local. The installed services still use 4f4519f.
@@ -12,16 +54,14 @@ subagents. This follow-up is local. The installed services still use 4f4519f.
 * 552 Node and 20 Python tests passed. Tested failed release, changed URL,
   retry and expiry, offline model/revision/window/hint identity, concurrent
   recovery and abrupt subprocess exit with a simulated PolyStrata API.
-  Live hard crash and Linux NVIDIA execution remain unverified.
+  See the later controller crash trial above. Linux NVIDIA execution remains unverified.
 * Reconciled setup, configuration, queue, benchmark and API docs. Rebuilt
   the ZIP, compared all 19 entries to source and checked local Markdown links.
-  No installed files replaced. Continue with the real two-episode trial
-  and wrapped cue investigation below.
+  No installed files replaced. See the newer live trial above.
 
 ## Previous checkpoint — post-benchmark, phases 9–13
 
-Stopped at the operator's usage limit. This section supersedes older plans
-below. Local work based on e783e97. No push or release. Work without subagents.
+Stopped at the operator's usage limit. This historical section describes the original open work. Local work based on e783e97. No push or release. Work without subagents.
 Read [model setup](model-setup.md), [companion README](../inference-server/README.md),
 [benchmark](dialogue-benchmark.md) and [scene evaluation](scene-evaluation.md).
 

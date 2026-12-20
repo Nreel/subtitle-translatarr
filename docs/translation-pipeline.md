@@ -570,7 +570,10 @@ ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra
 With speaker identification enabled, the model reviews 24 lines at a time plus up to three
 neighboring lines on each side. It can only assign saved cast IDs. Missing evidence, duplicate
 line assignments and conflicts with recognized labels are discarded. Dialogue alone may
-leave identities unknown or yield mistakes. Text identification alone uses no audio.
+leave identities unknown or yield mistakes. With saved address rules and known
+speakers throughout the batch, the model focuses on identifying listeners.
+A malformed batch gets one retry in smaller parts. The worker retains successful
+batches and reports any remaining gaps. Text identification alone uses no audio.
 [Optional audio analysis](audio-analysis.md) adds a per-episode `voice` hint.
 The worker checks [saved voice timings](audio-analysis.md#saved-voice-timings)
 before extraction and realigns hits to the current cues without uploading audio.
@@ -581,14 +584,29 @@ With either audio option enabled, the worker [prepares up to four episodes](queu
 in sequence before translation. Subtitle batches and dialogue history stay local to each file.
 
 With [Japanese speech](audio-analysis.md#japanese-speech-for-translation)
-enabled, eligible lines carry `japanese` in addition to the original `text`.
-A multi-line cue shares one transcript and uses `cuePart` such as `1/2`.
-The prompt asks for the meaning from speech and uses subtitles for boundaries,
-ambiguity and unreliable recognition. Speech follows the original line through
-request splits and correction retries. It is source material even in no-context
-mode, which still excludes cast and relationship hints. Translation history
-uses the printed subtitle and translation. The speech step does not change
-subtitle language detection or serialization.
+enabled, single-line cues carry `japanese` next to `text`. A wrapped cue
+gets a single transcript in `cues` with the request-local line numbers it
+covers. For example, this request still expects two numbered translations.
+
+~~~json
+{
+  "cues": [{"lines": [1, 2], "japanese": "もう行かないと。"}],
+  "history": [],
+  "lines": [{"n": 1, "text": "We have to"}, {"n": 2, "text": "go now."}]
+}
+~~~
+
+The model reads the cue as one utterance and distributes its meaning once
+across the numbered lines. Each line keeps its own cast and address hints.
+The subtitle text helps with line boundaries, ambiguity and unreliable recognition.
+The batcher keeps these lines together when they fit. Context overflow and
+malformed replies split at cue boundaries where possible. If a cue cannot fit
+in one request, or a correction retries just one part, the individual parts
+use subtitle text alone. Mixed voices also use subtitles. The plain-text
+fallback carries the same shared cues alongside its hints. Translation history
+omits transcripts. No-context mode retains source speech but excludes cast
+and relationship hints. Subtitle language detection, timing and ASS formatting
+are unchanged.
 
 In context modes system and window the translation request may include a `speakers`
 dictionary and optional `speaker`, `to` and unverified `label` on lines. History carries

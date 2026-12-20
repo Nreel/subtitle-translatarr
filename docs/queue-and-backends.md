@@ -490,7 +490,8 @@ Local subtitle preparation can run before the backend or season context is ready
 The model pass waits for context and a healthy backend. The same job then returns to the
 queue for translation. Completed mappings are stored on the active job, keyed by track,
 dialogue and character profiles. A changed input invalidates the map. An interrupted
-mapping restarts, and an unusable reply falls back to explicit labels. Queue events
+mapping restarts. A malformed batch gets one split retry. Remaining gaps
+fall back to available labels and voice matches while good batches survive. Queue events
 prefixed `speakers-` report milestones and errors with the job ID. The active job
 shows the live **Checking dialogue** counter. History shows the start and result
 of this pass and hides older successful per-batch counters. Cancellation and

@@ -90,8 +90,8 @@ hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd
 ~~~
 
 Omit -AsrModel to disable. For experimental Docker builds add
-`--build-arg WITH_ASR=1`, mount the weights read-only at /qwen and
-append `--asr-model /qwen` to the image command. This path needs Linux testing.
+`--build-arg WITH_ASR=1`, mount the weights read-only at /speech and
+append `--asr-model /speech` to the image command. This path needs Linux testing.
 
 Community-1 must be ready. Qwen loads on demand. On CUDA it requires at least
 6 GiB free before loading, a conservative check for the tested setup.

@@ -1,14 +1,14 @@
 # Scene review and audio-only subtitles
 
-**Decision for Phase 7** — Keep existing subtitle timings and speaker labels.
+**Decision for Phase 7** вЂ” Keep existing subtitle timings and speaker labels.
 Leave Japanese speech optional. Neither automatic scene rewrites nor audio-only
 subtitle generation passed this trial. The most useful next experiment is to
 check uncertain listeners before translation.
 
 ## What was tested
 
-Local revision 9f93bd8, The Apothecary Diaries S03E12, 12:00–13:05.
-The focus was the exchange at 12:06–13:00. The 15 English ASS cues in that
+Local revision 9f93bd8, The Apothecary Diaries S03E12, 12:00вЂ“13:05.
+The focus was the exchange at 12:06вЂ“13:00. The 15 English ASS cues in that
 exchange produce 21 translation units because some have hard line breaks.
 The audio-only run also includes dialogue at the edges of the clip.
 The Russian reference was used for comparison only. No reference translations
@@ -19,11 +19,11 @@ Used the [Windows GPU setup](audio-analysis.md), Community-1, the
 and Gemma 4 26B-A4B QAT UD-Q4_K_XL on PolyStrata. Translation used the
 app's speaker mapping and translation pipeline, window context, eight lines,
 temperature zero and a two-character brief. Both characters are male.
-Jinshi addresses Basen with ты and Basen addresses Jinshi with вы.
+Jinshi addresses Basen with С‚С‹ and Basen addresses Jinshi with РІС‹.
 Qwen received three Japanese name hints. This was an isolated local trial
 with temporary files. No installed queue job or library sidecar was changed.
 
-## Experiment A — Review after translation
+## Experiment A вЂ” Review after translation
 
 1. Translate from English with ASS speakers and inferred listeners. Repeat
    with Japanese recognition in the existing subtitle windows.
@@ -55,8 +55,8 @@ In the grouped run the ASS label identified Jinshi on cue 14 (unit 19).
 The listener was absent. Without a confirmed pair, the app correctly skipped
 its one-to-one address check. A fresh speaker pass supplied Basen even at
 temperature zero. In a separate controlled pair of English runs, setting
-only that unit's listener to unknown produced вы and setting it to Basen
-produced ты. This isolates a real failure mode in this clip. It cannot
+only that unit's listener to unknown produced РІС‹ and setting it to Basen
+produced С‚С‹. This isolates a real failure mode in this clip. It cannot
 establish what happened in an older deployed job.
 
 Test a focused second listener check on ambiguous direct replies before
@@ -65,7 +65,7 @@ Keep unknown available for thoughts, quotations, groups and scene changes.
 Measure both recovered pairs and new false assignments across more scenes.
 Keep existing address validation and reject edits that change unrelated text.
 
-## Experiment B — Create cues from audio alone
+## Experiment B вЂ” Create cues from audio alone
 
 Decode the 65-second mono 16 kHz clip. Use anonymous voice intervals from
 Community-1 as Qwen windows with the existing 120 ms padding. Supply no ASS
@@ -91,3 +91,33 @@ word alignment separately from voice clustering. Check short replies,
 overlaps, readable durations, thought transitions, names and signs across
 multiple episodes. Audio alone cannot recover silent signs or ASS styling.
 This single scene gives no estimate of general accuracy or full-episode cost.
+
+## Wrapped dialogue follow-up
+
+The same S03E12 scene was run through the translation pipeline with one
+speaker and listener map held fixed. The 15 original cues produced 21 numbered
+lines. Used the saved season brief, cached Japanese recognition, Gemma with
+thinking off, temperature zero, eight lines per request and 12 history lines.
+The old request was taken from the installed 4f4519f build.
+
+| Input | Result on the selected exchange |
+| --- | --- |
+| English only | Clearer about discomfort around women. The ambiguous term became psychological games. |
+| English and Japanese repeated per line | Rendered the term as playing a double game. Repeated the idea of success using both a verb and an adverb. |
+| English and one Japanese transcript per wrapped cue | Avoided restarting the sentence across the wrap. Retained the redundant adverb and overstated discomfort as dislike. |
+
+All three returned 21 lines without pipeline warnings, kept masculine
+self-reference and used the intended forms of address in both directions.
+The earlier three conspicuous repetitions did not reliably reproduce with
+the old format either. This comparison verifies request structure and
+illustrates remaining issues. It cannot establish an accuracy improvement
+across episodes. Three alternate prompts and removing the independent-line
+instruction did not eliminate the redundant adverb. Replacing individual
+source texts with part labels made the model translate those labels. Keep
+the original text on every numbered line.
+
+A separate full two-episode queue trial retained all S03E12 dialogue lines
+and timings. The verb, causal connector and final comparison did not restart
+at the three reported wraps. The same ambiguous term changed sense across
+batches. Review continuity and ASR errors separately from line wrapping.
+See the [handoff](implementation-plan.md) for runtime and recovery checks.

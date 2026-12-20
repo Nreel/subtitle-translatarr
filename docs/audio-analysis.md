@@ -29,7 +29,10 @@ group. Leave enough GPU memory available for each step.
    required. The app may send the audio twice if both audio steps need fresh results.
 5. In **Queue → Active jobs** look for **JA** below a subtitle in the current
    or last completed batch. **Subtitles only** means no speech evidence for that
-   line. Overlaps, detected sign and song styles, mixed speakers, long cues
+   line. Two lines displayed together can share one spoken sentence.
+   The translator gets that sentence once. If the request limit forces a
+   split inside it, the translator uses the printed fragments alone.
+   Overlaps, detected sign and song styles, mixed speakers, long cues
    over 30 seconds and empty results use subtitle text. Unmarked signs, music,
    cuts and incorrect timing can still confuse recognition.
 6. By default a model failure falls back to subtitles. Choose **Wait and retry

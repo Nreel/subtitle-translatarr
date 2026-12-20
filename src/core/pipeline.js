@@ -32,7 +32,7 @@ const subtitle = require('./subtitle');
  * Scene gaps split batches only when continuity history needs a reset at scene
  * boundaries; otherwise lines pack continuously to avoid tiny per-scene requests.
  */
-function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds = null) {
+function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds = null, evidence = null) {
   const scenes = sceneGapSeconds == null
     ? [units.map((_, index) => index)]
     : groupIntoScenes(units, loadedSubtitle, sceneGapSeconds);
@@ -47,7 +47,8 @@ function buildBatches(units, loadedSubtitle, maxBytes, maxLines, sceneGapSeconds
       .filter((index) => Number.isInteger(index) && index >= 0 && index < units.length)
       .map((index) => ({ unit: units[index], index, text: units[index].text }));
     if (keyed.length === 0) continue;
-    for (const chunk of chunkUnits(keyed, maxBytes, maxLines)) {
+    const speechCue = ({ unit }) => evidence?.[unit.eventIndex] ? unit.eventIndex : null;
+    for (const chunk of chunkUnits(keyed, maxBytes, maxLines, evidence ? speechCue : null)) {
       batches.push({
         units: chunk.map((entry) => entry.unit),
         startIndex: chunk[0].index,
@@ -353,18 +354,29 @@ async function runTranslation(options) {
       batchBytes ?? 96_000,
       batchLines ?? Infinity,
       splitScenes ? (window.sceneGapSeconds ?? 3) : null,
+      evidence,
     );
     const totalChars = loaded.chars;
     let translatedChars = 0;
     const history = [];
     const contextDisabled = client.contextMode === 'none';
-    const lineHints = units.map(({ eventIndex, lineIndex }, index) => {
-      const hint = contextDisabled ? {} : hints[index];
-      const japanese = evidence?.[eventIndex];
-      if (!japanese) return hint;
-      const count = loaded.subtitle.events[eventIndex].lines.length;
-      return { ...hint, japanese, ...(count > 1 ? { cuePart: (lineIndex + 1) + '/' + count } : {}) };
-    });
+    const lineHints = contextDisabled ? units.map(() => ({})) : hints.slice();
+    if (evidence) {
+      for (const batch of batches) {
+        for (const [i, { eventIndex, lineIndex }] of batch.units.entries()) {
+          const japanese = evidence[eventIndex];
+          if (lineIndex || !japanese) continue;
+          // Partial cues and conflicting speakers have no reliable per-line audio.
+          const count = loaded.subtitle.events[eventIndex].lines.length;
+          if (batch.units[i + count - 1]?.eventIndex !== eventIndex) continue;
+          const start = batch.startIndex + i;
+          const parts = hints.slice(start, start + count);
+          if (['speaker', 'label', 'voice'].some(key => new Set(parts.map(h => h[key]).filter(Boolean)).size > 1)) continue;
+          const speech = count > 1 ? { japanese, speechCue: { count } } : { japanese };
+          for (let j = start; j < start + count; j++) lineHints[j] = { ...lineHints[j], ...speech };
+        }
+      }
+    }
     const historyWindow = Number.isFinite(historyLines) && historyLines > 0 ? Math.floor(historyLines) : 0;
     let historySceneIndex = null;
 
@@ -414,10 +426,12 @@ async function runTranslation(options) {
             signal: batchSignal ?? signal,
           };
 
+          const sentSpeech = [];
           const callClient = async (options, stage = 'translate', offset = 0) => {
-            const onBatchStart = (indices, attempt = 0) => {
-              const lines = indices.map((index) => {
-                const hint = options.hints?.[index];
+            const onBatchStart = (indices, attempt = 0, sentHints = null) => {
+              const lines = indices.map((index, position) => {
+                const hint = sentHints ? sentHints[position] : options.hints?.[index];
+                if (stage === 'translate' || stage === 'glossary') sentSpeech[index] = hint?.japanese;
                 return {
                   line: batch.startIndex + offset + index + 1,
                   source: options.texts[index],
@@ -565,7 +579,7 @@ async function runTranslation(options) {
             results: response.texts.map((target, index) => ({
               line: batch.startIndex + index + 1,
               source: sourceTexts[index],
-              ...(speech ? { japanese: request.hints?.[index]?.japanese || '' } : {}),
+              ...(speech ? { japanese: sentSpeech[index] || '' } : {}),
               target,
             })),
           });
