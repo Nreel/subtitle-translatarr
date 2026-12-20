@@ -1,5 +1,32 @@
 # Audio translation implementation and handoff
 
+## Resume here — continuous audio context pilot
+
+After the successful v2.14.1 release (9d09862, Ubuntu healthy), tested
+episode notes separately. Read [results](scene-evaluation.md#continuous-audio-context)
+and [replay](dialogue-benchmark.md#full-audio-as-episode-context) before
+continuing. Only benchmark helpers, tests and notes changed. 584 Node tests
+passed. The queue was empty afterwards and the original model loaded and idle.
+No production defaults, profiles, saved subtitles or installed services changed.
+Keep this work local pending a separate request.
+
+* Full-track ASR worked twice. Raw episode summaries invented details.
+  Repeating local evidence and including labelled dialogue helped one
+  distinction, also recoverable with existing cue transcripts. Replaying
+  a saved note tests translation variance, not summary reliability.
+* Next quality experiment should isolate labelled dialogue alone, local
+  audio evidence and episode-wide evidence with the same scene input.
+  Regenerate notes independently, include unseen scenes, score omissions
+  and wrong subjects even if IDs match. Avoid inferred notes in mapping
+  until they beat the existing listener check. Retain the earlier explicit
+  agreement test before considering training.
+* User deferred a separate transcript-first translation mode. Currently
+  eligible cues prioritize speech but subtitle timing, segmentation and
+  fallback still govern output. Later investigate independent utterance
+  boundaries, overlap deduplication, turn alignment, optional supporting
+  subtitles, and safe timing reconstruction. Do not treat overlapping ASR
+  intervals as dialogue cues. No transcript-first mode was implemented.
+
 ## Release checkpoint v2.14.1
 
 The v2.14.0 tag failed Linux CI before publication. FFmpeg shifted the

@@ -337,3 +337,37 @@ Use zero history for isolated trials. Run automatic and checked mappings
 separately, twice, resetting between scenes. Keep output outside Git.
 Stop the temporary server and verify the initial service state afterwards.
 See [measurements and limitations](scene-evaluation.md#specialist-model-comparison).
+
+## Full audio as episode context
+
+Use [bench/episode.js](../bench/episode.js) only in an isolated benchmark.
+Keep transcripts, summaries, cast data and translations outside Git.
+
+1. Check the queue, inference service, model and retained job history. Verify
+   embedded streams directly. Ignore generated tracks and sidecars.
+2. Measure the decoded audio duration in whole milliseconds using the same
+   resampling and start offset as the audio uploader. Pass
+   `episodeWindows(durationMs)` to the existing transcription client. These
+   28-second intervals advance by 26 seconds, independent of subtitles.
+   Use the normal vocabulary hints. Check that the last interval ends at the
+   measured duration. Wait for model restoration before asking for notes.
+3. Call `generateNotes(client, rows, profile, scenes, signal)` once per
+   episode and evidence source. Rows have millisecond start/end times and
+   text. Scenes are pairs of start/end **seconds** in playback order.
+   Use a small set of scenes and verify the entire request fits the model.
+   Compare full audio with cached cue transcripts where available. Include
+   neither reference translations nor a translation from a previous arm.
+   The final optional argument defaults to repeating overlapping transcript
+   rows per scene. Use `{ focus: false }` for timestamps alone, or
+   `{ dialogue }` with an array per scene of source rows containing
+   `text` and optional `speaker` for the combined experiment.
+4. Freeze cast, cue IDs, voice evidence, speaker/listener map, address
+   rules, batch limits and per-cue speech. Run the translation pipeline
+   once unchanged, then append only the matching `notes[i]` to the existing
+   context on every translation request for that scene, including retries.
+   Repeat critical scenes with checked identities. Separately measure the
+   effect of providing the note as background in speaker mapping input.
+5. Check the underlying transcript, note accuracy, role direction, meaning,
+   agreement, omissions and address. Overlapping windows can repeat turns.
+   A window timestamp does not identify a speaker. Never save inferred
+   episode details into the season profile.

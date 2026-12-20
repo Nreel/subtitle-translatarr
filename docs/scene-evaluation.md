@@ -481,3 +481,56 @@ switching for isolated corrections. Disagreement would flag correct outputs
 as well as real problems. The native task generates text and supplies no
 calibrated verdict. No automatic replacement, voting, verification stage
 or production integration is recommended from these results.
+
+## Continuous audio context
+
+**Decision** Keep episode notes experimental. Full-track recognition worked.
+The pilot did not isolate a quality advantage over existing speech caches.
+
+On v2.14.1, checked the 200 retained jobs, 100 events and embedded stream
+origins. The first title had prior sidecar jobs and served as regression
+material only. The second had no matching retained translation. Used original
+embedded dialogue and Japanese audio, no app outputs or reference text.
+Transcribed two complete tracks with Qwen3-ASR-1.7B on the GPU, without
+subtitle boundaries. Each returned 55 nonempty intervals. A nonempty
+interval can contain a song or recognition noise. From audio extraction
+through model recovery the runs took approximately 212 and 189 seconds
+for 1,415 and 1,429 seconds of audio, excluding duration measurement.
+
+Translated four excerpts, not two complete episodes. The Apothecary Diaries
+S03E12 at 726–781 and 1016–1099 seconds used cached voice timings and
+per-cue speech. Fate/Zero S01E04 at 846–897 (first 12 events within the
+range, 11 units) and 397–459 used subtitles without cached speech or voices.
+The first scene per title was a regression, the second an additional probe.
+Compared within each scene. Gemma 4 26B, system mode, temperature zero,
+eight lines, reasoning off. Kept automatic maps fixed except in separate
+remapping tests. Also tested checked identities in both regression clips.
+Across 39 scene translations including repeats, 792 of 792 numbered units
+returned without pipeline warnings. Only 75 distinct units were evaluated.
+
+* A loose JSON request merged both scenes. Strict structured output fixed
+  the shape. Asking for time ranges alone still placed unrelated events
+  in the wrong scene. Repeating overlapping speech next to each request
+  helped localize the topic but reversed whose strength was hard to control.
+  Overviews invented episode numbers and even named the wrong series.
+* Adding labelled source dialogue to full speech correctly attributed
+  Basen's difficulty. With one fixed note and automatic identities, all
+  three translations rendered discomfort instead of dislike. Three no-note
+  controls overstated it. Reversed replay order on the last pair.
+  Checked identities with that note still overstated it. Cached cue speech
+  plus labelled dialogue yielded the same improvement in one automatic
+  trial and the same failure with checked identities. The combined notes
+  cost about 2.5 and 3.2 seconds per title. These timings exclude ASR.
+* Jinshi's masculine self-reference and informal reply survived throughout.
+  In the flashback, one of the three combined runs expanded earlier wording
+  across an extra ID and lost an emphatic objection. The other two kept it.
+  The missing role in the season cast remained a problem.
+* With the original duel map, the targeted retry corrected the listener
+  agreement. Remapping with audio notes removed the listener and the error
+  survived. In the observer scene the combined note speculated beyond the
+  requested interval and translation changed the rendering of a class name.
+  Do not promote temporary notes to cast facts, glossary or address rules.
+
+See [replay](dialogue-benchmark.md#full-audio-as-episode-context). These are
+qualitative observations on selected scenes. A fixed note replay does not
+measure the likelihood of generating the right note on another episode.
