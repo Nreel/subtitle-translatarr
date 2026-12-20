@@ -1,6 +1,30 @@
 # Audio translation implementation and handoff
 
-## Resume here — surrounding dialogue implemented locally
+## Resume here — deployed on Ubuntu, publication paused
+
+The user stopped release preparation and requested a handoff. Do not push,
+tag, publish or redeploy without a fresh request. The latest published
+version is v2.14.1 (9d09862). No v2.14.2 tag was created. Version and
+changelog edits were reverted. Local main contains the episode benchmark
+(9538d10), scene and settings controls (7e6eddd), runtime changes (33a71d0)
+and these notes. The installed Windows companion and models are unchanged.
+
+* Ubuntu runs 33a71d0 from deploy.sh, still labelled 2.14.1. Backed up
+  data before restarting. Verified both changed runtime file hashes,
+  health, FFmpeg, FFprobe, 62 titles and an empty queue at deployment.
+  No episode was requeued. Recheck service and queue state before live work.
+* Latest local validation passed all 595 Node and 21 companion tests.
+  The rebuilt standalone ZIP passed integrity checks and matched the
+  previous package. No publication workflow was triggered.
+* Read the [live findings](scene-evaluation.md#surrounding-dialogue-implementation)
+  and [replay procedure](dialogue-benchmark.md#scene-evidence-controls).
+  Keep temperature 1 and eight lines for now. If continuing quality work,
+  start with the reversed final retort and inconsistent references below.
+  Compare against the deployed build on isolated clips, verify retained
+  history and embedded stream origins first, and keep private data out of Git.
+  Transcript-first translation and training remain deferred.
+
+## Previous checkpoint — surrounding dialogue implemented locally
 
 Starting from 7e6eddd, added [bounded source cues](translation-pipeline.md#surrounding-dialogue)
 and automatic retries for leaked fields and likely shifts. Read the
