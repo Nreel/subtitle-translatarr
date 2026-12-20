@@ -609,3 +609,34 @@ Total across the four experiments was 125 accepted scene runs and 2,023
 returned units including repetitions. Keep saved settings unchanged.
 Prefer testing direct, bounded neighbouring dialogue with stable cue IDs
 over adding a summary pass. Separate cue retention from fluency scoring.
+
+## Surrounding dialogue implementation
+
+Based on 7e6eddd. Rechecked the idle services, retained history and original
+embedded tracks. Used an isolated Ubuntu process with local modules and
+temporary output. Kept the saved model, temperature 1, eight-line cap and
+reasoning off. No existing sidecar was an input. Each scene ran twice per
+condition. The control disabled the extra block but shared retry logic.
+These are selected observations from short scenes, not an accuracy estimate.
+
+* Joining wrapped text into one string preserved a greeting but both trials
+  assigned the wrong gender to its addressee. Retained display lines as an
+  array per cue instead. Both grouped replays kept the greeting, compliment
+  and reply at the expected positions without this error. One used a retry.
+* In the court regression, both grouped trials preserved discomfort instead
+  of dislike, masculine self-reference and informal address. Both controls
+  overstated dislike. The flashback retained the objection, but one grouped
+  replay changed gender between adjacent references to the same friend.
+* The first duel retained the corrected listener agreement. First-strike
+  wording remained ambiguous and a later line still had a gender error.
+  In a new dance scene at 477–500 s, one grouped trial preserved the question
+  about motive where both controls asked about identity instead.
+* A new duel exchange at 1215–1260 s had no labels or wrapped cues. The
+  client correctly omitted the block and the comparison prompts matched.
+  The final retort reversed who strikes first. A separate forced-context
+  probe also reversed it twice. Avoid adding repeated text to every request.
+
+Early comparisons preceded additional rejection of out-of-range keys.
+The live probes used temporary clips, so episode boundaries and nearby
+material in an actual job may change the prompts. Test longer sequences
+before inferring aggregate quality or changing sampling.

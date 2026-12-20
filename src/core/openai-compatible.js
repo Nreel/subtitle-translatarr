@@ -350,12 +350,14 @@ function sharedSpeech(hints) {
   return { lines, cues };
 }
 
-function splitPoint(hints) {
+function splitPoint(hints, cues) {
   const middle = Math.ceil(hints.length / 2);
-  const cue = hints[middle]?.speechCue;
-  if (!cue || hints[middle - 1]?.speechCue !== cue) return middle;
-  const first = hints.findIndex(h => h?.speechCue === cue);
-  const end = first + cue.count;
+  const key = i => cues?.[i] ?? hints[i]?.speechCue;
+  const cue = key(middle);
+  if (cue == null || key(middle - 1) !== cue) return middle;
+  let first = middle, end = middle + 1;
+  while (first && key(first - 1) === cue) first--;
+  while (end < hints.length && key(end) === cue) end++;
   if (end < hints.length && (!first || end - middle < middle - first)) return end;
   return first || middle;
 }
@@ -435,7 +437,11 @@ function extractObjects(text) {
 function parseReply(raw, expected) {
   const text = String(raw ?? '');
   let best = new Map();
+  let numberedObject = false;
   for (const object of extractObjects(text)) {
+    const numbers = Object.keys(object).filter(k => /^\d+$/u.test(k));
+    if (numbers.length) numberedObject = true;
+    if (numbers.some(k => Number(k) < 1 || Number(k) > expected)) continue;
     const map = new Map();
     for (const [key, value] of Object.entries(object)) {
       const number = Number(key);
@@ -445,7 +451,7 @@ function parseReply(raw, expected) {
     }
     if (map.size >= best.size) best = map;
   }
-  if (best.size > 0) return best;
+  if (numberedObject || best.size > 0) return best;
   return parsePartial(text, expected).map;
 }
 
@@ -524,6 +530,36 @@ function detectPlaceholder(sources, translations) {
     if (/[\p{L}\p{N}]/u.test(sources[index] ?? '') && !/[\p{L}\p{N}]/u.test(translations[index] ?? '')) return index;
   }
   return -1;
+}
+
+// A complete set of keys can still hide an extra field inside a string,
+// or a sentence shifted from one timed cue into the next. Never realign by
+// guessing which words belong where. Ask again, then split at a cue boundary.
+function misplacedContent(lines, values, cues) {
+  const field = /\\?"\s*,\s*\\?"\d+\\?"\s*:\s*\\?"/u;
+  if (values.some((v, i) => field.test(v) && !field.test(lines[i]))) return true;
+  if (!cues) return false;
+  const questions = /[?？؟]/u;
+  const terminal = /[.!?。！？؟…]["'»”」』)]*\s*$/u;
+  let previous;
+  for (let i = 0; i < lines.length;) {
+    const start = i++;
+    while (i < lines.length && cues[i] === cues[start]) i++;
+    const source = lines.slice(start, i).join(' ');
+    const target = values.slice(start, i).join(' ');
+    const question = Number(questions.test(source)) - Number(questions.test(target));
+    if (previous && question && previous.question === -question) return true;
+    // Wrapped continuation consumes the next cue, leaving a comma where a
+    // complete sentence belongs. Require both the wrap and a second signal.
+    if (previous?.wrapped && terminal.test(source) && needsTranslation(source)) {
+      if (previous.unfinished && terminal.test(target) && target.length < source.length / 3) return true;
+      if (previous.comma && /[,，]$/u.test(target)) return true;
+    }
+    previous = { question, wrapped: i - start > 1,
+      unfinished: terminal.test(source) && !terminal.test(target),
+      comma: /[,，]$/u.test(source) && /[,，]$/u.test(target) };
+  }
+  return false;
 }
 
 /* ---------- context profile draft ---------- */
@@ -1510,9 +1546,10 @@ class OpenAICompatibleClient {
    * full batch often still manages a small one.
    *
    * @param {{texts:string[], targetLang:string, sourceLang?:string|null, context?:string|null,
+   *   dialogue?:string, cueIds?:number[],
    *   history?: Array<{source:string,target:string}>, sourceName?:string|null, targetName?:string, signal?:AbortSignal}} options
    */
-  async translate({ texts, onBatchStart, hints = [], cast = {}, targetLang, sourceLang, context, history, sourceName, targetName, signal }) {
+  async translate({ texts, onBatchStart, hints = [], cast = {}, targetLang, sourceLang, context, dialogue, cueIds, history, sourceName, targetName, signal }) {
     if (!this.baseUrl) throw new OpenAICompatibleError(`No ${this.label} server URL set`);
     if (!this.model) throw new OpenAICompatibleError(`No ${this.label} model selected`);
     const languageName = targetName ?? targetLang;
@@ -1530,6 +1567,7 @@ class OpenAICompatibleClient {
       if (indices.length === 0) return;
       if (signal?.aborted) throw new Error('cancelled');
       const lines = indices.map((index) => texts[index]);
+      const cues = cueIds?.length === texts.length ? indices.map(i => cueIds[i]) : null;
       const batchHints = indices.map((index) => {
         const hint = hints[index];
         // splitPoint only cuts through a cue when the cue itself is too large.
@@ -1549,12 +1587,21 @@ class OpenAICompatibleClient {
       // not fit the context window is split before anything is sent: llama.cpp
       // refuses the whole request rather than shortening it, and a refused
       // batch costs the full prefill again.
-      const prompt = OpenAICompatibleClient.promptTokens(this.buildMessages({
-        lines, hints: batchHints, cast, history: batchHistory, languageName, sourceName: name, context, format: this.replyFormat,
+      const available = brief => this.slotTokens() - REPLY_RESERVE - OpenAICompatibleClient.promptTokens(this.buildMessages({
+        lines, hints: batchHints, cast, history: batchHistory, languageName, sourceName: name, context: brief, format: this.replyFormat,
       }));
-      const room = this.slotTokens() - prompt - REPLY_RESERVE;
+      let brief = context, room;
+      if (dialogue && this.contextMode !== 'none' && indices.length > 1 && indices.length === texts.length) {
+        const expanded = [context, dialogue].filter(Boolean).join('\n');
+        const remaining = available(expanded);
+        if (remaining >= 2048) {
+          brief = expanded;
+          room = remaining;
+        }
+      }
+      room ??= available(brief);
       if (room < MIN_REPLY_TOKENS * 2 && indices.length > 1) {
-        const mid = splitPoint(batchHints);
+        const mid = splitPoint(batchHints, cues);
         await solve(indices.slice(0, mid));
         await solve(indices.slice(mid));
         return;
@@ -1578,7 +1625,7 @@ class OpenAICompatibleClient {
             history: batchHistory,
             languageName,
             sourceName: name,
-            context,
+            context: brief,
             maxTokens,
             temperature: batchHints.some((hint) => hint?.genderCorrection || hint?.addressCorrection) ? 0
               : warmer ? Math.min(1, (this.temperature ?? 0.2) + ECHO_RETRY_BUMP) : this.temperature,
@@ -1588,7 +1635,11 @@ class OpenAICompatibleClient {
           // The estimate can still undercount a long batch; halve it rather
           // than sending the same refused request again.
           if (error?.contextOverflow && indices.length > 1 && !signal?.aborted) {
-            const mid = splitPoint(batchHints);
+            if (brief !== context && !attempt) {
+              brief = context;
+              continue;
+            }
+            const mid = splitPoint(batchHints, cues);
             await solve(indices.slice(0, mid));
             await solve(indices.slice(mid));
             return;
@@ -1600,6 +1651,7 @@ class OpenAICompatibleClient {
         if (map.size !== lines.length) continue;
 
         const values = lines.map((_, position) => map.get(position));
+        if (misplacedContent(lines, values, cues)) continue;
         const echoed = detectEcho(lines, values);
         const shifted = detectShift(batchHistory ?? [], lines, values);
         const emptied = detectPlaceholder(lines, values);
@@ -1635,7 +1687,7 @@ class OpenAICompatibleClient {
         throw new OpenAICompatibleError(`${this.label} could not translate one line: "${preview}" (it kept echoing the source or answering without the JSON object)`);
       }
       if (missing.length === indices.length) {
-        const mid = splitPoint(batchHints);
+        const mid = splitPoint(batchHints, cues);
         await solve(indices.slice(0, mid));
         await solve(indices.slice(mid));
         return;

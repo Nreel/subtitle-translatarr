@@ -1,5 +1,21 @@
 # Audio translation implementation and handoff
 
+## Resume here — surrounding dialogue implemented locally
+
+Starting from 7e6eddd, added [bounded source cues](translation-pipeline.md#surrounding-dialogue)
+and automatic retries for leaked fields and likely shifts. Read the
+[live findings and limitations](scene-evaluation.md#surrounding-dialogue-implementation).
+No generated notes or new settings. Existing model and batch defaults remain.
+Seven new synthetic tests cover field leakage, scene limits, mixed voices,
+overflow, split boundaries and movement within versus between cues. All
+595 Node tests passed. Ubuntu queue and model idle after isolated trials.
+No deployment, push, saved settings or media changes.
+
+Next investigate subject/object reversal in short replies and inconsistent
+third-person references. Neither a full transcript nor correct speaker IDs
+guarantee those roles. Avoid broad rewrites. Keep transcript-first work
+deferred until requested. Prior handoffs below record benchmark controls.
+
 ## Resume here — scene and settings experiments
 
 After 9538d10, tested only. See [findings and exclusions](scene-evaluation.md#scene-evidence-and-temperature)

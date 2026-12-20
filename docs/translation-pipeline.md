@@ -357,6 +357,24 @@ Context / glossary.
 Neighbor source lines (profile `previousLines`/`followingLines`) are sent as context-only
 guidance per batch regardless of `window` history; they are not translated.
 
+### Surrounding dialogue
+
+When a batch or its neighbours contain speaker labels or wrapped dialogue,
+the translator can also see complete source cues grouped by their original
+display lines. Only the numbered lines in the request need translating.
+Conflicting labels, different voices or separate dash-prefixed turns leave
+the cue unlabelled. No generated summary or additional analysis call is needed.
+
+This optional block accompanies the brief in context-enabled modes. It uses
+up to six nearby lines on either side within the profile's neighbour limits,
+stops extending at scene gaps and marks gaps inside packed batches. It skips
+partial cues, requires at least two complete cues and applies only to original
+batches of 2–24 lines. Its separate limit is 1,800 characters or the profile's
+positive character limit if smaller. The client omits it when fewer than
+2,048 estimated reply tokens would remain, on smaller split requests and on
+individual corrections. On a first context overflow it retries without the
+block. Existing brief, glossary, history and output numbering still apply.
+
 ## 7. Batching
 
 `buildBatches()` + `OpenAICompatibleClient.batchLimits()` decide batches:
@@ -403,10 +421,14 @@ Translation protocol:
   server rejection (400/422) or 502 invalid structured output; accepted shape is remembered.
 - Input user message JSON has `{ history: [...], lines: [{ n, text }] }` plus optional [speaker and listener hints](#speaker-and-listener-hints).
 - Reply parsing handles JSON keys by number, wrapped/fenced JSON, numbered text fallbacks.
-- Guards reject incomplete replies (missing keys), echoed source text, shifted/merged rows
-  (duplicate target from a different source), and placeholder/emptied lines. Bad batches
-  retry once warmer (temperature bumped) then split in half recursively; single unreadable
-  line throws a readable error.
+- Guards reject missing or out-of-range numeric keys, numbered JSON fields
+  leaking into dialogue, echoes, duplicates from different sources and empty
+  placeholders. Checks across timed cues flag a question moving to a neighbour
+  or a wrapped clause apparently spilling into the next sentence. Punctuation
+  can move inside a single cue. These checks cannot detect every omission.
+  Bad batches retry once, with warmer sampling for echoes, then split near
+  the middle at cue boundaries when possible. A persistently unreadable
+  single line raises an error.
 - Before sending, prompt tokens are estimated; oversized prompts split or report
   `contextOverflow` without contacting the server. Request retries use backoff for
   retryable statuses (429/5xx) and abort cleanly on cancellation.
