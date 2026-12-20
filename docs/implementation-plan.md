@@ -1,6 +1,111 @@
 # Audio translation implementation and handoff
 
-## Resume here — tasks 5–9 complete locally, pause before 10
+## Resume here — plan task 9.5 before task 10
+
+**Next implementation target: task 9.5 only.** Tasks 5–9 are complete in
+8071a0f. This checkpoint adds planning notes only. No new memory modes exist
+yet. No installed model, profile, queue, deployment or release changes.
+Read the [model control design](inference-service.md#model-control), the
+[companion protocol](inference-server.md#speech-groups), [group scheduling](queue-and-backends.md#automatic-audio-groups),
+[model setup](model-setup.md) and validation notes below. Check status and
+recent commits. Work without subagents. Stop for compact before task 10.
+
+### Task 9.5 — GPU memory management for sequential inference
+
+Goal: let each model use a shared GPU in turn, including voice-only jobs.
+Keep the Node app independent of device size and profile details. A card
+must still fit each individual model plus runtime, workspace and display
+overhead. Do not promise compatibility from nominal VRAM alone. Smaller
+speech models, CPU audio and a separate translator remain useful options.
+
+**Verified starting point at 8071a0f**
+
+* `inference-server/server.py` builds Community-1 at startup. The launcher
+  currently requires CUDA and an ASR folder for PolyStrata control.
+  `engine.py` initializes the decoder together with the voice pipeline.
+  `Engine.release()` only clears unused allocator blocks. Live weights stay
+  on the device. The dashboard currently infers loaded status from no error.
+* `tasks.py` reserves the translator only for transcription. Voice grouping
+  can run with Gemma resident. `speech.py` loads on demand and both Qwen
+  sizes currently require 6 GiB free on CUDA. Whisper Tiny has a separate
+  adapter. Measure peaks before relaxing any threshold.
+* `src/core/worker.js` groups up to four episodes and runs voice work, then
+  ASR, then translation. This scheduling policy does not determine which
+  weights stay resident. `audio-speakers.js` uses legacy /diarize. Only ASR
+  supports group ownership today. A single uncached episode can also
+  benefit from holding standby across the two audio stages.
+
+**Proposed controls in Inference Server**
+
+| Mode | Intended behavior |
+| --- | --- |
+| Automatic | Proposed default for new managed setups. Use measured free memory, known stage peaks and a safety margin. Prefer sequential loading when uncertain. Explain the choice. |
+| Performance | Keep Community-1 resident. Preserve current managed standby for ASR. Avoid extra reloads when memory allows. |
+| Memory saving | Load voice and ASR weights only for their stages. With explicit local control, reserve Gemma before either stage and release audio weights before restoring it. |
+| External | Never control the translator. Allow companion-owned audio models to run sequentially on a dedicated device or CPU. |
+
+Preserve existing launch behavior on upgrade. Management requires explicit
+local profile configuration regardless of mode. Never infer permission from
+a reachable API. Show configured and effective mode, current model residency,
+available VRAM, reason for waiting and recovery status. Make mode changes
+idle-only, authenticated and persistent. Document Windows and Compose
+configuration, precedence, upgrade and rollback. Keep existing CPU and
+unmanaged installations working. No process killing or profile rewriting.
+
+**Implementation order**
+
+1. Separate decoding and readiness from model residency. Add idempotent
+   load/unload operations for Community-1 and ASR. Drop references, collect
+   unused memory and check actual free memory before the next load. Keep
+   probes lightweight. Distinguish ready to load, loaded, missing weights,
+   insufficient memory and recovery pending. Test these states with doubles.
+2. Implement explicit memory saving first. Extend the existing
+   `standby.py` ownership and recovery marker to voice work, including
+   voice-only startup without ASR. Check busy state, exact profile, server
+   identity and external wakeups. Never wake a translator already idle in
+   standby. Always release owned audio before restoring a previously loaded
+   translator. On restore failure retain the marker, show the problem and
+   retry safely. Preserve the existing timeout and shutdown paths.
+3. Coordinate the bounded group across both stages. Negotiate a new
+   capability before extending group ownership to voice requests. Existing
+   companions and legacy callers must continue to work. Keep credentials
+   private. Check caches before reserving anything. All hits mean zero
+   switches. For misses, reserve once, run required voice jobs, free voices,
+   run required recognition jobs, free ASR and confirm restoration before
+   any LLM work. Skip absent stages. End the group before other work even
+   if the next stage is cached, cancelled or pruned. Keep owner checks,
+   idempotent release, lost-response handling and idle expiry. Do not hold
+   standby while waiting indefinitely for another episode or service.
+4. Add Automatic and Performance decisions and dashboard controls. Recheck
+   free memory at stage boundaries. Do not assume one idle reading is a
+   reliable peak. Bound any retry after allocation failure. Preserve the
+   configured wait or text fallback policy and avoid repeated unload loops.
+   Report stage changes and elapsed time without flooding History.
+5. Update setup, API, queue, recovery, package and handoff docs. Commit
+   locally after tests. Keep task 10 separate.
+
+**Validation and decision criteria**
+
+* Test one and several episodes, voice only, speech only, both, all hit,
+  partial hit, fresh analysis, retries, priorities and mid-group removal.
+  Verify call order and switch counts. Simulate low VRAM, failed loads,
+  busy or externally awakened Gemma, mismatched identity, cancellation,
+  dropped connections, lost release response, restart and shutdown.
+  Confirm no unowned restoration and no early translation during recovery.
+* Run Node and companion suites, browser checks, ZIP integrity and Compose
+  validation. Before live testing check the queue and both services. Use
+  isolated synthetic inputs, cache, port and configuration. Preserve all
+  profiles, subtitles and credentials. Avoid interrupting other clients.
+  Verify actual GPU peaks and return to baseline across repeated cycles,
+  cold/warm times, standby count, cache hits and translation readiness.
+  Label mocked low-memory cases separately from physical hardware checks.
+* Keep the current Gemma profile unchanged. The larger old context has no
+  demonstrated speed benefit. Only on a separate request compare a smaller
+  reserve at fixed 32,768 context in an isolated profile after sequential
+  recovery works. Compare throughput, GPU expert count and peak memory
+  across the complete workflow. See the measurements below.
+
+## Previous checkpoint — tasks 5–9 complete locally
 
 Based on 37ecd6c. Read this handoff and the linked guides first. Inspect Git
 status and recent commits. No push, release, deployment, service replacement,
@@ -75,7 +180,7 @@ Keep media, credentials and operator language preferences out of Git.
   at fixed 32,768 with a slightly smaller reserve, measuring uncached voice
   peak, ASR recovery, experts, throughput and stability before any rollout.
 
-### Next session — task 10 only
+### Deferred until after task 9.5 and compact — task 10 only
 
 After compact, review the translation pipeline, settings combinations and
 Arr lifecycle for reliability. Cover monitor changes, manual jobs, replacements,
