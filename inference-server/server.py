@@ -114,6 +114,7 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         path, method, jobs = self.path, self.command, self.server.jobs
         assets = {"/": ("index.html", "text/html; charset=utf-8"),
+                  "/favicon.svg": ("favicon.svg", "image/svg+xml"),
                   "/ui.js": ("ui.js", "text/javascript"), "/ui.css": ("ui.css", "text/css")}
         if method == "GET" and path in assets:
             name, mime = assets[path]

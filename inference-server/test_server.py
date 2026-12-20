@@ -84,6 +84,10 @@ class Contract(unittest.TestCase):
             time.sleep(.01)
         self.fail("Task did not finish")
 
+    def test_public_tab_icon(self):
+        self.assertIn(b'rel="icon" href="/favicon.svg"', self.call("/", headers={}))
+        self.assertIn(b"<svg", self.call("/favicon.svg", headers={}))
+
     def test_legacy(self):
         self.assertEqual(self.call("/health", headers={**AUTH, "X-Audio-Probe":"1"}), b"ready")
         self.call("/health", headers={}, status=401)
