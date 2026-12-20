@@ -98,7 +98,7 @@ Open `http://localhost:5760`. The default login is `admin` / `admin` unless
 - **Speaker identification** — use embedded character labels, edit relationships
   in season profiles and optionally match speakers and listeners with a local model.
   See [speaker settings](configuration.md#speaker-identification) and
-  [Russian agreement checks](translation-pipeline.md#speaker-and-listener-hints).
+  [Language-specific agreement checks](translation-pipeline.md#speaker-and-listener-hints).
 - **Backend priority queue** — ordered OpenAI-compatible backends (local servers or hosted
   APIs). Offline backends leave jobs queued/waiting; the queue re-checks them on the
   configured interval.

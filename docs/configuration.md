@@ -27,7 +27,7 @@ credentials; use **Settings → Account** or reset the data directory.
 
 ### Language profile
 
-- **Target language** — output language code (`RU`, `EN`, `JA`, etc.). Required for
+- **Target language** — output language code. Required for
   translation/context generation.
 - **Source languages** — ordered priority list used to auto-select a source subtitle track
   per file. Lower entries are fallbacks; if a higher-priority language only has
@@ -90,7 +90,7 @@ credentials; use **Settings → Account** or reset the data directory.
   job: scans, queueing and context generation do not call the LLM for it.
 - **Identify speakers and listeners before translation** (`languageProfile.identifySpeakers`,
   default `false`) — see [speaker identification](#speaker-identification) for the
-  offline preparation, model pass and automatic Russian agreement check.
+  offline preparation, model pass and automatic agreement check where supported.
 - **Check existing target-language subtitles** (`languageProfile.verifyTargetSubtitles`,
   default `false`) — when enabled, a `verify` (language-check) job runs for scanned files
   that already have target-language subtitle tracks (sidecars and/or embedded tracks).
@@ -572,13 +572,12 @@ In Settings → Language profile, **Identify speakers and listeners before trans
 translation with a matching season cast and context enabled. The server can read subtitle
 labels while your model is offline. The model receives text and saved characters, no audio.
 Open a character under **Edit context** to correct gender, relationships or how they speak.
-Even with the extra pass off, a matching subtitle label can trigger Russian speaker and listener
-agreement checks when context is enabled. The app requests one correction at temperature
+Even with the extra pass off, a matching subtitle label can trigger speaker and listener
+agreement checks for supported targets when context is enabled. The app requests one correction at temperature
 zero for a flagged line and reports unresolved wording in Queue history.
 Use **Keep original wording** for glossary terms that should stay unchanged.
 
-Russian address preferences are configured by season in **Edit context → Russian
-forms of address**. Enable dialogue or audio identification and a context mode
-that supplies the cast. [Address rules and exceptions](translation-pipeline.md#russian-forms-of-address)
+Where supported, configure address preferences by season in **Edit context** under forms of address. Enable dialogue or audio identification and a context mode
+that supplies the cast. [Address rules and exceptions](translation-pipeline.md#forms-of-address)
 explain what is checked. Custom context prompts can return `addressRules` explicitly
-in JSON. The default Russian context prompt requests them automatically.
+in JSON. The default context prompt requests them automatically for supported targets.

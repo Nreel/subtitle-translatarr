@@ -1,17 +1,17 @@
 # Scene review and audio-only subtitles
 
-**Decision for Phase 7** вЂ” Keep existing subtitle timings and speaker labels.
+**Decision for Phase 7** — Keep existing subtitle timings and speaker labels.
 Leave Japanese speech optional. Neither automatic scene rewrites nor audio-only
 subtitle generation passed this trial. The most useful next experiment is to
 check uncertain listeners before translation.
 
 ## What was tested
 
-Local revision 9f93bd8, The Apothecary Diaries S03E12, 12:00вЂ“13:05.
-The focus was the exchange at 12:06вЂ“13:00. The 15 English ASS cues in that
+Local revision 9f93bd8, The Apothecary Diaries S03E12, 12:00–13:05.
+The focus was the exchange at 12:06–13:00. The 15 English ASS cues in that
 exchange produce 21 translation units because some have hard line breaks.
 The audio-only run also includes dialogue at the edges of the clip.
-The Russian reference was used for comparison only. No reference translations
+The independent reference was used for comparison only. No reference translations
 were sent to the models.
 
 Used the [Windows GPU setup](audio-analysis.md), Community-1, the
@@ -19,11 +19,11 @@ Used the [Windows GPU setup](audio-analysis.md), Community-1, the
 and Gemma 4 26B-A4B QAT UD-Q4_K_XL on PolyStrata. Translation used the
 app's speaker mapping and translation pipeline, window context, eight lines,
 temperature zero and a two-character brief. Both characters are male.
-Jinshi addresses Basen with С‚С‹ and Basen addresses Jinshi with РІС‹.
+Jinshi addresses Basen informally and Basen replies formally.
 Qwen received three Japanese name hints. This was an isolated local trial
 with temporary files. No installed queue job or library sidecar was changed.
 
-## Experiment A вЂ” Review after translation
+## Experiment A — Review after translation
 
 1. Translate from English with ASS speakers and inferred listeners. Repeat
    with Japanese recognition in the existing subtitle windows.
@@ -55,8 +55,8 @@ In the grouped run the ASS label identified Jinshi on cue 14 (unit 19).
 The listener was absent. Without a confirmed pair, the app correctly skipped
 its one-to-one address check. A fresh speaker pass supplied Basen even at
 temperature zero. In a separate controlled pair of English runs, setting
-only that unit's listener to unknown produced РІС‹ and setting it to Basen
-produced С‚С‹. This isolates a real failure mode in this clip. It cannot
+only that unit's listener to unknown produced formal address and setting it to Basen
+produced informal address. This isolates a real failure mode in this clip. It cannot
 establish what happened in an older deployed job.
 
 Test a focused second listener check on ambiguous direct replies before
@@ -65,11 +65,11 @@ Keep unknown available for thoughts, quotations, groups and scene changes.
 Measure both recovered pairs and new false assignments across more scenes.
 Keep existing address validation and reject edits that change unrelated text.
 
-## Experiment B вЂ” Create cues from audio alone
+## Experiment B — Create cues from audio alone
 
 Decode the 65-second mono 16 kHz clip. Use anonymous voice intervals from
 Community-1 as Qwen windows with the existing 120 ms padding. Supply no ASS
-boundaries, speaker names from the track, English text or Russian reference.
+boundaries, speaker names from the track, English text or reference translation.
 
 * Community-1 produced 27 turns in 3.6 seconds. Four consecutive windows
   around one name returned the entire vocabulary list. Three of those
@@ -79,7 +79,7 @@ boundaries, speaker names from the track, English text or Russian reference.
   This produced 15 windows over the **whole clip**. The repeated vocabulary
   disappeared. These trial thresholds can also discard genuine short speech.
 * Build a temporary Japanese SRT from those windows. Map speakers with the
-  anonymous voice IDs and translate to Russian. A 287 ms response was assigned
+  anonymous voice IDs and translate. A 287 ms response was assigned
   to the wrong voice. A direct reply merged with an internal thought, losing
   the distinction between dialogue and narration. Recognition errors introduced
   an unrelated reference to ninjas and obscured the explanation about pain.
@@ -125,7 +125,7 @@ See the [handoff](implementation-plan.md) for runtime and recovery checks.
 ## Dialogue checks across titles
 
 These are qualitative spot checks on local Gemma. Timings identify the
-English clips, not universal episode timestamps. Existing Russian tracks
+English clips, not universal episode timestamps. Existing target tracks
 were for human comparison only. Some were sidecars of unknown provenance.
 Use context from the corresponding season when available. No new character
 details, reference translations or rules were supplied. The four additional
@@ -142,7 +142,7 @@ were tried during development. The last comparison used System.
 
 The Apothecary Diaries S03E11 line 113 has an explicit male speaker and
 first-person English. A controlled regression test injects the wrong
-Russian past verb because live replays did not always reproduce that error.
+past-tense form because live replays did not always reproduce that error.
 A separate risk appeared on the following line. The transcript omits the
 subject and the previous thought concerns a third person. Even a known
 listener ID did not always prevent a perspective change. Listener names and
@@ -177,3 +177,37 @@ batch size and prompt changed, so these are exploratory comparisons.
   at the same batch size with identical cast hints. Keep stable cue IDs,
   separate speakers and timing. Validate returned line counts and styling
   before considering any reflow. Include unlabelled and overlapping turns.
+
+## Controlled cue comparison
+
+Six excerpts, two runs per format, with cached Japanese speech as an
+additional input condition for the two Apothecary scenes. Used the same
+Gemma profile, temperature zero, top-p 0.95, top-k 64, reasoning off and a
+single speaker and listener map per excerpt. [Method](dialogue-benchmark.md#complete-cues-with-stable-ids).
+The first exploratory pass omitted the response schema and was discarded.
+With the schema, all 126 translation requests returned ordered IDs.
+
+Checked the last 200 jobs by path and confirmed all six embedded English
+streams with ffprobe. No input matched a saved job output. S03E12 had
+14 completed translations and serves only as a regression case. No prior
+translation was found for the other five in retained history. No translated
+sidecar or reference track was used. These are familiar clips, not an unseen
+test set. Earlier history may have expired.
+
+| Scene | Eligible joins per run | Observation |
+| --- | ---: | --- |
+| Apothecary S03E11 | 4 | All formats retained the speaker's gender and second person in the interrupted reply. Joining kept more of the question about who told whom in one exchange. |
+| Apothecary S03E12 | 5 | The final aligned results kept both address directions and masculine self-reference. Speech sometimes turned discomfort into dislike. The courtship metaphor remained unreliable. |
+| Andor | 2 | Joining clarified a smear campaign in one exchange. Address consistency still needs dialogue context across batches. |
+| Erased | 0 | The invitation still changed register. Only the presentation of the input differed for plain dialogue. |
+| Fate/Zero | 1 | The duel still reversed gender. Most turns had no cast match. |
+| Violet Evergarden | 1 | Joining improved the opening time phrase. The speaker change remained ambiguous. |
+
+For each whole-cue format, 44 joined translations needed two display lines.
+The conservative 42-character limit per line and word-boundary check rejected
+12 JSON and 10 labelled drafts, concentrated in S03E12 and Fate/Zero.
+The aligned results include those fallbacks. The limit is experimental.
+A valid split can still break a phrase awkwardly. These are manual spot checks,
+not an accuracy estimate. Keep current defaults. Next test a complete cue as
+read-only context while requesting the original line IDs, and evaluate cast
+coverage separately from translation format.

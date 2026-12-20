@@ -77,7 +77,7 @@ deploy.sh       SSH Docker deploy script
   (`line:start`, `lines:done`) feed `progress.live`. Map the client's request indices
   to track line numbers after splitting. Check that every active row and every result
   from the last completed batch survives the overview and browser rendering. Test
-  short final batches, glossary retries and single-line Russian corrections with
+  short final batches, glossary retries and single-line agreement corrections with
   `test/pipeline.test.js`, `test/openai-compatible.test.js`, `test/speakers.test.js`
   and `test/app.test.js`.
 - **Arr dynamic queue**: normalization is pure in `arr.js`; side effects live in

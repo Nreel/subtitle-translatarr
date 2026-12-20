@@ -41,7 +41,7 @@ $status | Select-Object model,loaded,auto_load,context
    the connection and select the model ID reported above. Save the backend.
 5. Verify a text-only translation first. The [tested 16 GB configuration](audio-analysis.md#1-configure-gemma-in-polystrata)
    uses a 32,768-token context and 3,072 MiB of VRAM reserve, with some experts
-   in system RAM. For a controlled Russian trial try eight lines, window
+   in system RAM. For a controlled trial try eight lines, window
    context, 12 history lines, temperature 0, top-p 0.95, top-k 64 and thinking
    off. See [trade-offs](dialogue-benchmark.md). These are trial values.
 
@@ -98,7 +98,7 @@ and the shared GPU status. The speech model loads only when needed.
    audio. Manual track choices take priority.
 3. Enable voice identification and, if installed, Japanese speech. Choose
    wait and retry if you want jobs to wait for your PC. Set the title's
-   character details and both directions of any Russian forms of address.
+   character details and both directions of any supported forms of address.
 4. Queue one episode. Check **Active jobs** and the companion's **Activity**.
    Expect voice grouping, Japanese speech, listener checks and translation
    when all are applicable. Context and language checks may also run.

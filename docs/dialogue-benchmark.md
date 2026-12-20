@@ -20,10 +20,10 @@ library, deployment, prompts or saved settings.
   Our [scene review](scene-evaluation.md) introduced new mistakes. Check
   specific constraints first. Test joining wrapped parts for understanding
   while retaining original cue and line IDs for output.
-* [Voita et al.](https://aclanthology.org/P19-1116/) evaluate English–Russian
+* [Voita et al.](https://aclanthology.org/P19-1116/) evaluate cross-language
   subtitle consistency with targeted challenges. [Research on dialogue
   participants](https://aclanthology.org/2022.eamt-1.15/) separates speaker,
-  addressee and formality in English–Polish translation. These methods inform
+  addressee and formality in translation. These methods inform
   the tests. They do not establish the best Gemma settings.
 
 ## Run locally
@@ -99,6 +99,40 @@ Word checks are limited to these fixtures. Review mixed or absent evidence
 manually. Also inspect agreement within a phrase, meaning, omissions,
 negative scope, ambiguity and naturalness even for matches. A correct
 pronoun alone cannot establish translation quality.
+
+## Complete cues with stable IDs
+
+Run `node bench/dialogue.js cues` with the default prompt. The built-in
+scene adds five display breaks to the original dialogue. The same command
+accepts the private `BENCH_ASS` excerpt described above. Use original embedded
+dialogue. Before testing library material, check completed jobs by media path
+and output path, confirm stream identity with ffprobe and exclude generated
+sidecars and previous app outputs. History is capped. An absent job does
+not establish that a subtitle was translated by a person.
+
+One map feeds two repetitions of each format. The benchmark uses the app's
+eight-line batch planner, System mode, temperature zero, reasoning off and
+one strict JSON reply schema per batch. Only the plain input changes the
+input description and renders hints as inline labels. No translated history,
+post-processing, repair requests or library writes. This isolates the draft
+translation step. The normal benchmark above exercises the complete pipeline.
+
+* `fragments` sends one numbered entry per display line.
+* `whole` joins eligible two-line wraps in a single timed event.
+* `plain` uses the same groups with numbered dialogue and bracketed hints.
+
+The private test harness can call `compareCues` in `bench/cues.js` with a
+parsed source, profile, frozen rows, client, signal, report callback and
+optional `speech` object keyed by zero-based event index. Cached evidence
+adds a second pair of runs. Never pass a reference translation to the model.
+
+Read `drafts` for the original proposals and `output` for the aligned result.
+Each ID is an event index and display line index within the input clip.
+Malformed batches and uncertain two-line splits use the same run's fragment
+drafts. Missing baseline entries stay null. Inspect `failures` before counting
+matches. The marks check the full cue containing each labelled unit. Multiple
+marks can cover the same cue. The benchmark does not write subtitle files.
+See the [six-scene findings](scene-evaluation.md#controlled-cue-comparison).
 
 ## Local findings
 

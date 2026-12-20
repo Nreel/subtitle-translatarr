@@ -233,7 +233,7 @@ Processing continues asynchronously and is recorded in `state.events`.
       "health": { "ok": true, "error": null, "checkedAt": "...", "cooldownUntil": null, "lastUsedAt": null } }
   ],
   "tools": { "ffmpeg": true, "ffprobe": true, "version": "..." },
-  "languageProfile": { "targetLang": "RU", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "", "verifyTargetSubtitles": false, "verifyTargetScope": "monitored" },
+  "languageProfile": { "targetLang": "<target-code>", "sourceLanguages": ["EN", "JA"], "preferDialogue": true, "trackPreference": "standard", "sourceLangMode": "tag", "untaggedSubtitleMode": "guess", "sourceLangLlmConfirm": false, "sourceLangLlmPrompt": "", "verifyTargetSubtitles": false, "verifyTargetScope": "monitored" },
   "activeJobs": [ /* job views */ ],
   "history": [ /* latest 50 job views */ ],
   "titles": [ /* title summaries with counts/poster */ ],
@@ -307,7 +307,7 @@ Job view (`progress` plus metadata):
     "backendName": "Local PC gemma-4-26b",
     "updatedAt": "2026-12-14T23:00:00.000Z",
     "live": {
-      "active": { "from": 142, "to": 142, "total": 1800, "count": 1, "source": "...", "stage": "translate", "lines": [{ "line": 142, "source": "...", "speaker": "Jinshi", "gender": "Мужской" }] },
+      "active": { "from": 142, "to": 142, "total": 1800, "count": 1, "source": "...", "stage": "translate", "lines": [{ "line": 142, "source": "...", "speaker": "Jinshi", "gender": "male" }] },
       "results": [{ "line": 141, "source": "...", "target": "..." }]
     }
   },
@@ -374,7 +374,6 @@ the UI polls `/api/overview` every 1.5s while visible.
 ### Context address rules
 
 The season profile accepts `addressRules` as an array of up to 200 entries, e.g.
-`{"speaker":"Jinshi","listener":"Basen","form":"ты","relationship":"Trusted aide"}`.
-Use unique original character names. Each direction is independent. Only **ты** and
-**вы** are accepted. Unknown names, self-references and contradictory choices for
+`{"speaker":"Jinshi","listener":"Basen","form":"<supported-form>","relationship":"Trusted aide"}`.
+Use unique original character names. Each direction is independent. Replace `<supported-form>` with the exact value saved by the editor for a supported target. Unknown names, self-references and contradictory choices for
 the same direction are discarded. The optional relationship is limited to 200 characters.

@@ -102,13 +102,13 @@ be assigned to the wrong character. A separate
 GPU pass reported 1,882 MiB peak reserved by the PyTorch allocator. Other episodes,
 batch sizes and background GPU use can change memory needs.
 
-For **English-to-Russian anime subtitles** the operator found
+For **anime subtitles translated from English** the operator found
 `gemma-4-26b-a4b-qat-ud-q4_k_xl` more reliable than both
 `gemma-4-12b-it-UD-Q6_K_XL` and `Hy-MT3-7B-Q8_0`. The two alternatives
 made more mistakes with gender and how characters address each other, and some
 lines sounded less natural. This was a qualitative comparison on this library.
-Even the preferred model sometimes switched between ты and вы in one conversation.
-[Directional address rules](translation-pipeline.md#russian-forms-of-address) target that failure.
+Even the preferred model sometimes switched between informal and formal address in one conversation.
+[Directional address rules](translation-pipeline.md#forms-of-address) target that failure.
 
 ## 1. Configure Gemma in PolyStrata
 
@@ -276,13 +276,13 @@ Queue one episode. In **Queue → History**, check how many timed cues matched
 voices. Confirm that the dialogue pass used the correct season cast. In the
 episode preview, compare how the same two characters speak in both directions.
 If they switch between formal and informal speech incorrectly, open **Edit
-context → Russian forms of address** and save one rule per direction. A
+context** and find the forms of address section where available and save one rule per direction. A
 retranslation creates a backup of the prior sidecar.
 
 For example, in *The Apothecary Diaries* S03E12, the saved season rules were
-**Jinshi → Basen: ты** and **Basen → Jinshi: вы**. At 00:12:55.45 the app
+informal from Jinshi to Basen and formal in the other direction. At 00:12:55.45 the app
 identified both characters and sent the first rule with “You overestimate me.”
-Gemma returned “Ты меня переоцениваешь.” The previous translation used “Вы”.
+Gemma used informal address where the earlier translation had used formal address.
 The rule only applies when the app identifies both people.
 
 ## What the model receives

@@ -10,7 +10,7 @@ video file.
 For everyday use see [Start and stop Inference Server](inference-server/README.md#already-installed-start-here).
 The [Windows and Ubuntu example](docs/audio-analysis.md) covers hardware and tuning.
 It includes a [tested PolyStrata configuration on a 16 GB RTX 5070 Ti](docs/audio-analysis.md#tested-hardware-and-models),
-how to leave GPU memory for voice analysis, and results from Russian subtitle tests.
+how to leave GPU memory for voice analysis, and results from subtitle tests.
 The [Inference Server dashboard](docs/inference-server.md) shows live audio progress and lets you cancel an analysis.
 Use the [standalone installation guide](inference-server/README.md) for native Windows or Linux Compose with CPU or NVIDIA GPU.
 [Japanese speech recognition](docs/inference-server.md#japanese-transcription-preview) is an optional queue step in this checkout. Keep existing subtitle timings and see both sources in Active jobs. [Wrapped dialogue](docs/translation-pipeline.md#speaker-and-listener-hints) shares a single transcript across its lines when they fit in one request.
@@ -52,8 +52,8 @@ With audio enabled, [automatic grouping](docs/queue-and-backends.md#automatic-au
 - **Live translation** — Active jobs show every line in the current request with available speaker details and the complete previous batch alongside its translations. New backends default to eight lines per request.
 - **[Search saved history](docs/queue-and-backends.md#browsing-history)** by title, episode, message or error across up to 200 completed jobs and 100 events.
 - **Optional audio analysis** — [run pyannote on a separate PC](docs/audio-analysis.md) while your translation model stays loaded. Enable **Use audio to identify speakers** in Settings → Audio analysis and add the spoken language to Language profile → Source languages. Matching subtitles take priority. When enabled, the header shows audio availability and CPU or GPU mode.
-- **Russian forms of address** — under Edit context, choose who uses **ты** or **вы** with each listener. Add a separate rule for replies. Enable speaker identification or audio analysis to match both people. The app checks conflicting pronouns and flags uncertain fixes in Queue history.
-- **Speaker identification** — under Settings → Language profile, enable **Identify speakers and listeners before translation** for an extra dialogue pass. The server reads subtitle labels offline and waits for your model to match dialogue to saved characters. Edit relationships and speech in the season’s character cards. With context enabled, Russian translations check gender agreement with “я” and “ты” for known speakers. [Dialogue checks](docs/translation-pipeline.md#speaker-and-listener-hints) can recover a named listener and reuse short repeated terms across batches.
+- **Forms of address** — where supported, choose formal or informal speech for each speaker and listener in Edit context. Add a separate rule for replies. Enable speaker identification or audio analysis to match both people. The app checks conflicting pronouns and flags uncertain fixes in Queue history.
+- **Speaker identification** — under Settings → Language profile, enable **Identify speakers and listeners before translation** for an extra dialogue pass. The server reads subtitle labels offline and waits for your model to match dialogue to saved characters. Edit relationships and speech in the season’s character cards. With context enabled, supported targets get extra gender agreement checks for known speakers and listeners. [Dialogue checks](docs/translation-pipeline.md#speaker-and-listener-hints) can recover a named listener and reuse short repeated terms across batches.
 - **Per-season context** — translation context, characters, and glossary are generated
   per season of a series (per title for movies) from metadata sources, auto-generated for
   every season missing the current target language, and can be reviewed/edited/generated

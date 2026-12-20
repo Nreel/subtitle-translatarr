@@ -136,10 +136,10 @@ Example Apprise JSON URL (Bazarr 1.5.7-beta+ for media variables):
 json://<host>:5760/hooks/bazarr/<token>?:episodePath={bazarr_episode_path}&:seriesPath={bazarr_series_path}&:moviePath={bazarr_movie_path}
 ```
 
-Simple JSON payload accepted at `/hooks/bazarr/<token>`:
+For a simple JSON payload to `/hooks/bazarr/<token>`, replace `<target-code>` with the language code of the subtitle that arrived.
 
 ```json
-{ "path": "/path/to/media.mkv", "language": "ru" }
+{ "path": "/path/to/media.mkv", "language": "<target-code>" }
 ```
 
 If Bazarr sends literal placeholders such as `{bazarr_series_path}` rather than actual

@@ -10,7 +10,7 @@ Japanese speech and disable that option before reverting to a legacy service.
 
 Audio identification is optional and off by default. Follow the [pyannote setup
 guide](audio-analysis.md) to add it. Existing users can keep working with text alone.
-Review **Edit context** to add Russian forms of address to an existing season.
+Review **Edit context** to add forms of address where supported to an existing season.
 Refresh any open browser tabs after upgrading so History uses the new search API.
 
 Existing backend limits, check intervals and season profiles are preserved.

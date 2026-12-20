@@ -1,6 +1,22 @@
 # Audio translation implementation and handoff
 
-## Resume here — agreed next experiment after c2afae4
+## Resume here — controlled cue comparison complete
+
+Work without subagents. Keep public documentation and examples independent
+of the operator's target language. See [results](scene-evaluation.md#controlled-cue-comparison)
+and the [benchmark](dialogue-benchmark.md#complete-cues-with-stable-ids).
+The local experiment ran against idle Gemma and isolated Ubuntu excerpts.
+All 566 Node tests passed. No deployment, library writes, changes to settings
+or release. The queue was empty afterwards. No change to translation defaults.
+
+Next experiment if requested: provide the whole utterance as context while
+keeping one output per original line. Compare with the same frozen maps and
+include fresh clips. Check history and actual embedded streams before using
+any source. Exclude previous app outputs and unverified sidecars. Keep S03E12
+as a regression case only. Investigate missing cast entries and listener
+coverage separately. Never count a fallback as a successful new draft.
+
+## Previous plan after c2afae4
 
 Work without subagents. Read the session results below and the
 [plain dialogue trial](scene-evaluation.md#plain-dialogue-versus-numbered-lines)
@@ -42,7 +58,7 @@ installed index and server files, updated just the icon and its route on
 Windows and restarted the idle service. Verified SVG delivery and a request
 from headless Chrome. The installed task scheduler still predates 4d395a2.
 
-* English to Russian now has a narrow direct past-verb check for labelled
+* Translation from English to a supported target now has a narrow direct past-verb check for labelled
   speakers, conservative named listener recovery with saved rules, inline
   listener name hints, scene-local repeated terms and a recent address
   reminder for anonymous exchanges. Text-only batches now keep cues together
@@ -94,7 +110,7 @@ deployment, settings change, push, release or library replacement.
 * S03E12 retained all 271 cues and 370 units. The three specific repetition
   errors from the earlier run did not recur. Remaining issues include an
   unnecessary adverb in the first question, inconsistent rendering of the
-  repeated ambiguous term, and a Russian name case error. The reference
+  repeated ambiguous term, and a name inflection error. The reference
   uses a courtship interpretation. Avoid treating the reference as ground truth.
   See [the controlled comparison](scene-evaluation.md#wrapped-dialogue-follow-up).
   Next, evaluate sense consistency and redundant phrasing across more scenes.
@@ -154,7 +170,7 @@ Read [model setup](model-setup.md), [companion README](../inference-server/READM
   S03E11 voice coverage 212/271 and 199/252 cues, Japanese text 266/271
   and 244/252. Total 296 s before warm grouping upgrade, including two
   restorations. Kept normal private disk caches. Reused both caches on
-  final deployed build for a separate full S03E12 English ASS → Russian
+  final deployed build for a separate full S03E12 English ASS translation
   run via runTranslation with real Gemma, temperature 0, thinking off,
   window history 12, eight lines. 110 s, 370/370 units, 271/271 cues,
   no pipeline warnings. Scratch sidecar deleted. No library files changed.
@@ -284,7 +300,7 @@ These follow-ups are separate from packaging and are still open.
   (one Basen mention). Jinshi and the second Basen mention were still wrong.
   The exchange uses a term for tactics or negotiation with romantic subtext.
   Some words about pain and the final aside were misrecognized. Compare
-  sources in Phase 5. No Russian output generated in this test.
+  sources in Phase 5. No translated output generated in this test.
   Times are supplied, so no cumulative ASR clock drift can be measured.
   Comparing visible outer speech edges to cue boundaries, median absolute
   differences were about 140 ms at starts and 350 ms at ends (14 each,
@@ -335,7 +351,7 @@ These follow-ups are separate from packaging and are still open.
 - [x] 7. [Scene review and audio-only trials](scene-evaluation.md) on 9f93bd8.
   Live Windows GPU and PolyStrata tests on the same 65-second S03E12 clip.
   Four review trials showed no reliable improvement. A controlled listener
-  comparison reproduced the address error and recovered ты with Basen supplied.
+  comparison reproduced the address error and recovered informal address with Basen supplied.
   Merging 27 voice turns into 15 audio-only windows reduced vocabulary echoes
   but still lost speaker, meaning and thought boundaries in the temporary SRT.
   Kept all defaults unchanged. Documentation only. Checked links and diff.
@@ -402,7 +418,7 @@ speaker intervals separately so new subtitle timings can reuse the analysis.
    offline policy on a miss. Expose reuse and explicit refresh in the UI.
 4. Later cache transcription separately by audio, language, ASR revision and
    vocabulary. Key alignment on transcript and timing inputs. Key character
-   mapping on relevant evidence. A ты/вы edit should rerun affected translation
+   mapping on relevant evidence. An address rule edit should rerun affected translation
    without triggering either audio model.
 5. Prove two independent jobs and a restart produce one service call.
    Test a changed track, replaced file at the same path, retimed subtitles,
@@ -417,9 +433,9 @@ diff first. Preserve unrelated work and verify the actual state after any
 interruption. Follow AGENTS.md for tests, browser checks and deployment.
 
 For live evaluation use The Apothecary Diaries S03E12 around 12:06–12:58.
-Check natural Russian, the meaning of the courtship exchange against Japanese,
-Jinshi's masculine agreement, Jinshi → Basen ты and Basen → Jinshi вы.
-The downloaded Russian translation is a comparison, not ground truth.
+Check natural phrasing, the meaning of the courtship exchange against Japanese,
+Jinshi's masculine agreement, informal address from Jinshi to Basen and formal address in reverse.
+The downloaded reference translation is a comparison, not ground truth.
 Keep local paths, dialogue data and credentials out of commits.
 
 After each milestone update this file with the completed scope, tested

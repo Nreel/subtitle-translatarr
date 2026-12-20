@@ -11,7 +11,7 @@ Versions follow semver.
   service. Choose matching subtitles, set fallback behavior and check the
   service from Audio analysis settings. The header shows audio status and CPU
   or GPU mode when enabled. Audio identification defaults to off.
-- Set Russian forms of address per speaker and listener in the season context.
+- Set forms of address where supported per speaker and listener in the season context.
   Check for conflicting pronouns and retry affected lines individually.
 - Search up to 200 saved jobs and 100 events on the server. Scroll each History
   table independently to load older matches. Dialogue progress stays on the
@@ -27,7 +27,7 @@ Versions follow semver.
 - Use ASS and WebVTT speaker labels in translation. Optional **Identify speakers
   and listeners before translation** checks dialogue against the season cast when
   the model comes online. No audio processing is required.
-- Retry common Russian first-person gender mistakes on individual lines. Accept
+- Retry common first-person gender mistakes on individual lines. Accept
   inflected short nouns and same-speaker line wrapping in glossary checks.
 - Sample dialogue across the season, combine matching metadata providers and keep
   characters with shared nicknames distinct. Use character names from TMDB and TVmaze.
@@ -40,20 +40,12 @@ Versions follow semver.
 - **Recheck stale non-verified language results after detector fixes** — verification
   results now carry `detectorVersion` (currently `2`). Stored `ambiguous`, `mismatch`, and
   `unknown` results from an older detector are treated as stale during evaluation and are
-  re-queued automatically, so existing Russian subtitles previously false-flagged as
-  Bulgarian are rechecked after the v2.11.3 Cyrillic fix; older `verified` results stay
+  re-queued automatically, so previous false mismatches are rechecked after the v2.11.3 detector fix. Older `verified` results stay
   current. Added a regression test.
 
 ## 2.11.3
 
-- **Fix Russian subtitles misdetected as Bulgarian** — the app-level Cyrillic
-  disambiguator used shared Russian/Bulgarian function words (`и`, `не`, `много`) in
-  the Bulgarian word list, so Russian target subtitles could be detected as Bulgarian.
-  With LLM language checks enabled, that triggered a false `ambiguous` verification
-  result when the LLM correctly reported Russian. Replaced Bulgarian/Ukrainian lists
-  with distinctive words and expanded the Russian word list so Russian dialogue scores
-  as Russian while Bulgarian, Ukrainian, Serbian and Macedonian samples remain detected.
-  Added a regression test for the shared-word Russian dialogue case.
+- **Fix false language mismatches** — shared function words could cause the detector to confuse related languages and incorrectly flag an otherwise verified track. Refined the word lists and added a regression test.
 
 ## 2.11.2
 
@@ -768,7 +760,7 @@ Sonarr/Radarr/Bazarr webhooks.
   language**. Tracks are auto-selected per file from the highest-priority source language
   present (lower entries act as fallbacks), target language follows the profile, and
   **Auto-select from profile** re-applies the selection after manual edits. The profile
-  summary appears as a badge (e.g. `JA > EN → RU`); settings persist `sourceLanguages`
+  summary appears as a badge (e.g. `source 1 > source 2 → target`); settings persist `sourceLanguages`
   and `targetLang` (`src/core/language-profile.js`, tests in
   `test/language-profile.test.js`). Other steps renumbered: Engine 2, Tracks 3, Context 4,
   Output 5, Format 6.

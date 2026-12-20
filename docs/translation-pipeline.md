@@ -455,14 +455,13 @@ in English, the hint can include their name even without a saved form of
 address. If Japanese speech omits a subject, the model is asked to keep
 the grammatical person in the subtitle.
 
-For Russian targets with context enabled, the pipeline checks common first-person
-forms after glossary retries, including “Я хочу побыть один/одна”. Explicit labels
+For supported targets with context enabled, the pipeline checks common first-person
+forms after glossary retries. Explicit labels
 can trigger this check without the optional mapping pass. Unknown genders and quoted
 speech are skipped. For a small set of first-person past verbs the app can
 apply just the inflection without another model call. This needs an English
-cue starting with “I”, a Russian draft starting with “Я”, a unique explicit
-speaker label matching the cast, and no glossary conflict. For example, a
-male speaker's “Я слышала” becomes “Я слышал”. Quoted or mixed turns,
+cue starting with “I”, a draft starting with its first-person equivalent, a unique explicit
+speaker label matching the cast, and no glossary conflict. Quoted or mixed turns,
 unknown speakers, inferred identities and second person cannot trigger
 this direct edit. The corrected text goes into the preview, history and file.
 
@@ -583,9 +582,9 @@ alongside a nearby lowercase continuation or give a lone final line some
 context. This keeps the original numbering, timing and byte and line caps.
 A model context overflow can still split the request.
 
-For sequential English-to-Russian translation in System and Window modes,
+For sequential translation from English to a supported target in System and Window modes,
 an anonymous exchange can get a short reminder of a consistent recent
-ты or вы. The worker checks up to 12 preceding lines in the same scene.
+form of address. The worker checks up to 12 preceding lines in the same scene.
 Two distinct cues must agree. A conflict, recognized group, quote, marked
 exception, identified participant in the current batch, or saved address
 rules disable this suggestion. The reminder goes in the translation brief.
@@ -612,7 +611,7 @@ be a poor translation, so use the season glossary for known terminology.
 
 ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra model pass.
 When a listener is missing, an explicitly labelled speaker can activate a
-saved Russian address rule with a direct English opening like “Basen, have
+saved address rule with a direct English opening like “Basen, have
 you ever…”. Both names must be unique in the cast. The check considers the
 whole timed cue and only annotates parts addressing the listener. Conflicting
 assignments, dialogue dashes, recognized group speech, quotations and
@@ -627,8 +626,8 @@ batches and reports any remaining gaps. Text identification alone uses no audio.
 [Optional audio analysis](audio-analysis.md) adds a per-episode `voice` hint.
 The worker checks [saved voice timings](audio-analysis.md#saved-voice-timings)
 before extraction and realigns hits to the current cues without uploading audio.
-The Russian agreement check handles explicit singular “ты” using the listener's
-gender, leaving plural or polite “вы” untouched.
+Where supported, agreement checks use the listener's gender for informal
+singular address and leave plural or polite forms untouched.
 
 With either audio option enabled, the worker [prepares up to four episodes](queue-and-backends.md#automatic-audio-groups)
 in sequence before translation. Subtitle batches and dialogue history stay local to each file.
@@ -661,17 +660,16 @@ are unchanged.
 In context modes system and window the translation request may include a `speakers`
 dictionary and optional `speaker`, `to` and unverified `label` on lines. History carries
 the same hints. The plain fallback includes hints separately. Output remains numbered
-translations only. No context mode omits speaker hints. Russian case endings on short
-Cyrillic words in multiword glossary entries are tolerated unless strict matching applies.
+translations only. No context mode omits speaker hints. For supported targets, case endings on short
+words in multiword glossary entries are tolerated unless strict matching applies.
 Within one batch, a non-strict term can move to an adjacent display line of the same
 timed cue with the same explicit speaker label if that line does not also require it.
 
-### Russian forms of address
+### Forms of address
 
-The built-in Russian context generator requests up to 40 well-supported directional
-rules. Existing profiles start without rules. In **Edit context → Russian forms of
-address**, choose a speaker, listener and form. The relationship field is optional.
-For example, Jinshi can use **ты** to Basen while Basen uses **вы** to Jinshi.
+For supported targets the built-in context generator requests up to 40 well-supported directional
+rules. Existing profiles start without rules. In the forms of address section of **Edit context**, choose a speaker, listener and form. The relationship field is optional.
+For example, Jinshi can address Basen informally while Basen replies formally.
 Rules belong to the saved season profile. Regenerating context replaces that profile,
 including its rules. Review generated choices before relying on them.
 
@@ -682,8 +680,8 @@ listeners and context-disabled translations receive no form. The dialogue pass c
 mark group speech, quotations, sarcasm or deliberate changes of register as exceptions.
 These judgments can be wrong.
 
-Before publishing the live result, the app checks common Russian pronouns and
-possessives for contradictions. It skips ambiguous mixed forms and likely quotations
+For supported targets, the app checks common pronouns and possessives for
+contradictions before publishing the live result. It skips ambiguous mixed forms and likely quotations
 or plural audiences. A conflict triggers a single-line correction request at temperature
 zero. The app accepts only a narrow change to address and agreement with matching
 word order, punctuation and protected terms. Otherwise it keeps the draft and records

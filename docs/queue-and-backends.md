@@ -271,7 +271,7 @@ Job progress (`job.progress`) fields:
     "source": "You promised you would take back the government office!"
   },
   "results": [
-    { "line": 141, "source": "We finally made it here.", "target": "Мы наконец-то добрались сюда." }
+    { "line": 141, "source": "We finally made it here.", "target": "<translated text>" }
   ]
 }
 ```
@@ -343,7 +343,7 @@ Overview (`GET /api/overview`) polling every 1.5s drives:
   noSourceTrack, missing, unmonitored }`.
 - Mismatched target tracks are treated as their detected language during source
   selection. If the misleading target track itself is the only usable source (for example
-  a track tagged `rus` whose text is English and `sourceLanguages` includes `EN`), the
+  a track tagged with the target code whose text is English and `sourceLanguages` includes `EN`), the
   translation job records `sourceLangOverride` and sends that detected language as
   `{{source}}`.
 - Queued repair jobs set `replaceMismatch: true` and `userQueued: true`; they are kept
@@ -497,11 +497,11 @@ shows the live **Checking dialogue** counter. History shows the start and result
 of this pass and hides older successful per-batch counters. Cancellation and
 pruning apply to the entire entry.
 
-Russian agreement corrections run serially inside translation. The live job shows
+Language-specific agreement corrections run serially inside translation. The live job shows
 the line being checked. Queue History records `agreement-started`, `agreement-done`,
 `agreement-fallback` and `agreement-error`. Only failures and unresolved lines
 produce extra notices.
 
-Russian forms of address are checked before gender agreement for lines with a
+Where supported, forms of address are checked before gender agreement for lines with a
 matched rule. Queue history records `address-started`, `address-done`,
 `address-fallback` or `address-error`. The live preview shows the specific line on retry.
