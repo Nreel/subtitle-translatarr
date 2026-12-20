@@ -45,12 +45,14 @@ const example = [
   ['Mira', 'I was wrong.'],
 ];
 
-function fixture(file) {
+function fixture(file, wrap = false) {
   const raw = file ? fs.readFileSync(file, 'utf8').split(/\r?\n/)
     .filter(line => /^Dialogue: [^,]*,0:12:/.test(line) && line.split(',')[1] >= '0:12:06.35')
     : example.map(([name, text], i) => {
       const time = n => '0:00:' + String(2 * i + (i >= 8 ? 6 : 0) + n).padStart(2, '0') + '.00';
-      return `Dialogue: 0,${time(0)},${time(1)},Default,${name},0,0,0,,${text}`;
+      const split = wrap && { 0: 'bring', 2: 'sure', 3: 'ready', 6: 'want', 11: 'worried' }[i];
+      const line = split ? text.replace(split + ' ', split + '\\N') : text;
+      return `Dialogue: 0,${time(0)},${time(1)},Default,${name},0,0,0,,${line}`;
     });
   const source = subtitle.parse('[Events]\n' + raw.join('\n'), 'ass');
   const units = subtitle.toUnits(source);
@@ -76,6 +78,12 @@ function fixture(file) {
     : { 1: 'ты', 2: 'вы', 3: 'female', 4: 'вы', 5: 'ты', 6: 'вы', 7: 'female', 8: 'вы',
       9: 'ты', 10: 'ты', 11: 'female', 12: 'ты', 13: 'вы', 14: 'male', 15: 'female', 16: 'female' };
   const noListener = file ? [2, 3, 8, 9, 10, 11, 12, 13, 14, 20, 21] : [13, 14];
+  if (wrap && !file) {
+    const first = n => units.findIndex(u => u.eventIndex === Number(n) - 1) + 1;
+    const shift = labels => Object.fromEntries(Object.entries(labels).map(([n, label]) => [first(n), label]));
+    return { source, units, profile, listeners: shift(listeners), noListener: noListener.map(first),
+      checks: shift(checks), focus: first(5) };
+  }
   return { source, units, profile, listeners, noListener, checks, focus: file ? 19 : 5 };
 }
 
@@ -216,12 +224,13 @@ async function measureMapping(data, client, signal, focused = false) {
 }
 
 async function main() {
-  const data = fixture(process.env.BENCH_ASS);
   const names = process.argv.slice(2);
+  const cues = names.length === 1 && names[0] === 'cues';
+  const data = fixture(process.env.BENCH_ASS, cues);
   const mappingOnly = names[0] === 'mapping';
   if (mappingOnly) names.shift();
   const choices = mappingOnly ? ['off', 'low', 'focused'] : Object.keys(variants);
-  if (!names.length || names.some(n => !choices.includes(n))) throw Error('Choose variants from ' + choices);
+  if (!cues && (!names.length || names.some(n => !choices.includes(n)))) throw Error('Choose variants from cues,' + choices);
   const signal = AbortSignal.timeout(1_800_000);
   const { listeners, focus } = data;
   const focused = process.env.BENCH_FOCUSED === '1';
@@ -239,6 +248,17 @@ async function main() {
   }
   const { rows, hints, listenersSeen, calls, error } = await measureMapping(data, client, signal, focused);
   if (error) throw Error(error + ' ' + JSON.stringify(calls));
+  if (cues) {
+    const { compareCues } = require('./cues');
+    console.log(JSON.stringify({ model: base.model, mappingReasoning, focused, calls, listenersSeen, hints }));
+    await compareCues({ ...data, rows, client: buildClient({ ...base, ...cold }), signal,
+      report: result => console.log(JSON.stringify({ ...result, marks: Object.entries(data.checks).map(([n, expected]) => {
+        const event = data.units[n - 1].eventIndex;
+        const lines = result.output.filter((_, i) => data.units[i].eventIndex === event);
+        return [Number(n), expected, lines.every(Boolean) ? score(lines.join(' '), expected) : 'invalid'];
+      }) })) });
+    return;
+  }
   const masked = process.env.BENCH_MASK === '1';
   console.log(JSON.stringify({ model: base.model, mappingReasoning, focused, calls, masked, focus, listenersSeen, hints }));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dialogue-bench-'));

@@ -859,4 +859,4 @@ function removeFile(file) {
   }
 }
 
-module.exports = { runTranslation, writeSidecar, embedIntoVideo };
+module.exports = { runTranslation, writeSidecar, embedIntoVideo, buildBatches };
