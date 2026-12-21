@@ -11,13 +11,13 @@ Subtitle timings are required.
 
 ## Standalone package
 
-Download `inference-server.zip` from the [v2.15.1 release](https://github.com/Nreel/subtitle-translatarr/releases/tag/v2.15.1)
+Download `inference-server.zip` from the [v2.15.2 release](https://github.com/Nreel/subtitle-translatarr/releases/tag/v2.15.2)
 or run `python inference-server/package_server.py` from the repository root
 with Python 3.12+. Extract the ZIP (local builds use `dist/inference-server.zip`) to a new private
 directory and follow the included [installation and rollback guide](../inference-server/README.md).
 For CPU speech, check that the extracted folder contains `compose.cpu-asr.yaml`.
-The v2.15.1 ZIP predates this option. Use the current source folder or build
-the ZIP from this checkout if the file is missing.
+The override ships with v2.15.2 and later. If it is missing, download the
+updated package or build it from this checkout.
 The independent Build workflow job also tests the extracted package and
 uploads it as a CI artifact. Unpack the artifact wrapper first if present.
 The allowlist includes the launcher, engines, dashboard, dependency lists,

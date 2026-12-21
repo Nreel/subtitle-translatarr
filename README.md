@@ -54,7 +54,7 @@ audio service can run on the same computer or elsewhere on your network.
    ```
 
 2. Set `AUTH_USERNAME` and `AUTH_PASSWORD` in a private `.env` before first
-   start. For a pinned image also set `SUBTITLE_TRANSLATOR_TAG=2.15.1`.
+   start. For a pinned image also set `SUBTITLE_TRANSLATOR_TAG=2.15.2`.
    From the repository directory run
 
    ```sh

@@ -2,6 +2,22 @@
 
 Versions follow semver.
 
+## 2.15.2
+
+- Run speech recognition on a CPU in Docker Compose with the new
+  `compose.cpu-asr.yaml` file in `inference-server.zip`.
+- Follow separate setup instructions for native Linux, Windows, Linux
+  containers and Docker Desktop with WSL 2. The guide covers model mounts,
+  connecting services on separate hosts, upgrades and rollback.
+- Verified voice detection and transcription with a GPU in Docker Desktop
+  using WSL 2. When Windows apps share the GPU, the container can report
+  more free memory than is available. Check host GPU usage before loading
+  models. The test ran with other models stopped.
+
+Existing installations can keep their configuration. Download the updated
+companion ZIP for the CPU Compose option. Translation behavior is unchanged
+from v2.15.1.
+
 ## 2.15.1
 
 - Save Simplified and Traditional Chinese as separate source priorities.

@@ -1,6 +1,23 @@
 # Audio translation implementation and handoff
 
-## Current checkpoint — Docker Desktop WSL 2 GPU validated
+## Current checkpoint — v2.15.2 release preparation and deployment
+
+Release baseline d6297a8. The operator requested deployment, publication
+and roughly five stable GitHub milestones. Keep v2.0.0 (web app), v2.6.0
+(monitoring), v2.12.0 (speaker-aware translation), v2.14.1 (companion)
+and v2.15.2. Mark the other published releases as prereleases, keeping
+v2.15.1 stable until publication succeeds. This changes release labels only.
+Keep tags, images, release notes and downloads. No change to future automation.
+
+* 621 Node tests and 29 companion tests passed. Built and tested the ZIP
+  with all four Compose files. Updated pinned versions and upgrade guidance.
+* Deployed the app on an idle queue, preserving data and Compose settings.
+  Confirmed v2.15.2, healthy container, 62 titles, idle queue and both
+  companion capabilities. No installed companion or model changes.
+* Verify publication through the tag workflow, release asset and registry.
+  The WSL shared GPU memory limitation below remains open.
+
+## Docker Desktop WSL 2 GPU validated
 
 Baseline f7e8ff4. The operator requested switching Docker Desktop and
 testing real container GPU inference. No app or companion runtime changes.

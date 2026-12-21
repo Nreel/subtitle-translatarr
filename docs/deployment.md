@@ -9,10 +9,16 @@ Its dependencies and weights stay out of the subtitle image. Upgrade one
 service at a time while idle. Verify the audio connection before enabling
 speech and disable that option before reverting to a legacy service.
 
-## Upgrading to 2.15.1
+## Upgrading to 2.15.2
 
-From 2.15.0, keep the existing companion. After upgrading the app, re-add
-any missing Chinese source priorities and rescan affected tracks. Existing
+From 2.15.1, your current configuration still works. For CPU speech in Docker,
+download the [new companion ZIP](inference-server.md#standalone-package)
+and follow the [Compose guide](../inference-server/README.md#linux-compose).
+Existing installations can keep their companion if they do not need this option.
+
+From 2.15.0, keep the existing companion unless you need CPU speech in Docker.
+After upgrading the app, re-add any missing Chinese source priorities and
+rescan affected tracks. Existing
 Compose files can optionally adopt the model revision variables from the
 [template](../docker-compose.yml).
 
@@ -48,7 +54,7 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.15.1   (from tag v2.15.1)
+ghcr.io/nreel/subtitle-translatarr:2.15.2   (from tag v2.15.2)
 ghcr.io/nreel/subtitle-translatarr:2.15
 ghcr.io/nreel/subtitle-translatarr:2
 ```
@@ -86,7 +92,7 @@ Then:
 
 ```bash
 mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.15.1 in .env or inline.
+# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.15.2 in .env or inline.
 docker compose pull
 docker compose up -d
 ```
@@ -166,7 +172,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.14.1` → `2.15.1`), then
+- Compose: change the image tag (e.g. `2.14.1` → `2.15.2`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`
