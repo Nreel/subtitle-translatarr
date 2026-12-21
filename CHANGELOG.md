@@ -2,6 +2,23 @@
 
 Versions follow semver.
 
+## 2.15.1
+
+- Save Simplified and Traditional Chinese as separate source priorities.
+  Recognize more script labels and avoid false subtitle classifications
+  from video titles, style names and language tags.
+- Check for changed media, subtitles and audio selections before using
+  prepared evidence or writing a translation. Improve interrupted repairs,
+  verification retries and cancellation cleanup.
+- Protect Arr sync from stale responses, handle shared episodes and missed
+  file deletions, and avoid false upgrades when file ID types differ.
+- Pass model and revision settings through Compose. Follow the new README
+  diagrams to choose a text-only or audio-assisted workflow.
+
+After upgrading, refresh the browser and re-add any source language dropped
+by older versions. Rescan titles with previously unrecognized labels.
+The v2.15.0 Inference Server remains compatible and needs no update.
+
 ## 2.15.0
 
 - Share one GPU across voice analysis, speech recognition and translation.

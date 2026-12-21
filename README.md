@@ -46,7 +46,7 @@ The two model services can share a machine or run on separate hosts.
    ```
 
 2. Set `AUTH_USERNAME` and `AUTH_PASSWORD` in a private `.env` before first
-   start. For a pinned image also set `SUBTITLE_TRANSLATOR_TAG=2.15.0`.
+   start. For a pinned image also set `SUBTITLE_TRANSLATOR_TAG=2.15.1`.
    From the repository directory run
 
    ```sh

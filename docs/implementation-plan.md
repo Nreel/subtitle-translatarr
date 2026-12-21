@@ -1,6 +1,15 @@
 # Audio translation implementation and handoff
 
-## Resume here — task 10 reliability audit complete locally
+## Release preparation — v2.15.1
+
+Task 10 was committed in e2234cf. The user subsequently requested an
+Ubuntu deployment, push and release. The preflight found v2.15.0 idle,
+with a reachable companion. No companion upgrade is needed. Confirm
+completion from the running app, GitHub release and container workflow
+before relying on the new version. Earlier local-only notes describe
+the audit checkpoint.
+
+## Previous checkpoint — task 10 reliability audit complete locally
 
 The baseline is bd5f85b, **v2.15.0**, published after the previous checkpoint.
 Both the Ubuntu test app and Windows companion were updated at that release.
