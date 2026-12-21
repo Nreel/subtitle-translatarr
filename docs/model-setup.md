@@ -78,6 +78,10 @@ Only Inference Server receives audio. Neither service needs your media folders.
 | Max lines per request | 8 | Start here for short dialogue |
 | Thinking | Off | Use when supported by your backend |
 
+For the settings used in the English → Russian tests, see
+[Gemma results by episode](translation-results.md). The guide shows where to
+set temperature and what to check if a character uses the wrong form of address.
+
 **Check your first translation.** [Connect your library and queue one file](../README.md#translate-one-file)
 with both audio switches off. If the new subtitle looks good, text setup is
 complete. Continue below only if you want audio features.

@@ -7,7 +7,7 @@ the video. The original video stays intact.
 
 [Quick start](#quick-start) · [Choose a workflow](#choose-a-workflow) ·
 [Local model setup](docs/model-setup.md) · [Inference Server](inference-server/README.md) ·
-[Screenshots](#screenshots) · [All guides](docs/README.md)
+[Translation test results](docs/translation-results.md) · [Screenshots](#screenshots) · [All guides](docs/README.md)
 
 ## Screenshots
 
