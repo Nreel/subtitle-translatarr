@@ -45,20 +45,42 @@ analysis are optional. You can use a local or hosted translation service.
 ### Install the app
 
 1. Install [Docker with Compose](https://docs.docker.com/compose/install/)
-   for Linux containers. [Download and extract the project](https://github.com/Nreel/subtitle-translatarr/archive/refs/heads/main.zip).
-   Open the folder containing **docker-compose.yml**. Use this folder for
-   the next three steps. The optional audio service has its own folder.
-2. Edit the existing `volumes` list in [docker-compose.yml](docker-compose.yml).
-   Keep `./data:/data` for your settings and queue. Add one line per media
-   folder. On the left use the real folder on the Docker host. On the right
-   use the path Sonarr or Radarr sees. Omit folders you don't use.
+   for Linux containers. Create a folder named `subtitle-translator` and
+   open it. This setup uses the published image, so you can skip downloading
+   the repository. The optional audio service has its own folder.
+2. Save the complete example below as **docker-compose.yml** in that folder.
+   If you already have the project's [Compose file](docker-compose.yml),
+   edit its existing `volumes` list instead.
 
    ~~~yaml
-   volumes:
-     - ./data:/data
-     - /srv/media/shows:/tv
-     - /srv/media/movies:/movies
+   services:
+     subtitle-translator:
+       image: ghcr.io/nreel/subtitle-translatarr:${SUBTITLE_TRANSLATOR_TAG:-latest}
+       container_name: subtitle-translator
+       restart: unless-stopped
+       ports:
+         - "5760:5760"
+       environment:
+         PORT: 5760
+         DATA_DIR: /data
+         AUDIO_ANALYSIS_URL: ${AUDIO_ANALYSIS_URL:-}
+         AUDIO_SPEECH_MODEL: ${AUDIO_SPEECH_MODEL:-}
+         AUDIO_SPEECH_REVISION: ${AUDIO_SPEECH_REVISION:-}
+         AUDIO_ANALYSIS_REVISION: ${AUDIO_ANALYSIS_REVISION:-community-1}
+         AUDIO_ANALYSIS_TOKEN: ${AUDIO_ANALYSIS_TOKEN:-}
+         AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+         AUTH_PASSWORD: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in .env}
+         TZ: ${TZ:-UTC}
+       volumes:
+         - ./data:/data
+         - /srv/media/shows:/tv
+         - /srv/media/movies:/movies
    ~~~
+
+   Keep `./data:/data` for your settings and queue. Replace
+   `/srv/media/shows` and `/srv/media/movies` with the real folders on the
+   Docker host. To the right of each colon, use the path Sonarr or Radarr
+   sees. Remove the line for any media folder you don't use.
 
    For example, if Sonarr sees `/tv/Example/Season 1`, the first media line
    makes the same episodes available under `/tv` in Subtitle Translator.
@@ -68,6 +90,7 @@ analysis are optional. You can use a local or hosted translation service.
    subtitles will be saved.
 3. Create a private file named `.env` beside `docker-compose.yml`. Replace
    the example password with a unique one **before first startup**.
+   You can leave the audio settings empty and configure them later in the app.
 
    ~~~dotenv
    AUTH_USERNAME=admin
