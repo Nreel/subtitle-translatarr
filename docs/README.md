@@ -5,26 +5,27 @@ Sonarr/Radarr/Bazarr libraries. It probes media files for embedded and sidecar s
 tracks, generates per-season translation context/glossary, translates through a priority
 queue of OpenAI-compatible backends, and writes translated sidecars beside the video.
 
-The application is a single Node.js service (Node built-ins only, no runtime npm
-dependencies) that also serves the static browser UI. ffmpeg/ffprobe are required in the
-runtime image. The Docker image is published to GitHub Container Registry.
+For text translation you need the app and a compatible translation backend.
+The app image includes the browser interface and media tools. Only install
+Inference Server if you want voice grouping or speech recognition.
 
 ## Quick links
 
 | I want to… | Read |
 | --- | --- |
-| Set up the translation PC and audio companion | [Model setup from scratch](model-setup.md) |
+| Choose a translation backend and connect optional audio | [Model setup from scratch](model-setup.md) |
 | Understand how the app is put together | [Architecture](architecture.md) |
 | Configure languages, backends, models, queue, metadata, connections | [Configuration](configuration.md) |
 | Connect Sonarr, Radarr, and Bazarr | [Arr integrations](integrations.md) |
-| Run Gemma in PolyStrata and pyannote on one Windows GPU with an Ubuntu app server | [Step-by-step setup and hardware example](audio-analysis.md) |
+| Install audio analysis | [Linux Docker](../inference-server/README.md#linux-compose) · [Native Linux](../inference-server/README.md#linux-with-python) · [Windows](../inference-server/README.md#windows) |
+| Choose audio options and check results | [Audio guide](audio-analysis.md) · [Shared GPU example](audio-analysis.md#tested-hardware-and-models) |
 | Understand track selection, context, batching, translation, retries, output | [Translation pipeline](translation-pipeline.md) |
 | Understand queued jobs, waiting for backends, live monitoring, dynamic pruning | [Queue & backends](queue-and-backends.md) |
 | Call the HTTP API | [API reference](api-reference.md) |
 | Deploy with Docker Compose, GHCR, SSH, backups, HTTPS | [Deployment](deployment.md) |
 | Develop, test, and release changes | [Development](development.md) |
 | Run the companion dashboard or integrate its API | [Inference Server](inference-server.md) |
-| Package, install or roll back the companion separately | [Standalone ZIP](inference-server.md#standalone-package) · [Windows and Linux Compose](../inference-server/README.md) |
+| Package, install or roll back the companion separately | [Standalone ZIP](inference-server.md#standalone-package) · [Installation guide](../inference-server/README.md) |
 | Try speech recognition with Qwen | [Queue setup, API and cache](inference-server.md#speech-recognition) |
 | Compare scene review and audio-only subtitles | [Local quality trial](scene-evaluation.md) |
 | Compare Gemma settings and listener accuracy | [Dialogue benchmark](dialogue-benchmark.md) |
@@ -32,6 +33,10 @@ runtime image. The Docker image is published to GitHub Container Registry.
 | Work in this repo as a coding agent | [`../AGENTS.md`](../AGENTS.md) |
 
 ## Pull and run the published image
+
+Start with the [quick start](../README.md#quick-start). Run these commands
+in the folder with the app’s `docker-compose.yml` after setting private login
+details and mounting your media. The companion has a separate Compose project.
 
 ```bash
 mkdir -p data
@@ -120,6 +125,7 @@ src/
               context, metadata, arr/webhooks, ffmpeg/subtitle probing
   server/     HTTP server, auth/session handling, static files, API and webhook routes
   web/        static browser UI (ES modules, CSS, no build step)
+inference-server/  optional Python audio service, dashboard and Compose files
 test/         node:test unit/integration tests and mock Arr/OpenAI-compatible helpers
 deploy/       deploy.sh template compose file
 .github/      build (main/PR) and release (v* tag -> GHCR + GitHub release) workflows

@@ -286,7 +286,7 @@ Use **Settings → Connections → Path mappings** when paths reported by Sonarr
 differ from paths visible inside the Subtitle Translator container:
 
 ```json
-{ "from": "/mnt/seagate/Media/Shows", "to": "/media" }
+{ "from": "/srv/media/shows", "to": "/media" }
 ```
 
 Rules:

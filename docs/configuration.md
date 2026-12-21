@@ -550,7 +550,7 @@ temperature 0.2 and an 8192-token output budget, and degrades `json_schema` →
 **Settings → Audio analysis** manages the pyannote service URL, masked token and
 automatic health checks. The check interval defaults to 300 seconds, accepts 60–86400
 and uses 0 to disable polling. Test connection checks the displayed address without
-sending audio. The device badge shows the mode selected on the service PC.
+sending audio. The device badge shows the device used by Inference Server.
 
 Set the subtitle server environment variable `AUDIO_ANALYSIS_REVISION` (default
 `community-1`) to a new identifier after changing models or analysis options at
@@ -566,7 +566,7 @@ Enabled independently of voice matching. The same `audioOffline` policy controls
 The subtitle server expects Qwen3-ASR-1.7B at revision
 `7278e1e70fe206f11671096ffdd38061171dd6e5`. Set `AUDIO_SPEECH_MODEL` and
 `AUDIO_SPEECH_REVISION` together for [another speech model](model-setup.md#change-the-speech-model).
-Both identify cached transcripts even when the PC is offline.
+Both identify cached transcripts even when Inference Server is offline.
 The supplied Compose files pass these variables and `AUDIO_ANALYSIS_REVISION`
 to the app. Recreate the container after editing its environment. An alternate
 model with no matching revision configured locally falls back to text with a

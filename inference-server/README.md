@@ -1,46 +1,31 @@
 # Inference Server
 
-This is the audio companion for Subtitle Translator. Install it once on the
-machine that will process audio. Your library stays on the subtitle server.
-
-## Already installed? Start here
-
-1. Start your translation backend. For the shared GPU setup, start your usual
-   Gemma profile in PolyStrata. Leave it running.
-2. On Windows open PowerShell in the folder containing `start.ps1`. Run
-   **one** [launch command](#choose-one-launch-command). On a PC with a
-   preconfigured **Start GPU.cmd**, double-click that instead. On Linux run
-   `docker compose up -d` with the same Compose files you installed.
-3. Wait for **Listening**. Open the address printed in the window. Sign in
-   with the contents of `admin.token`. Check **Models**. An audio model that
-   says **Ready to load on request** is normal.
-4. Leave the service running. The subtitle app starts work automatically
-   when the relevant audio option is enabled and an episode is queued.
-5. To stop, press Ctrl+C once in the service window and wait for **Service
-   stopped**. For a background Windows instance create an empty
-   `stop.request` file in the configuration folder. A configured **Stop.cmd**
-   does this for you. Wait for the active job and GPU recovery to finish.
+This optional service helps Subtitle Translator group voices and recognize
+speech. It includes a web dashboard on port 5761. If you only want to translate
+existing subtitle text, skip this installation. Your translation model runs
+separately.
 
 ## First installation
 
-| What you want | What to install |
-| --- | --- |
-| Translate existing subtitles only | An OpenAI-compatible translation backend. Skip this companion. |
-| Identify recurring voices | Community-1 and the companion |
-| Also use speech for meaning | Add Qwen3-ASR or multilingual Whisper Tiny and the ASR packages |
-| Share the GPU with Gemma automatically | Add the local PolyStrata options below |
+1. Choose **one** installation below for the machine that will process audio.
+   It needs no media folders, library credentials or Node.js.
+2. Extract `inference-server.zip` into a private folder, or open the
+   repository's `inference-server` folder. Run commands from the directory
+   containing `server.py` and `compose.yaml`. Keep the files together.
+3. Install the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli)
+   where you download the models. Check `hf --help`. Complete the common
+   download step below, then follow your installation guide.
 
-Community-1 is required by this companion even when the voice option in the
-subtitle app is off. No alignment model, media share or Node install is
-needed here. The ZIP excludes models and passwords.
+| Installation | What you need | Start again after setup |
+| --- | --- | --- |
+| [Linux Docker Compose](#linux-compose) | Docker Engine with Compose. No host Python environment for inference. | `docker compose up -d --wait` with the same files |
+| [Linux with Python](#linux-with-python) | Python 3.12 via uv, no Docker needed | Repeat the chosen Python launch command |
+| [Windows](#windows) | PowerShell 7 and uv, no Docker needed | Repeat the chosen `start.ps1` command |
 
-Extract the ZIP into a private folder or use the repository's
-`inference-server` directory. Open a terminal there. Confirm you see
-`server.py`, `standby.py`, `tasks.py` and `start.ps1`. Keep all files together.
-On Windows install [PowerShell 7](https://github.com/PowerShell/PowerShell/releases),
-[uv](https://docs.astral.sh/uv/getting-started/installation/) and the
-[Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli).
-Verify with `uv --version` and `hf --help`. For NVIDIA check `nvidia-smi`.
+CPU works without a graphics card. For NVIDIA, check `nvidia-smi` first.
+Use one setup per folder. Keep downloaded models, passwords and logs private.
+A new service needs its own `service.token`. On upgrades [keep your existing
+credentials](#upgrade-and-rollback).
 
 ### Download the models once
 
@@ -53,15 +38,123 @@ hf auth login
 hf download pyannote/speaker-diarization-community-1 --local-dir model
 ~~~
 
-Check for `model/config.yaml`. For optional transcription also run
+Confirm that `model/config.yaml` exists. Community-1 is required even for
+speech-only use. Stop downloading here if you only need voice grouping.
+
+For speech recognition choose **one** additional download. Qwen3-ASR-1.7B
+matches the subtitle app defaults. Use a separate directory for each model.
 
 ~~~sh
 hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir qwen-asr
 ~~~
 
+For a smaller CPU installation, use multilingual [Whisper Tiny](#try-multilingual-whisper-tiny).
+Follow that section for its download and the two required subtitle app settings.
+
+## Linux Compose
+
+Use [Docker Engine and Compose](https://docs.docker.com/compose/install/)
+on Linux x86-64. The companion builds locally. It is separate from the
+published Subtitle Translator image. The build downloads Python packages.
+Weights are mounted read-only and credentials stay outside the image.
+
+**1. Prepare private storage.** On a fresh installation with standard Linux
+Docker permissions, create the configuration directory for container user
+10001. Run these commands once. Do not replace an existing token.
+
+~~~sh
+sudo install -d -m 700 -o 10001 -g 10001 config
+sudo sh -c 'umask 077 && set -C && openssl rand -hex 32 > config/service.token && chown 10001:10001 config/service.token'
+~~~
+
+Allow UID 10001 to read model files and enter the model directories.
+If using rootless Docker or user namespaces, account for the host UID mapping.
+Keep `config` writable and private. The named cache volume is disposable.
+
+**2. Choose a configuration.** Create a file called `.env` next to
+`compose.yaml` with **one** of the following settings. This keeps the
+choice across terminal sessions. The GPU options require a working
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+and compatible driver. Test Docker access with
+`docker run --rm --gpus all ubuntu:24.04 nvidia-smi` before building for GPU.
+A working host driver alone does not prove container access. On Windows,
+[Docker Desktop GPU passthrough](https://docs.docker.com/desktop/features/gpu/)
+requires its WSL 2 backend. Linux Docker CPU inference has been tested
+with Community-1 and Whisper Tiny. The CUDA image builds, but GPU inference
+inside Docker still needs validation.
+
+| Audio features | Line to put in the companion’s `.env` |
+| --- | --- |
+| CPU, voices only | `COMPOSE_FILE=compose.yaml` |
+| CPU, voices and Whisper Tiny | `COMPOSE_FILE=compose.yaml:compose.cpu-asr.yaml` |
+| NVIDIA, voices only | `COMPOSE_FILE=compose.yaml:compose.gpu.yaml` |
+| NVIDIA, voices and Qwen | `COMPOSE_FILE=compose.yaml:compose.gpu.yaml:compose.gpu-asr.yaml` |
+
+The CPU speech option expects `./whisper-tiny`. The GPU speech option
+expects `./qwen-asr`. To use another supported folder, add
+`ASR_MODEL_DIR=./qwen-asr` or your chosen path on its own line.
+Larger models need more memory. For another computer to connect, see
+[network setup](#connect-and-verify) before starting.
+
+**3. Build and start.** The first build can take several minutes.
+
+~~~sh
+docker compose config -q
+docker compose up --build -d --wait
+docker compose ps
+docker compose logs --tail 30
+~~~
+
+Look for **healthy**. The check authenticates against the voice service.
+It does not transcribe audio. Check the model and run a new task below.
+Use `docker compose logs -f` to watch progress. Ctrl+C exits the log
+viewer. Run `docker compose stop` when idle to stop the service.
+
+## Linux with Python
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+OpenSSL. Use a fresh folder owned by your user. For CPU leave the index
+as shown. For NVIDIA replace `cpu` in the index URL with `cu128`.
+
+~~~sh
+umask 077
+mkdir -p config
+( set -C; openssl rand -hex 32 > config/service.token )
+uv venv --python 3.12 .venv
+uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0 torchaudio==2.10.0
+uv pip install -r requirements.txt
+~~~
+
+For speech also run
+
+~~~sh
+uv pip install -r requirements.txt -r requirements-asr.txt
+~~~
+
+Check the environment with `uv pip check`. Start **one** of these examples.
+Use `--device cpu` or `--device cuda` to match the installation. For other
+model folders, change `--model` and `--asr-model`. Omit the latter for
+voices alone.
+
+~~~sh
+# Local CPU, voices only
+.venv/bin/python server.py --config config --model model --device cpu
+
+# Local CPU with speech
+.venv/bin/python server.py --config config --model model --device cpu --asr-model whisper-tiny
+
+# NVIDIA with speech, listening on your private network address
+.venv/bin/python server.py --config config --model model --device cuda --asr-model qwen-asr --host 192.168.1.50 --memory-mode saving
+~~~
+
+Replace the example IP with this computer's address or omit `--host` for
+local access. Add `--port 15761` to use another port. Check **Listening**
+and follow `tail -f config/progress.log` in a second terminal.
+Press Ctrl+C once in the service terminal to stop. Wait for **Service stopped**.
+
 ## Windows
 
-Use PowerShell 7 and uv. Start in a fresh private folder. These NVIDIA wheels
+Install [PowerShell 7](https://github.com/PowerShell/PowerShell/releases) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Start in a fresh private folder. These NVIDIA wheels
 also support CPU use. For CPU only, change cu128 to cpu and cuda to cpu.
 
 ~~~powershell
@@ -90,7 +183,7 @@ is on another computer, use the PC's actual private IPv4 address from
 # Voices only, local PC
 .\start.ps1 -Device cpu
 
-# Voices only, accessible to Ubuntu
+# Voices only, accessible to another machine
 .\start.ps1 -Listen 192.168.1.50 -Device cuda
 
 # Voices and speech, sufficient dedicated GPU memory
@@ -117,9 +210,13 @@ service port. It is separate from the translation backend port.
 
 ## Model memory
 
-If your translator and voice model cannot fit together, start the shared
-GPU command above with `-MemoryMode saving` appended. This also works on
-first launch before you can open the dashboard. With the explicit local
+If a translator shares your GPU, reserve space for it while it is running. Memory saving can separate the two audio models. Only an explicitly
+configured local PolyStrata profile can enter standby automatically.
+
+For the shared Windows GPU command append `-MemoryMode saving`. For Python with CUDA
+and a compatible local loopback endpoint use
+`--memory-mode saving --polystrata-model MODEL_ID --polystrata-port 8780`.
+These flags work on first launch before you open the dashboard. With the explicit local
 profile, one uncached episode can run in the following order.
 
 1. Check the profile and put an idle translator in standby.
@@ -160,69 +257,66 @@ fit the largest individual model and its working space. On Windows ensure
 the NVIDIA driver provides `nvidia-smi.exe` in System32. If GPU memory
 cannot be checked, GPU tasks fail safely. Try CPU or a smaller model.
 
-## Linux Compose
-
-Use Docker Engine with Compose on Linux x86-64. For a GPU, install compatible
-NVIDIA drivers and configure NVIDIA Container Toolkit for Docker first.
-The container runs as UID 10001. Allow it to read the model files and
-traverse their directories. Keep config private. On a fresh host run
-
-~~~sh
-sudo install -d -m 700 -o 10001 -g 10001 config
-sudo sh -c 'umask 077 && set -C && openssl rand -hex 32 > config/service.token && chown 10001:10001 config/service.token'
-~~~
-
-Run only one of the following lines. The two GPU variants are experimental.
-
-~~~sh
-# CPU
-export COMPOSE_FILE=compose.yaml
-# NVIDIA
-export COMPOSE_FILE=compose.yaml:compose.gpu.yaml
-# NVIDIA with transcription
-export COMPOSE_FILE=compose.yaml:compose.gpu.yaml:compose.gpu-asr.yaml
-~~~
-
-Use the same selection for every command. Give each installation its own
-project name with `export COMPOSE_PROJECT_NAME=inference1`. Run
-
-~~~sh
-docker compose config -q
-docker compose up --build -d --wait
-docker compose ps
-docker compose logs --tail 30
-~~~
-
-The image includes the engines. Model directories are mounted read-only.
-The named cache volume is disposable. Credentials and logs live in config.
-The health check tests authenticated Community-1 readiness. If unhealthy,
-check logs, file permissions, the selected device and available memory.
-
 ## Connect and verify
 
-Open http://127.0.0.1:5761 and sign in with the generated `admin.token`
-(inside config on Linux). Check Models for Community-1 and the expected
-device. Keep the password separate from `service.token`. For another host
-set `INFERENCE_BIND` to your private LAN IP before Compose up or append
-`-Listen YOUR_LAN_IP` to the Windows launch command. Restrict access to
-trusted clients. Use TLS or a tunnel across networks.
+1. Open `http://127.0.0.1:5761` on the service host for a local installation.
+   If you bound the service to a private address, use that address instead.
+   Sign in with **admin.token**, created on first start. Check **Models**.
+   “Ready to load on request” is normal. Look in `config/` for the Linux
+   commands above or beside `start.ps1` for the default Windows setup.
+   With Compose you can read each token privately using
+   `sudo cat config/admin.token` or `sudo cat config/service.token`.
+2. Choose how **Subtitle Translator** will reach the companion. The default
+   address is local only. Port 5761 serves both the dashboard and API.
+   Restrict it to trusted clients. Use TLS or a secure tunnel across networks.
+3. In **Settings → Audio analysis**, enter the reachable URL without `/v1`
+   and the contents of **service.token**. Test, save and enable the options
+   you want. A Hugging Face token is only for downloads.
+4. Queue a file with timed text subtitles and supported tagged audio.
+   Check **Activity** and **Queue → Active jobs**. Use an uncached file to
+   test speech. Cached results can skip the service entirely. Qwen requires
+   at least 6 GiB free on CUDA before loading.
 
-In Subtitle Translator open Settings → Audio analysis. Enter the reachable
-URL and contents of `service.token`, test and save. Enable the desired options.
-Try one uncached episode and check Activity. Speech needs a compatible
-subtitle app and supported tagged audio. Only an uncached transcription exercises speech model
-loading. Qwen requires at least 6 GiB free before loading on CUDA. The
-provided Linux Compose files use independently managed translation backends.
+### Another machine on your network
+
+Use the private address of the machine running Inference Server, for example
+`http://192.168.1.50:5761`. Use `--host 192.168.1.50` on native Linux,
+`-Listen 192.168.1.50` on Windows, or add `INFERENCE_BIND=192.168.1.50`
+to the companion’s Compose `.env` and run `docker compose up -d --wait`.
+Use your actual address. A container cannot reach another service through
+its own `localhost`.
+
+### Both services in Docker on one host
+
+Keep the default loopback port for the browser. Connect the services via
+a [shared private network](https://docs.docker.com/compose/how-tos/networking/#use-an-existing-external-network).
+Run `docker network create subtitle-audio` once. In **both** Compose files
+merge the following network entries, using `inference` as the service name
+in the companion file and `subtitle-translator` in the app file. Keep your
+existing networks and other settings.
+
+~~~yaml
+services:
+  inference:
+    networks: [default, subtitle-audio]
+networks:
+  subtitle-audio:
+    external: true
+~~~
+
+Apply each project with `docker compose up -d` when idle. In the app use
+`http://inference:5761`. This name works inside the shared network. Open
+the dashboard through the published port in your browser.
 
 ## If something looks wrong
 
 | Symptom | Check |
 | --- | --- |
 | Browser cannot connect | Wait for Listening. Use the IP and port printed there. Check firewall and that the previous service is stopped. |
-| Dashboard opens but login fails | Read `admin.token` from the current configuration folder. The Ubuntu connection uses `service.token`. The download token is different again. |
-| Ubuntu reports offline | Test the LAN address from Ubuntu. Using localhost in Docker points inside that container. Check the service token and save the connection. |
+| Dashboard opens but login fails | Read `admin.token` from the current configuration folder. The subtitle app connection uses `service.token`. The download token is different again. |
+| Subtitle Translator reports offline | Test the address from the app container. Using localhost in Docker points inside that container. Check the service token and save the connection. |
 | GPU unavailable | Verify the NVIDIA driver and CUDA build of PyTorch. Try the CPU voice test. |
-| Speech is missing | Check Models, the optional dependencies, audio language tag, selected subtitle track and Queue history. Cache hits intentionally skip the PC. |
+| Speech is missing | Check Models, the optional dependencies, audio language tag, selected subtitle track and Queue history. Cache hits intentionally skip inference. |
 | PolyStrata recovery needed | Keep the original profile running and idle. Check its port and model name. Restart the companion to retry recovery. Preserve `restore-polystrata.json` while recovery is pending. |
 
 For several episodes, the service may keep the speech model loaded between
@@ -244,14 +338,15 @@ variant and arbitrary model directories are unsupported.
 
 1. In the companion folder, download the pinned weights to a new directory.
 
-~~~powershell
-hf download openai/whisper-tiny --revision 169d4a4341b33bc18d8881c4b69c2e104e1cc0af --include "*.json" --include "merges.txt" --include "model.safetensors" --local-dir .\whisper-tiny
+~~~sh
+hf download openai/whisper-tiny --revision 169d4a4341b33bc18d8881c4b69c2e104e1cc0af --include "*.json" --include "merges.txt" --include "model.safetensors" --local-dir whisper-tiny
 ~~~
 
 2. Wait for the queue and any shared GPU group to finish. Stop the companion.
    Start it with your usual options, replacing the speech path with
-   `-AsrModel .\whisper-tiny`. For Linux Compose with the GPU ASR override,
-   set `ASR_MODEL_DIR=./whisper-tiny` in the companion project environment
+   `--asr-model ./whisper-tiny` on Linux or `-AsrModel ./whisper-tiny` on
+   Windows. For Compose choose a speech configuration and set
+   `ASR_MODEL_DIR=./whisper-tiny` in the companion project environment
    and recreate the service. The mount stays read-only.
 3. Under **Models**, check the reported name, revision and language codes.
    Merge both values below into the subtitle app service environment.
@@ -274,7 +369,10 @@ environment:
 
 ## Upgrade and rollback
 
-Wait for idle. Back up scripts, credentials and settings privately. Keep the
+Wait for idle and check the dashboard for pending model recovery. Complete
+recovery with the original profile first. Preserve the configuration folder
+(including the saved memory mode), launcher options and Compose `.env`.
+Back up scripts, credentials and settings privately. Keep the
 old installation intact. Stop it with Ctrl+C or `docker compose stop`.
 Extract the new archive in a separate directory. Reuse the weights and copy
 both token files with their original permissions (legacy installs may have

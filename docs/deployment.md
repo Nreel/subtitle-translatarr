@@ -1,7 +1,10 @@
 # Deployment
 
 The optional [Inference Server](inference-server.md#standalone-package)
-has its own package and [Compose project](../inference-server/README.md#linux-compose).
+runs separately. Choose [Linux Docker Compose](../inference-server/README.md#linux-compose),
+[native Linux](../inference-server/README.md#linux-with-python) or
+[Windows](../inference-server/README.md#windows). The app and companion
+can run on different systems. See [connection examples](model-setup.md#choose-an-address).
 Its dependencies and weights stay out of the subtitle image. Upgrade one
 service at a time while idle. Verify the audio connection before enabling
 speech and disable that option before reverting to a legacy service.
@@ -103,24 +106,28 @@ The repository's root `docker-compose.yml` uses the GHCR image and also supports
 
 `deploy.sh` builds from source on a remote Docker host, syncs the build context via SSH,
 and restarts the stack. It requires `ssh` and `tar` locally and Docker Compose on the host.
-Configure `.env` (ignored by git); see `.env.example` for full comments.
+The following are **examples** for the optional SSH script. Set every value
+for your own host in a private `.env` before use. The script retains legacy
+fallbacks for omitted values. Review the dry run before connecting.
+For ordinary Compose installs use `AUTH_USERNAME` and `AUTH_PASSWORD`
+instead of the `DEPLOY_` variables.
 
-| Variable | Default | Meaning |
+| Variable | Example | Meaning |
 | --- | --- | --- |
-| `DEPLOY_SSH_HOST` | `ubuntu-server` | SSH config alias or `user@host`. |
+| `DEPLOY_SSH_HOST` | `subtitle-server` | SSH config alias or `user@host`. |
 | `DEPLOY_REMOTE_COMPOSE` | `/opt/stacks/subtitle-translator/compose.yaml` | Remote compose path; parent directory is the build context. |
-| `DEPLOY_REMOTE_DATA_DIR` | `/home/nreel/docker-data/subtitle-translator` | Remote persistent data directory (mounted at `/data`). |
+| `DEPLOY_REMOTE_DATA_DIR` | `/srv/docker-data/subtitle-translator` | Remote persistent data directory (mounted at `/data`). |
 | `DEPLOY_OVERWRITE_COMPOSE` | `false` | `true` renders `deploy/compose.yaml` over remote compose (backup `.bak` kept); `false` keeps existing compose and only installs template if missing. |
 | `DEPLOY_ERASE_DATA` | `false` | DANGER: deletes remote data directory first. |
-| `DEPLOY_PUBLIC_URL` | `http://192.168.1.212:5760` | URL used for Arcane link metadata and health check. |
+| `DEPLOY_PUBLIC_URL` | `http://192.168.1.50:5760` | URL used for Arcane link metadata and health check. |
 | `DEPLOY_AUTH_USERNAME` / `DEPLOY_AUTH_PASSWORD` | `admin` / `admin` | Initial credentials used only when rendering compose for first deploy. |
-| `DEPLOY_TZ` | `Europe/Kyiv` | Rendered compose timezone. |
-| `DEPLOY_MEDIA_SHOWS_DIR` / `DEPLOY_MEDIA_MOVIES_DIR` | `/mnt/seagate/Media/Shows` / `/mnt/seagate/Media/Movies` | Media mount paths rendered into compose. |
+| `DEPLOY_TZ` | `UTC` | Rendered compose timezone. |
+| `DEPLOY_MEDIA_SHOWS_DIR` / `DEPLOY_MEDIA_MOVIES_DIR` | `/srv/media/shows` / `/srv/media/movies` | Media mount paths rendered into compose. |
 
 Workflow:
 
 ```bash
-cp .env.example .env   # edit values
+cp -n .env.example .env   # preserve an existing file, then edit it
 bash deploy.sh --dry-run
 bash deploy.sh
 ```
@@ -205,5 +212,5 @@ Verify the workflow (`gh run list --workflow "Release Container"`) and test pull
 ## Optional voice analysis
 
 Use Settings → Audio analysis, or follow [audio analysis setup](audio-analysis.md) to configure
-`AUDIO_ANALYSIS_URL` and `AUDIO_ANALYSIS_TOKEN` for a separate pyannote service.
+`AUDIO_ANALYSIS_URL` and `AUDIO_ANALYSIS_TOKEN` for Inference Server. See [Linux and Windows installation](../inference-server/README.md).
 The default app image requires neither Python nor GPU access.

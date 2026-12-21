@@ -75,7 +75,7 @@ before translation and the number of transcripts held for later use.
 For episodes A and B with both options enabled, the usual order is
 voice matching A, voice matching B, transcription A,
 transcription B, translation A, translation B. Each audio step checks its
-own cache before contacting the PC. Cached episodes count toward the four
+own cache before contacting Inference Server. Cached episodes count toward the four
 places, but only missing results need model requests. Calls are sequential.
 Season context can still run before translation, and a blocked episode can
 yield to another ready member. Verification retains its place in queue order.

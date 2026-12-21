@@ -1,13 +1,48 @@
 # Audio translation implementation and handoff
 
-## Release preparation — v2.15.1
+## Current checkpoint — portable setup and Linux validation
 
-Task 10 was committed in e2234cf. The user subsequently requested an
-Ubuntu deployment, push and release. The preflight found v2.15.0 idle,
-with a reachable companion. No companion upgrade is needed. Confirm
-completion from the running app, GitHub release and container workflow
-before relying on the new version. Earlier local-only notes describe
-the audit checkpoint.
+Baseline 8ee262f, v2.15.1, released after task 10 (e2234cf). Confirmed
+the app deployment, GitHub release, attached companion ZIP and multi-arch
+image publication. The following changes are local only. No production
+settings, profiles, media, jobs or installed companion files changed.
+
+* Reworked both READMEs, setup, deployment, connection examples and audio
+  guides around service roles. Keep hardware measurements separate from
+  requirements. The SSH environment sample now uses example values.
+  Existing deploy.sh fallbacks remain unchanged for compatibility.
+* Added a CPU speech Compose override, packaged it and included it in CI
+  Compose validation. It defaults to multilingual Whisper Tiny. The app
+  still expects Qwen3-ASR-1.7B unless configured otherwise. Set both speech
+  variables in the subtitle app for Whisper. The published v2.15.1 archive
+  does not include the new override. Use this checkout pending a release.
+* Linux x86-64 Docker Engine with Compose on the test server ran the
+  packaged CPU voice service and then CPU speech with the new override.
+  Synthetic 16 kHz mono FLAC only. Checked dashboard HTTP, missing-token
+  rejection, authenticated readiness, voice grouping, transcription,
+  second-container name resolution on a shared network, restart with the
+  saved token, repeat transcription and graceful stop. One voice detected.
+  Whisper Tiny got most words but misheard a time of day twice. Do not
+  extrapolate model quality or full-episode performance from this test.
+* Native Python 3.12 in Linux under WSL 2, isolated uv environments, passed
+  Community-1 on CPU and CUDA. Memory saving on CUDA then transcribed the
+  same clip accurately with Qwen3-ASR-1.7B. Native services stopped cleanly.
+  No managed standby test here. Installed services were stopped by the
+  user for the GPU trial and the user was notified when free to restart.
+* CUDA Docker image with speech built and imported both speech engines
+  offline. Docker Desktop's current LinuxKit engine could not start a GPU
+  container (missing libnvidia-ml.so.1 at runtime initialization). WSL CUDA
+  works separately. No switch of Docker engines or driver changes. Treat
+  container GPU execution as unverified. Next validation needs a working
+  NVIDIA Container Toolkit host or GPU-enabled Docker Desktop WSL 2 backend.
+  Check nvidia-smi inside a container first, then run both real operations.
+  The slim image warns about TorchCodec during the build. SoundFile handles
+  the supported FLAC input successfully. Avoid adding unused codecs.
+* Removed isolated projects, test credentials, downloaded dependency
+  environments, model copies and large image layers. Returned Docker
+  Desktop to stopped. Checked 29 companion tests, packaged files, four
+  Compose variants, dashboard syntax and documentation links. No Node
+  runtime changes. No deployment, push or release for this milestone.
 
 ## Previous checkpoint — task 10 reliability audit complete locally
 

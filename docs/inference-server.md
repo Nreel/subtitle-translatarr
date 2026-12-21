@@ -3,7 +3,7 @@
 This optional Python companion runs pyannote Community-1 and serves a browser dashboard
 on the same port. It groups voices. The Node application still owns media, subtitle
 timings, character matching, translation and the durable queue. PolyStrata stays
-under your control. [transcription](#speech-recognition) is an optional translation step.
+under your control. [Transcription](#speech-recognition) is an optional translation step.
 The Node queue [groups requests](queue-and-backends.md#automatic-audio-groups)
 to allow reuse of a warm speech model. It never sends load or unload commands
 to PolyStrata. The companion can do this locally when [explicitly configured](model-setup.md#3-start-both-services).
@@ -15,6 +15,9 @@ Download `inference-server.zip` from the [v2.15.1 release](https://github.com/Nr
 or run `python inference-server/package_server.py` from the repository root
 with Python 3.12+. Extract the ZIP (local builds use `dist/inference-server.zip`) to a new private
 directory and follow the included [installation and rollback guide](../inference-server/README.md).
+For CPU speech, check that the extracted folder contains `compose.cpu-asr.yaml`.
+The v2.15.1 ZIP predates this option. Use the current source folder or build
+the ZIP from this checkout if the file is missing.
 The independent Build workflow job also tests the extracted package and
 uploads it as a CI artifact. Unpack the artifact wrapper first if present.
 The allowlist includes the launcher, engines, dashboard, dependency lists,
@@ -22,33 +25,30 @@ Compose files, Docker build inputs, guide and license. Provision dependencies,
 credentials and model weights separately. No companion image is published
 by the subtitle app release workflow.
 
-## Windows setup and upgrades
+## Installation and upgrades
 
-For a clean install follow [Install pyannote on Windows](audio-analysis.md#2-install-pyannote-on-windows).
-To try this checkout alongside an existing installation, use a **different port**.
-This example runs on CPU with the existing environment and weights. It keeps logs
-and the dashboard password in the new companion folder. Set a separate service
-token there if testing the versioned API.
+Start with [model setup](model-setup.md) for the whole workflow or use
+the companion instructions for your platform.
 
-~~~powershell
-$old = 'E:\Personal\AI\pyannote-audio'
-.\inference-server\start.ps1 -Device cpu -Port 15761 -Python "$old\.venv\Scripts\python.exe" -Model "$old\model"
-~~~
+| Method | Installation | Configuration and logs |
+| --- | --- | --- |
+| Docker on Linux | [Compose](../inference-server/README.md#linux-compose) | `./config` mounted at `/config` |
+| Native Linux | [Python and uv](../inference-server/README.md#linux-with-python) | `--config config` in the example |
+| Native Windows | [PowerShell and uv](../inference-server/README.md#windows) | Launcher folder unless you pass `-Config` |
 
-Open http://127.0.0.1:15761/ in that example. For a permanent upgrade, wait for
-idle, press Ctrl+C once and wait for **Service stopped**. Save the existing
-scripts outside the service folder, then copy the files as shown in the
-[Windows installation instructions](audio-analysis.md#2-install-pyannote-on-windows).
-Keep the existing model folder, virtual environment and service.token. Skip the
-download and installation steps if those versions already match. Existing
-CPU and GPU commands still work. To roll back, stop the companion and restore
-the saved scripts. The old audio-service entry point inside a checkout needs
-its sibling inference-server directory. Copying just two files no longer works.
+For a parallel test, use a separate configuration directory, credentials
+and port (`INFERENCE_PORT` for Compose, `--port` for Python or `-Port` for
+PowerShell). Use a separate Compose project name. Do not manage the
+same translation profile from two instances. For a permanent change,
+follow [upgrade and rollback](../inference-server/README.md#upgrade-and-rollback).
+The old standalone pyannote entry point needs its sibling companion files.
+Use the complete package.
 
-The default address is http://127.0.0.1:5761/. With -Listen, use that address
-instead of 127.0.0.1. Keep this service on a trusted private network. Use a
-TLS proxy or secure tunnel across networks and preserve the public Host header.
-Do not expose the Python server to the public internet.
+## Sign in and connect
+
+Local installs default to http://127.0.0.1:5761/. See [connection examples](model-setup.md#choose-an-address)
+for other hosts and containers. Keep this service private. Use a TLS proxy or
+secure tunnel across networks and preserve the public Host header.
 
 * **Dashboard password** is generated in admin.token on first start. Open the
   file locally to sign in. To rotate, stop the service, move the file to a
@@ -92,21 +92,13 @@ The queue checks model and language support on a cache miss. Follow the
 [translation guide](audio-analysis.md#speech-for-translation)
 for track choice, evidence and retries. The dashboard displays live progress.
 
-For Windows, use a separate Python 3.12 environment with the same PyTorch
-and Community-1 setup as in the [audio guide](audio-analysis.md). From the
-companion directory install the optional packages and download the pinned
-[Qwen3-ASR-1.7B weights](https://huggingface.co/Qwen/Qwen3-ASR-1.7B).
-Set a private service.token before testing. Use a separate port if needed.
-
-~~~powershell
-uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-asr.txt
-hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir .\qwen-asr
-.\start.ps1 -Device cuda -AsrModel .\qwen-asr -Port 15761
-~~~
-
-Omit -AsrModel to disable. For experimental Docker builds add
-`--build-arg WITH_ASR=1`, mount the weights read-only at /speech and
-append `--asr-model /speech` to the image command. This path needs Linux testing.
+Follow [model downloads](../inference-server/README.md#download-the-models-once)
+and your installation guide. Native installs need `requirements-asr.txt`
+alongside `requirements.txt` and a model directory at startup
+(`--asr-model` in Python, `-AsrModel` in PowerShell). In Compose use
+the speech override for your device. It builds with `WITH_ASR=1` and mounts
+the selected model read-only at `/speech`. Omit the override or model
+argument for voices alone.
 
 Community-1 must be ready. Qwen loads on demand. On CUDA it requires at least
 6 GiB free before loading, a conservative check for the tested setup.
@@ -202,7 +194,7 @@ on all service requests when a token is configured, including health checks.
 
 | Method and path | Behaviour |
 | --- | --- |
-| GET /health | Plain ready and X-Audio-Device (cpu or cuda) when loaded. Returns 503 if unavailable. |
+| GET /health | Plain ready and X-Audio-Device (cpu or cuda) when the base voice service is ready. A model may load on demand. Returns 503 if unavailable. |
 | POST /diarize | Existing Node client. Send raw FLAC with Content-Length. Returns whitespace heartbeats then a JSON object containing turns. Check the final body for errors even after HTTP 200. Busy returns 503. |
 | GET /v1/capabilities | API version, model, engine version, device, memory in bytes when available, readiness, limits and supported operations. |
 | POST /v1/tasks | Send the same FLAC body and X-Task-Id (1–80 ASCII letters, digits, underscores or hyphens). Optional X-Operation defaults to diarize. Optional X-Episode is a printable ASCII label up to 100 characters. Returns task state with 202 while active or 200 when complete. |
@@ -236,7 +228,7 @@ with cue windows and optional Japanese vocabulary.
 
 ## Check PolyStrata standby
 
-This optional developer check runs from the repository root on the same PC
+This optional developer check runs from the repository root on the same machine
 as PolyStrata. The companion never runs it automatically. Use the actual
 listening port and exact model ID. If authentication is enabled, set
 POLYSTRATA_API_KEY privately in your shell. The default command only reads
@@ -247,7 +239,7 @@ $model = 'gemma-4-26b-a4b-qat-ud-q4_k_xl'
 python inference-server/check_polystrata.py --port 8780 --model $model
 ~~~
 
-For the full check, reserve the PC for testing, verify the subtitle queue is
+For the full check, reserve the machine for testing, verify the subtitle queue is
 empty and keep other clients idle. Use a single GPU (NVIDIA index 0) with
 nvidia-smi, Python 3.12+ and Node 24 available. The test temporarily unloads
 the model and may clear its prompt cache. Allow time to reload.
@@ -281,13 +273,30 @@ docker build --target console -t subtitle-inference:check inference-server
 docker run --rm -i --network none --entrypoint python subtitle-inference:check - < inference-server/smoke.py
 ~~~
 
-For [Linux Compose](../inference-server/README.md#linux-compose), use the CPU
-configuration or layer the NVIDIA override and optional speech override
-on top. Check the merged configuration with `docker compose config`. For GPU
-use, verify the CUDA wheel index, a single NVIDIA device reservation and
-`--device cuda`. For speech, also check WITH_ASR=1 and the read-only /speech
-mount. After startup, check Models and run an uncached request for each
-enabled operation. Only the CPU runtime has passed a Linux inference trial.
+For [Linux Compose](../inference-server/README.md#linux-compose), check
+the merged configuration with `docker compose config`. The CPU speech
+override runs independently of the GPU files. For GPU use, verify the CUDA
+wheel index, a single NVIDIA device reservation and `--device cuda`. For
+speech, check `WITH_ASR=1` and the read-only `/speech` mount. After startup,
+check **Models** and run an uncached request for each enabled operation.
+
+### What has been tested
+
+| Environment | Validation |
+| --- | --- |
+| Linux x86-64 Docker Engine, CPU | Community-1 alone and with multilingual Whisper Tiny, including authenticated tasks and a shared Docker network |
+| Linux x86-64 under WSL 2, native Python | Community-1 on CPU and NVIDIA CUDA, plus Qwen3-ASR-1.7B on CUDA |
+| Native Windows | Community-1 and supported speech adapters. See [hardware example](audio-analysis.md#tested-hardware-and-models). |
+| Linux container with NVIDIA | Image built and both speech libraries imported. **GPU inference remains unverified** because the Docker host could not expose the GPU. |
+
+The Linux trials used a short synthetic voice clip. They check that the
+service can process audio, not long recordings, translation quality or
+speed. A native CUDA test does not verify GPU passthrough. On Windows,
+[Docker Desktop requires its WSL 2 backend](https://docs.docker.com/desktop/features/gpu/)
+for NVIDIA passthrough. Run the container GPU check in the setup guide first.
+The slim image can warn about missing TorchCodec FFmpeg libraries during
+the import check. The companion decodes the supplied FLAC with SoundFile
+and passes samples to Community-1. The CPU test verified that path.
 
 For a standalone CPU container, put service.token in a private config directory.
 Make config and cache writable by UID 10001. Mount the Community-1 directory

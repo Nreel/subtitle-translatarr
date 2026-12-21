@@ -9,7 +9,7 @@ automatically. The companion can [manage local PolyStrata standby](model-setup.m
 
 ## Ownership
 
-Keep both applications in this repository. The Node app on Ubuntu owns the
+Keep both applications in this repository. Subtitle Translator owns the
 durable episode queue, media access, track selection, FFmpeg extraction,
 metadata, reusable results, character rules, translation and sidecar writes.
 Keep its existing OpenAI-compatible backend pool and serialized model requests.
@@ -18,13 +18,12 @@ Text-only users need no Python or GPU dependencies.
 The [independently packaged companion](inference-server.md#standalone-package)
 in `inference-server/` has one browser UI and the same API across operating systems.
 Keep old launch instructions working through migration. The service owns GPU
-allocation, local engine profiles and temporary audio. Ubuntu sends selected
-audio and a task ID. The PC needs no media share, Arr keys or Docker host access.
+allocation, local engine profiles and temporary audio. Subtitle Translator sends selected
+audio and a task ID. Inference Server needs no media share, Arr keys or Docker host access.
 
 ## Runtime and storage
 
-Start natively on Windows with a pinned Python environment and one launcher.
-Support a Linux container from the same source. Package inference libraries,
+Use the same Python service on Linux, Windows and in a Linux container. Package inference libraries,
 CUDA user-space dependencies, workers and static UI in the image. Install GPU
 drivers and the NVIDIA container runtime on the Linux host. Mount versioned
 weights at `/models` read-only, writable configuration at `/config`, and
@@ -33,9 +32,8 @@ Keep scratch audio bounded and delete it on completion, cancellation and
 startup recovery. Keep PolyStrata external, reachable over a configured URL.
 Never mount the Docker socket or Windows executables in the Linux image.
 
-[Docker VMM](https://docs.docker.com/desktop/features/vmm/) on Windows lacks
-the NVIDIA GPU passthrough required by these workers. Use WSL 2 if testing
-containers on Windows. [Docker Model Runner](https://docs.docker.com/ai/model-runner/inference-engines/)
+[Docker Desktop GPU passthrough](https://docs.docker.com/desktop/features/gpu/)
+on Windows needs the WSL 2 backend. Test GPU access from inside a container. [Docker Model Runner](https://docs.docker.com/ai/model-runner/inference-engines/)
 is an optional future backend. Its engines do not establish support for the
 complete pyannote, Qwen and PolyStrata workflow. Measure cold load, warm
 inference, transfer time and peak memory on equivalent hardware before
@@ -48,7 +46,7 @@ LLM host only needs to serve translation. Pyannote and ASR may still share
 another GPU. Existing external endpoints retain their current behaviour unless
 the operator explicitly enables management for a local profile.
 
-1. **PolyStrata on this PC.** Keep the current executable and profile.
+1. **Local PolyStrata.** Keep the current executable and profile.
    The [installed revision's control documentation](https://github.com/simplexai-labs/PolyStrata/blob/7bcbc3a5858f8b3de8c3b907e0d02bc55a618e00/docs/DETAILS.md)
    and [server implementation](https://github.com/simplexai-labs/PolyStrata/blob/7bcbc3a5858f8b3de8c3b907e0d02bc55a618e00/terminal/serve/server.py)
    expose GET `/v1/status` and JSON POST `/v1/unload` and `/v1/load`.

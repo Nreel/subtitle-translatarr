@@ -1,8 +1,20 @@
-# Audio-assisted speaker identification
+# Use audio with subtitles
 
-Keep your translation model running. A separate [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
-service groups voices on a PC. CPU mode leaves video memory available to the LLM.
-Voice matching is off by default. Speech recognition has its own switch.
+Start with [text translation](model-setup.md#1-get-text-translation-working).
+Then install the optional Inference Server using [Linux Compose](../inference-server/README.md#linux-compose),
+[native Linux](../inference-server/README.md#linux-with-python) or
+[Windows](../inference-server/README.md#windows). It can run alongside
+Subtitle Translator or on another machine. CPU mode leaves GPU memory
+available to your translation model.
+
+| Option | What it adds | Required models |
+| --- | --- | --- |
+| Use audio to identify speakers | Groups repeated voices. The translation backend uses the cast and dialogue to suggest names. | Community-1 |
+| Use speech for translation | Supplies recognized speech for each subtitle timing. | Community-1 plus a [supported speech model](model-setup.md#change-the-speech-model) |
+
+Both options are off by default. You can enable either or both.
+[Connect the service](model-setup.md#4-connect-subtitle-translator-and-test-one-episode)
+before testing.
 
 With either option enabled, one episode starts immediately. For a backlog,
 the app [groups up to four episodes](queue-and-backends.md#automatic-audio-groups).
@@ -14,7 +26,7 @@ group. Leave enough GPU memory available for each step.
 
 ## Speech for translation
 
-1. Install the [Inference Server with Qwen3-ASR-1.7B](inference-server.md#speech-recognition).
+1. Install [Inference Server with speech recognition](inference-server.md#speech-recognition).
    For a shared GPU, follow the [PolyStrata launch instructions](model-setup.md#3-start-both-services).
 2. Save its URL and service token under **Settings → Audio analysis** and turn on
    **Use speech for translation**. Voice matching is optional. The
@@ -110,177 +122,17 @@ model or analysis settings at the same URL, change `AUDIO_ANALYSIS_REVISION`
 on the subtitle server and restart it, or clear affected files individually.
 Unreadable or invalid entries follow the usual offline and fallback settings.
 
-## Tested hardware and models
-
-This example keeps Subtitle Translator running on Ubuntu while a Windows PC runs
-Gemma through PolyStrata and groups voices with pyannote.audio Community-1.
-Leave both services running. The queue contacts them in sequence. No model
-switching is needed between episodes.
-
-| Component | Example deployment |
-| --- | --- |
-| Subtitle server | Ubuntu 26.04.1 LTS, Docker, Intel Core i7-9700K host with 4 CPUs and 6.7 GiB of RAM visible to Ubuntu |
-| Model PC | Windows 11 Pro, AMD Ryzen 7 7700X (8 cores, 16 threads), 32 GB RAM |
-| GPU | NVIDIA GeForce RTX 5070 Ti, 16 GB VRAM, driver 621.47 |
-| Translation | PolyStrata, Gemma 4 26B-A4B QAT UD-Q4_K_XL with the Q8_0 MTP draft model |
-| Voice grouping | Python 3.12, pyannote.audio 4.2.0, PyTorch 2.10.0 + CUDA 12.8 |
-
-### Results on this machine
-
-A 23 min 35 s episode with Japanese audio and English subtitles took about
-7 min 4 s for the CPU audio step including extraction. The GPU service processed
-the audio in 35–36 s with Gemma loaded. A repeat run with pyannote already
-loaded took 17 s. GPU timings exclude extraction and transfer. The initial CPU
-and GPU runs each matched 212 of 271 timed cues. A matched voice ID can still
-be assigned to the wrong character. A separate
-GPU pass reported 1,882 MiB peak reserved by the PyTorch allocator. Other episodes,
-batch sizes and background GPU use can change memory needs.
-
-For **anime subtitles translated from English** the operator found
-`gemma-4-26b-a4b-qat-ud-q4_k_xl` more reliable than both
-`gemma-4-12b-it-UD-Q6_K_XL` and `Hy-MT3-7B-Q8_0`. The two alternatives
-made more mistakes with gender and how characters address each other, and some
-lines sounded less natural. This was a qualitative comparison on this library.
-Even the preferred model sometimes switched between informal and formal address in one conversation.
-[Directional address rules](translation-pipeline.md#forms-of-address) target that failure.
-
-## 1. Configure Gemma in PolyStrata
-
-Start with a working PolyStrata installation and a Gemma profile that already
-serves chat completions. Stop the model when idle before changing the launch
-configuration. Back up its JSON file in the PolyStrata `terminal` folder.
-
-```powershell
-$profileFile = '.\strata-gemma4-qat-ud-q4_k_xl.json'
-Copy-Item -LiteralPath $profileFile -Destination ($profileFile + '.' + (Get-Date -Format yyyyMMdd-HHmmss) + '.bak')
-```
-
-In the profile, merge these two options into the top-level `user_args` array.
-Replace existing values for the same flags. Preserve the model paths, expert
-profile, draft model and unrelated flags. This is a fragment of the run config.
-
-```json
-{
-  "user_args": ["--max-context", "32768", "--vram-reserve-mib", "3072"]
-}
-```
-
-Restart PolyStrata and check the startup log for the effective reserve and expert
-placement. The context limit was lowered from 131,072 to 32,768 tokens for this
-translation workload. The 3,072 MiB reserve leaves space for pyannote. PolyStrata
-keeps part of Gemma outside video memory in pinned system RAM, which can cost
-translation speed. In this setup the log showed 7.4 GiB of routed experts on
-the GPU, 5.4 GiB of pinned memory for offloaded experts and a 3,152 MiB effective
-reserve. The GPU expert count stayed at 2,366 of 3,840 after the change. The
-smaller context made room without forcing more experts off the GPU in this run.
-
-This example uses Performance mode. Community-1 stays loaded alongside
-translation. For a shared GPU with less room, use [Memory saving](../inference-server/README.md#model-memory)
-and explicit local PolyStrata control to load each model separately.
-If tuning, keep the context fixed, vary the reserve separately and compare
-uncached voice grouping, translation throughput and peak memory before adopting
-a change.
-
-## 2. Install pyannote on Windows
-
-Use PowerShell 7 with `uv` and the Hugging Face CLI (`hf`) available.
-From the repository root, copy the companion files into a dedicated folder.
-Use your own folder and PC address throughout this guide.
-
-```powershell
-$audioDir = 'E:\Personal\AI\pyannote-audio'
-New-Item -ItemType Directory -Force -Path $audioDir
-$files = 'server.py','standby.py','check_polystrata.py','tasks.py','engine.py','speech.py','requirements-asr.txt','ui.css','ui.js','index.html','favicon.svg','requirements.txt','start.ps1'
-foreach ($file in $files) {
-  Copy-Item -LiteralPath ".\inference-server\$file" -Destination $audioDir
-}
-Set-Location -LiteralPath $audioDir
-```
-
-Review and accept the [Community-1 access terms](https://huggingface.co/pyannote/speaker-diarization-community-1)
-with your Hugging Face account. Use a read token with access to the model.
-The two install commands below install CUDA wheels first and the Windows audio
-packages separately. The same installation supports CPU mode.
-
-```powershell
-hf auth login
-uv venv --python 3.12 .venv
-uv pip install --python .venv\Scripts\python.exe --index-url https://download.pytorch.org/whl/cu128 torch==2.10.0 torchaudio==2.10.0
-uv pip install --python .venv\Scripts\python.exe -r .\requirements.txt
-hf download pyannote/speaker-diarization-community-1 --local-dir model
-if (!(Test-Path -LiteralPath service.token)) {
-  [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) | Set-Content -Encoding ascii service.token
-}
-```
-
-Keep `service.token` private. This locally generated token authenticates the app
-to the audio service. The Hugging Face token is only needed for the download.
-
-## 3. Start one audio service
-
-Replace `192.168.1.10` with the Windows PC's LAN address. Run **one** of the
-following commands from the audio folder. Use GPU for speed or CPU if VRAM is tight.
-
-```powershell
-# GPU
-.\start.ps1 -Listen 192.168.1.10 -Device cuda
-
-# CPU
-.\start.ps1 -Listen 192.168.1.10 -Device cpu
-```
-
-Without `-Listen` only the same PC can connect. Keep the terminal open.
-Use another terminal to check readiness and follow progress.
-
-```powershell
-$headers = @{Authorization = 'Bearer ' + (Get-Content -Raw service.token).Trim()}
-Invoke-RestMethod 'http://192.168.1.10:5761/health' -Headers $headers
-Get-Content .\progress.log -Tail 15 -Wait
-```
-
-Open the same address without /health to [sign in to the dashboard](inference-server.md).
-Use the separate generated admin.token password. Keep both tokens private.
-
-A healthy service returns `ready`. Press Ctrl+C in the log viewer to stop
-watching. In the service window, Ctrl+C waits for the active request and then
-releases the port. Wait for “Service stopped” before switching devices.
-The service uses SoundFile for decoding. It disables pyannote metrics and sets
-Hugging Face Hub to offline mode before loading the local model.
-
-The console and `progress.log` beside the service show elapsed time, current stage,
-and progress at most every ten seconds within a stage, plus stage changes and
-completion. Percentages refer to the current stage. A 200 response starts the
-stream. Look for “Finished” to confirm that the timeline was sent. Logs rotate
-at 2 MB with three backups. Stop the current instance before changing devices.
-
-## 4. Connect the Ubuntu app
-
-Open **Settings → Backends**. Add the OpenAI-compatible PolyStrata URL reachable
-from the Ubuntu container, for example `http://192.168.1.10:8780/v1`. Use the
-port shown by your own server and select the exact model ID it advertises.
-Test and save the backend.
-
-| Backend setting | Value used here |
-| --- | --- |
-| Context tokens | 32768, matching PolyStrata |
-| Maximum lines per request | 8 |
-| Context mode | System |
-| Reasoning | Off |
-| Temperature / top P / top K | 1 / 0.95 / 64 |
-
-These are the operator's settings. Tune them on your own subtitles. Keep the
-service ports accessible only to trusted machines.
+## Connect the audio service
 
 In **Settings → Audio analysis**, enter the service URL (for example,
-`http://192.168.1.10:5761`) and the contents of
+`http://192.168.1.50:5761`) and the contents of
 `service.token`. Click **Test connection** and then **Save audio settings**.
 Changing the URL clears the saved token. For the same URL a blank token keeps
 the current one. The app stores overrides in the private settings file. Updated
 services validate the token and report CPU or GPU mode. Older services can only
-confirm reachability. Restart the Python process after updating its files.
-Press Ctrl+C once and wait for “Service stopped”. Active analysis finishes first.
+confirm reachability. See [upgrade and rollback](../inference-server/README.md#upgrade-and-rollback) before changing versions.
 
-Alternatively, set `AUDIO_ANALYSIS_URL=http://192.168.1.10:5761` and `AUDIO_ANALYSIS_TOKEN`
+Alternatively, set `AUDIO_ANALYSIS_URL=http://192.168.1.50:5761` and `AUDIO_ANALYSIS_TOKEN`
 (the contents of `service.token`) in a private .env next to Compose on the Docker host.
 Use the updated Compose template or pass both variables to the existing container.
 Recreate the app when the queue is idle after Docker changes. Select **Use Docker
@@ -289,7 +141,7 @@ without restarting the app. Keep secrets out of logs and source control.
 Use only on a trusted private network. Plain HTTP carries audio and the bearer token
 without encryption. Use a secure tunnel or HTTPS proxy across untrusted networks.
 
-## 5. Choose languages and test one episode
+## Choose languages and test one episode
 
 Open **Settings → Language profile**. Include the spoken language in **Source languages**,
 then enable **Use audio to identify speakers** under **Settings → Audio analysis**. Refresh previously scanned titles for
@@ -346,3 +198,87 @@ a temporary candidate. A cluster number belongs to one recording. In two
 consecutive test episodes, the same number mostly represented different
 people. Clearing and recomputing the cache cannot turn those numbers into
 stable character identities. The companion sends timing and cluster IDs only.
+
+## Tested hardware and models
+
+These measurements describe one installation. They are not hardware requirements.
+The app ran in a Linux container and a separate Windows machine ran
+Gemma through PolyStrata and groups voices with pyannote.audio Community-1.
+This voice-only setup kept both models loaded.
+
+| Component | Example deployment |
+| --- | --- |
+| Subtitle server | Linux, Docker, Intel Core i7-9700K host with 4 CPUs and 6.7 GiB of RAM allocated |
+| Model host | Windows 11 Pro, AMD Ryzen 7 7700X (8 cores, 16 threads), 32 GB RAM |
+| GPU | NVIDIA GeForce RTX 5070 Ti, 16 GB VRAM, driver 621.47 |
+| Translation | PolyStrata, Gemma 4 26B-A4B QAT UD-Q4_K_XL with the Q8_0 MTP draft model |
+| Voice grouping | Python 3.12, pyannote.audio 4.2.0, PyTorch 2.10.0 + CUDA 12.8 |
+
+### Results on this machine
+
+A 23 min 35 s episode with Japanese audio and English subtitles took about
+7 min 4 s for the CPU audio step including extraction. The GPU service processed
+the audio in 35–36 s with Gemma loaded. A repeat run with pyannote already
+loaded took 17 s. GPU timings exclude extraction and transfer. The initial CPU
+and GPU runs each matched 212 of 271 timed cues. A matched voice ID can still
+be assigned to the wrong character. A separate
+GPU pass reported 1,882 MiB peak reserved by the PyTorch allocator. Other episodes,
+batch sizes and background GPU use can change memory needs.
+
+For **anime subtitles translated from English** the operator found
+`gemma-4-26b-a4b-qat-ud-q4_k_xl` more reliable than both
+`gemma-4-12b-it-UD-Q6_K_XL` and `Hy-MT3-7B-Q8_0`. The two alternatives
+made more mistakes with gender and how characters address each other, and some
+lines sounded less natural. This was a qualitative comparison on this library.
+Even the preferred model sometimes switched between informal and formal address in one conversation.
+[Directional address rules](translation-pipeline.md#forms-of-address) target that failure.
+
+<a id="1-configure-gemma-in-polystrata"></a>
+
+### Example settings for Gemma in PolyStrata
+
+Start with a working PolyStrata installation and a Gemma profile that already
+serves chat completions. Stop the model when idle before changing the launch
+configuration. Back up its JSON file in the PolyStrata `terminal` folder.
+
+```powershell
+$profileFile = '.\strata-gemma4-qat-ud-q4_k_xl.json'
+Copy-Item -LiteralPath $profileFile -Destination ($profileFile + '.' + (Get-Date -Format yyyyMMdd-HHmmss) + '.bak')
+```
+
+In the profile, merge these two options into the top-level `user_args` array.
+Replace existing values for the same flags. Preserve the model paths, expert
+profile, draft model and unrelated flags. This is a fragment of the run config.
+
+```json
+{
+  "user_args": ["--max-context", "32768", "--vram-reserve-mib", "3072"]
+}
+```
+
+Restart PolyStrata and check the startup log for the effective reserve and expert
+placement. The context limit was lowered from 131,072 to 32,768 tokens for this
+translation workload. The 3,072 MiB reserve leaves space for pyannote. PolyStrata
+keeps part of Gemma outside video memory in pinned system RAM, which can cost
+translation speed. In this setup the log showed 7.4 GiB of routed experts on
+the GPU, 5.4 GiB of pinned memory for offloaded experts and a 3,152 MiB effective
+reserve. The GPU expert count stayed at 2,366 of 3,840 after the change. The
+smaller context made room without forcing more experts off the GPU in this run.
+
+This example uses Performance mode. Community-1 stays loaded alongside
+translation. For a shared GPU with less room, use [Memory saving](../inference-server/README.md#model-memory)
+and explicit local PolyStrata control to load each model separately.
+If tuning, keep the context fixed, vary the reserve separately and compare
+uncached voice grouping, translation throughput and peak memory before adopting
+a change.
+
+| Backend setting | Value used here |
+| --- | --- |
+| Context tokens | 32768, matching PolyStrata |
+| Maximum lines per request | 8 |
+| Context mode | System |
+| Reasoning | Off |
+| Temperature / top P / top K | 1 / 0.95 / 64 |
+
+These settings describe the earlier timing test. Tune them on your own subtitles. Keep the
+service ports accessible only to trusted machines.

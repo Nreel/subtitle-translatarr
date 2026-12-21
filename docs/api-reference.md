@@ -106,8 +106,8 @@ manual and `userQueued` bulk jobs, and recalculating auto context for eligible f
   "backends": [
     {
       "id": "local-pc",
-      "name": "Local PC",
-      "baseUrl": "http://192.168.1.149:8080/v1",
+      "name": "Translation server",
+      "baseUrl": "http://192.168.1.50:8080/v1",
       "model": "gemma-4-26b-a4b-qat-ud-q4_k_xl",
       "enabled": true,
       "contextMode": "system",
@@ -232,7 +232,7 @@ Processing continues asynchronously and is recorded in `state.events`.
     "nextRetryAt": null
   },
   "backends": [
-    { "id": "local-pc", "name": "Local PC", "enabled": true, "baseUrl": "...", "model": "...",
+    { "id": "local-pc", "name": "Translation server", "enabled": true, "baseUrl": "...", "model": "...",
       "health": { "ok": true, "error": null, "checkedAt": "...", "cooldownUntil": null, "lastUsedAt": null } }
   ],
   "tools": { "ffmpeg": true, "ffprobe": true, "version": "..." },
@@ -307,7 +307,7 @@ Job view (`progress` plus metadata):
     "done": 22621,
     "total": 55003,
     "message": "Translating 22621/55003 characters",
-    "backendName": "Local PC gemma-4-26b",
+    "backendName": "Translation server gemma-4-26b",
     "updatedAt": "2026-12-14T23:00:00.000Z",
     "live": {
       "active": { "from": 142, "to": 142, "total": 1800, "count": 1, "source": "...", "stage": "translate", "lines": [{ "line": 142, "source": "...", "speaker": "Jinshi", "gender": "male" }] },

@@ -13,7 +13,7 @@ the video. The original video stays intact.
 
 You need a translation backend that accepts OpenAI-compatible requests.
 A text-only setup can run without an audio service or a GPU on the media server.
-If your model runs on a PC that is sometimes off, the queue waits and checks again.
+If your translation backend goes offline, the queue waits and checks again.
 
 ```mermaid
 flowchart LR
@@ -27,12 +27,20 @@ flowchart LR
   T --> D[("Persistent /data")]
 ```
 
-The two model services can share a machine or run on separate hosts.
-[See a tested Windows PC and Linux server setup](docs/audio-analysis.md#tested-hardware-and-models).
+Only **Subtitle Translator** needs access to your media folders. It keeps the
+library, queue and settings in `/data`. The translation backend and optional
+audio service can run on the same computer or elsewhere on your network.
+
+| What are you installing? | Start here |
+| --- | --- |
+| The web app and a translation backend | [Quick start](#quick-start) · [Connect a model](docs/model-setup.md) |
+| Optional audio analysis in Docker | [Linux Compose](inference-server/README.md#linux-compose) |
+| Optional audio analysis without Docker | [Linux with Python](inference-server/README.md#linux-with-python) · [Windows with PowerShell](inference-server/README.md#windows) |
 
 ## Quick start
 
-1. [Download the repository](https://github.com/Nreel/subtitle-translatarr) and open its directory.
+1. Install [Docker with Compose](https://docs.docker.com/compose/install/) for Linux containers.
+   [Download the repository](https://github.com/Nreel/subtitle-translatarr) and open its directory.
    Edit [docker-compose.yml](docker-compose.yml) to mount your media. Use the
    same container paths as Sonarr and Radarr or set [path mappings](docs/integrations.md#path-mappings).
    The container user (UID 1000) needs write access to the data directory and
@@ -56,7 +64,7 @@ The two model services can share a machine or run on separate hosts.
    ```
 
    For a local checkout with unreleased changes use `docker compose up -d --build`.
-   Open [the app](http://localhost:5760) on the host. If you used the initial
+   Open [the app](http://localhost:5760) on that computer or use its private network address and port 5760 from another device. If you used the initial
    `admin` / `admin` login, change it in **Settings → Account** immediately.
 
 3. In **Settings → Backends**, add the server URL, model and key if needed.

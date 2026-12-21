@@ -33,6 +33,7 @@ jobs:
           node --check dist/server/ui.js
           cd dist/server
           docker compose config -q
+          docker compose -f compose.yaml -f compose.cpu-asr.yaml config -q
           docker compose -f compose.yaml -f compose.gpu.yaml config -q
           docker compose -f compose.yaml -f compose.gpu.yaml -f compose.gpu-asr.yaml config -q
           docker build --target console -t subtitle-inference:ci .
