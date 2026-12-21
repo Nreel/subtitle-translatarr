@@ -325,16 +325,23 @@ export function renderQueueView(ctx) {
     h('label', { class: 'history-filter-field history-search' },
       h('span', null, 'Search all saved history'), historySearch));
   const historyHost = h('div', { class: 'history-host', id: 'job-history' });
+  const backToTop = h('button', {
+    type: 'button', class: 'btn history-top', hidden: true,
+    onclick: () => {
+      window.scrollTo(0, 0);
+      viewEl.querySelector('h1').focus({ preventScroll: true });
+    },
+  }, '↑ Back to top');
 
   viewEl.appendChild(h('div', { class: 'page queue-page' },
     h('div', { class: 'page-head' },
       h('div', null,
-        h('h1', null, 'Queue'),
+        h('h1', { tabindex: -1 }, 'Queue'),
         h('p', { class: 'subtitle' }, 'Active translation, context, and file scan tasks, plus recent history.')),
       h('div', { class: 'actions' }, queueMissingBtn, queueMismatchBtn, requeueBtn, clearBtn, clearHistoryBtn, refreshBtn)),
     h('section', { class: 'form-section' }, h('h2', null, 'Active jobs'), scanHost, activeHost),
     h('section', { class: 'form-section' }, h('h2', null, 'History'),
-      historyFiltersHost, historyHost)));
+      historyFiltersHost, historyHost, backToTop)));
 
   refs = {
     ctx,
@@ -349,6 +356,7 @@ export function renderQueueView(ctx) {
     historyCategory: 'all',
     historyType: 'all',
     historyHost,
+    backToTop,
     activeSig: null,
     jobRefs: new Map(),
   };
@@ -496,6 +504,17 @@ function buildActiveJobCard(job) {
 
 const HISTORY_PAGE = 10;
 
+function checkHistoryPosition() {
+  if (!refs?.historyHost.isConnected) return;
+  const section = refs.sections?.limit;
+  refs.backToTop.hidden = !section || window.scrollY < 320;
+  if (section) section.loadNext();
+}
+
+window.addEventListener('scroll', checkHistoryPosition, { passive: true });
+window.addEventListener('resize', checkHistoryPosition);
+const appHeader = document.getElementById('app-header');
+
 function historySection(label, key, count, items, columns, renderRow) {
   const owner = refs;
   let section = owner.sections[key];
@@ -510,7 +529,7 @@ function historySection(label, key, count, items, columns, renderRow) {
     const table = h('table', { class: 'table history-table events-table' },
       h('thead', null, h('tr', null, columns.map((name) => h('th', { scope: 'col' }, name)))), body);
     const viewport = h('div', {
-      class: 'table-wrap history-scroll', tabindex: 0, role: 'region', 'aria-label': label,
+      class: 'table-wrap history-list', role: 'region', 'aria-label': label,
     }, table);
     const root = h('section', { class: 'history-section' },
       h('h3', { class: 'history-subhead' }, label, counter), viewport);
@@ -519,36 +538,37 @@ function historySection(label, key, count, items, columns, renderRow) {
     const loadNext = () => {
       if (refs !== owner || !viewport.isConnected || !viewport.clientHeight) return;
       if (section.rows.length >= section.count || owner[key] > section.rows.length) return;
-      if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 80) return;
+      if (viewport.getBoundingClientRect().bottom > window.innerHeight + 240) return;
       owner[key] = section.rows.length + HISTORY_PAGE;
       counter.textContent = 'Loading older entries...';
       requestHistory(state.overview);
     };
-    viewport.addEventListener('scroll', loadNext, { passive: true });
     section.loadNext = loadNext;
   }
 
   // Preserve scroll position, keyboard focus and selected text when appending a page.
-  const { body, viewport } = section;
+  const { body } = section;
   const rows = items.map((item) => JSON.stringify(item));
   const append = section.rows.every((row, i) => row === rows[i]);
   if (append) {
     body.append(...items.slice(section.rows.length).map(renderRow));
   } else {
-    const anchor = [...body.rows].find((row) => row.offsetTop >= viewport.scrollTop);
+    const top = appHeader.offsetHeight + body.parentElement.tHead.offsetHeight;
+    const anchor = body.getBoundingClientRect().top < top
+      ? [...body.rows].find((row) => row.getBoundingClientRect().bottom > top) : null;
     const anchorId = anchor?.dataset.id;
-    const offset = anchor ? anchor.offsetTop - viewport.scrollTop : 0;
+    const offset = anchor?.getBoundingClientRect().top;
     body.replaceChildren(...items.map(renderRow));
-    if (viewport.scrollTop && anchorId) {
+    if (anchorId) {
       const index = items.findIndex((item) => item.id === anchorId);
-      if (index >= 0) viewport.scrollTop = body.rows[index].offsetTop - offset;
+      if (index >= 0) window.scrollBy(0, body.rows[index].getBoundingClientRect().top - offset);
     }
   }
   items.forEach((item, index) => { body.rows[index].dataset.id = item.id; });
   section.rows = rows;
   section.count = count;
   section.counter.textContent = items.length + ' of ' + count;
-  requestAnimationFrame(section.loadNext);
+  requestAnimationFrame(checkHistoryPosition);
 }
 
 function updateQueueView() {

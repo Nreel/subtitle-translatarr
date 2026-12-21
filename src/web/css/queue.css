@@ -178,15 +178,25 @@
 .history-search { flex: 1 1 220px; max-width: 420px; }
 .history-search input { width: 100%; min-width: 0; }
 .history-section { min-width: 0; }
-.history-scroll {
-  position: relative;
-  max-height: min(48vh, 420px);
-  overflow: auto;
-  scrollbar-gutter: stable;
-  scroll-padding-top: 36px;
+.history-list { overflow: visible; }
+.history-list th {
+  position: sticky;
+  top: var(--app-header-height, 60px);
+  z-index: 1;
 }
-.history-scroll:focus-visible { outline: 2px solid var(--accent); }
-.history-scroll th { position: sticky; top: 0; z-index: 1; }
+.history-list tr { scroll-margin-top: calc(var(--app-header-height, 60px) + 40px); }
+.history-top {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 25;
+  box-shadow: var(--shadow-lg);
+}
+.history-top[hidden] { display: none; }
+@media (max-width: 700px) {
+  .history-top { left: 10px; bottom: calc(var(--statusbar-height, 0px) + 20px); }
+  .queue-page { padding-bottom: 44px; }
+}
 .history-count { margin-left: 10px; font-weight: 400; letter-spacing: normal; text-transform: none; }
 .history-subhead { margin-bottom: 8px; }
 
@@ -207,6 +217,15 @@
   min-width: 220px;
   max-width: 420px;
   overflow-wrap: anywhere;
+}
+
+@media (min-width: 1051px) {
+  .history-table td.nowrap:nth-child(3) {
+    min-width: 165px;
+    max-width: 220px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 @media (min-width: 1240px) {
@@ -237,7 +256,36 @@
 
 .history-message {
   flex: 1;
+  min-width: 0;
   user-select: text;
+}
+
+@media (max-width: 1050px) {
+  .history-list thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .history-list :is(table, tbody) { display: block; }
+  .history-list tr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .history-list tr:last-child { border-bottom: 0; }
+  .history-list .history-table tr td {
+    padding: 0;
+    min-width: 0;
+    max-width: 100%;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .history-list td:first-child { color: var(--muted); font-size: 0.78rem; }
+  .history-list td.details { order: 1; flex-basis: 100%; }
+}
+
+@media (max-width: 480px) {
+  .history-list td:first-child { flex-basis: 100%; }
 }
 
 .copy-message-btn {

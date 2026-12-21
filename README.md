@@ -7,7 +7,17 @@ the video. The original video stays intact.
 
 [Quick start](#quick-start) · [Choose a workflow](#choose-a-workflow) ·
 [Local model setup](docs/model-setup.md) · [Inference Server](inference-server/README.md) ·
-[All guides](docs/README.md)
+[Screenshots](#screenshots) · [All guides](docs/README.md)
+
+## Screenshots
+
+These examples use a fictional library. Select a screenshot to see it full size.
+
+| Titles | Queue and history |
+| --- | --- |
+| [![Library cards showing which titles need subtitles](docs/screenshots/titles.png)](docs/screenshots/titles.png) | [![Translation progress and searchable activity history](docs/screenshots/queue.png)](docs/screenshots/queue.png) |
+| **Language settings** | **Inference Server** |
+| [![Language priority, output format and subtitle track selection](docs/screenshots/settings.png)](docs/screenshots/settings.png) | [![Optional audio dashboard showing speaker analysis and GPU memory](docs/screenshots/inference.png)](docs/screenshots/inference.png) |
 
 ## What runs where
 

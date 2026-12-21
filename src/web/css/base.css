@@ -806,7 +806,7 @@ input[type="radio"] {
   align-items: center;
   gap: 10px;
   min-width: 280px;
-  max-width: min(680px, calc(100vw - 24px));
+  max-width: min(440px, calc(100% - 24px));
   padding: 9px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -839,15 +839,15 @@ input[type="radio"] {
 
 .statusbar-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   min-width: 0;
 }
 
 .statusbar-state {
   font-weight: 700;
-  white-space: nowrap;
-  flex: 0 0 auto;
+  overflow-wrap: anywhere;
 }
 
 .statusbar-state.running {
@@ -857,8 +857,10 @@ input[type="radio"] {
 .statusbar-task {
   color: var(--text);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -870,7 +872,7 @@ input[type="radio"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 210px;
+  max-width: 100%;
   flex: 0 1 auto;
 }
 
@@ -878,8 +880,13 @@ input[type="radio"] {
   color: var(--muted);
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex: 0 0 auto;
+  max-width: 30%;
+  overflow-wrap: anywhere;
+}
+
+.statusbar-line > :empty,
+.statusbar-meta:empty {
+  display: none;
 }
 
 .statusbar-progress {
@@ -938,9 +945,11 @@ input[type="radio"] {
 .statusbar-subtask {
   color: var(--muted);
   font-size: 0.76rem;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   overflow: hidden;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .statusbar-subtask[hidden],

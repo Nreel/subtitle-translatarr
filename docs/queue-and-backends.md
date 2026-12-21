@@ -479,8 +479,10 @@ See [Arr integrations](integrations.md#dynamic-queue-reconciliation) for the eve
 ## Browsing history
 
 Queue → History defaults to **All history**. One timeline combines completed
-jobs and events, including warnings and errors, newest first. Scroll inside
-the table for the next 10 records. **Search all saved history**
+jobs and events, including warnings and errors, newest first. Scroll down the
+page to load 10 more records at a time. On desktop, column headings stay in
+view. On smaller screens each entry wraps to fit. Use **↑ Back to top** to
+return to active jobs without losing the entries you loaded. **Search all saved history**
 asks the server to check up to 100 events and 200 completed jobs, including jobs
 outside the dashboard's 50 most recent results. Search matches text regardless of
 capitalization, including titles, episode labels, paths, warnings and errors.

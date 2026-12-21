@@ -24,6 +24,15 @@ const queueBadgeEl = document.getElementById('nav-queue-badge');
 const navLinks = Array.from(document.querySelectorAll('.main-nav a[data-route]'));
 const statusbarEl = document.getElementById('statusbar');
 const statusbarRowsEl = document.getElementById('statusbar-rows');
+// Wrapping can change either bar's height between overview polls.
+const barSizes = new ResizeObserver(entries => {
+  for (const { target } of entries) {
+    const name = target === headerEl ? '--app-header-height' : '--statusbar-height';
+    document.documentElement.style.setProperty(name, target.offsetHeight + 'px');
+  }
+});
+barSizes.observe(headerEl);
+barSizes.observe(statusbarEl);
 let statusbarRowRefs = new Map();
 let statusbarRowsSig = null;
 const DEFAULT_NOTIFICATION_SECONDS = 10;
@@ -1087,10 +1096,6 @@ function updateStatusBar(overview) {
   for (const task of visible) {
     const refs = statusbarRowRefs.get(task.key);
     if (refs) updateStatusBarRow(refs, task);
-  }
-  const height = Math.ceil(statusbarEl.getBoundingClientRect().height || 0);
-  if (height > 0) {
-    document.documentElement.style.setProperty('--statusbar-height', `${height}px`);
   }
 }
 

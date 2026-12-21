@@ -317,9 +317,9 @@
 }
 
 .info-badge::after {
-  content: attr(data-tip);
+  content: none;
   position: absolute;
-  left: -6px;
+  left: var(--tip-left, -6px);
   top: calc(100% + 8px);
   z-index: 40;
   width: max-content;
@@ -344,6 +344,7 @@
 .info-badge:hover::after,
 .info-badge:focus::after,
 .info-badge:focus-visible::after {
+  content: attr(data-tip);
   opacity: 1;
   visibility: visible;
 }

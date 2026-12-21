@@ -2,6 +2,16 @@
 
 Versions follow semver.
 
+## 2.15.3
+
+- Scroll the Queue page to load older activity. Desktop column headings stay
+  visible, and **Back to top** returns you to active jobs.
+- Read history on phones without swiping sideways. The status bar wraps
+  onto more lines, and Settings help bubbles stay within the screen.
+- Preview Subtitle Translator and Inference Server in the README gallery.
+  The updated setup guides include model folders, access tokens and a
+  complete Docker Compose example.
+
 ## 2.15.2
 
 - Run speech recognition on a CPU in Docker Compose with the new

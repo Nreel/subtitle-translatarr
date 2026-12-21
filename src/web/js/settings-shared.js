@@ -3,11 +3,21 @@
 import { h, toast } from './dom.js';
 import { state } from './store.js';
 
+function positionTip({ currentTarget: badge }) {
+  const left = badge.getBoundingClientRect().left + badge.clientLeft;
+  const width = document.documentElement.clientWidth;
+  const tipWidth = Math.min(300, width * 0.78);
+  const x = Math.max(8, Math.min(left - 6, width - tipWidth - 8));
+  badge.style.setProperty('--tip-left', (x - left) + 'px');
+}
+
 export function infoBadge(text) {
   const tip = String(text || '').trim();
   if (!tip) return null;
   return h('span', {
     class: 'info-badge',
+    onpointerenter: positionTip,
+    onfocus: positionTip,
     tabindex: '0',
     role: 'note',
     'aria-label': tip,
