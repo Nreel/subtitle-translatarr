@@ -1,13 +1,17 @@
 # Subtitle Translator documentation
 
-Subtitle Translator is a self-hosted, webhook-driven subtitle translation service for
-Sonarr/Radarr/Bazarr libraries. It probes media files for embedded and sidecar subtitle
-tracks, generates per-season translation context/glossary, translates through a priority
-queue of OpenAI-compatible backends, and writes translated sidecars beside the video.
+## First time here?
 
-For text translation you need the app and a compatible translation backend.
-The app image includes the browser interface and media tools. Only install
-Inference Server if you want voice grouping or speech recognition.
+Start with **one file** from Sonarr or Radarr. After each step, check
+the result before enabling the next feature.
+
+| Step | What you should see |
+| --- | --- |
+| 1. [Install Subtitle Translator](../README.md#install-the-app) | You can sign in on port 5760. |
+| 2. [Connect a model and translate one file](../README.md#translate-one-file) | You can preview the original text and find a new subtitle beside the video. |
+| 3. [Add character context](../README.md#add-character-context) | The request preview includes the names and terms you saved. |
+| 4. [Optional voice and speech setup](model-setup.md#2-install-the-companion-once) | **View audio analysis** shows voice groups or recognized speech. |
+| 5. [Automate imports](../README.md#automate-new-imports) | A new eligible import appears in **Queue → History**. |
 
 ## Quick links
 
@@ -17,7 +21,7 @@ Inference Server if you want voice grouping or speech recognition.
 | Understand how the app is put together | [Architecture](architecture.md) |
 | Configure languages, backends, models, queue, metadata, connections | [Configuration](configuration.md) |
 | Connect Sonarr, Radarr, and Bazarr | [Arr integrations](integrations.md) |
-| Install audio analysis | [Linux Docker](../inference-server/README.md#linux-compose) · [Docker Desktop](../inference-server/README.md#docker-desktop-on-windows) · [Native Linux](../inference-server/README.md#linux-with-python) · [Windows](../inference-server/README.md#windows) |
+| Install audio analysis | [Download models first](../inference-server/README.md#download-the-models-once) · [Linux Docker](../inference-server/README.md#linux-compose) · [Docker Desktop](../inference-server/README.md#docker-desktop-on-windows) · [Native Linux](../inference-server/README.md#linux-with-python) · [Windows](../inference-server/README.md#windows) |
 | Choose audio options and check results | [Audio guide](audio-analysis.md) · [Shared GPU example](audio-analysis.md#tested-hardware-and-models) |
 | Understand track selection, context, batching, translation, retries, output | [Translation pipeline](translation-pipeline.md) |
 | Understand queued jobs, waiting for backends, live monitoring, dynamic pruning | [Queue & backends](queue-and-backends.md) |

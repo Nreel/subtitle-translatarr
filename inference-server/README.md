@@ -7,14 +7,31 @@ separately.
 
 ## First installation
 
+**Start here even if you plan to use Docker.** You download the model files
+once, then choose one way to start the server. The Python setup or Docker build
+installs pyannote.audio for you. The companion can run on a different machine
+from Subtitle Translator.
+
+| What you want | Download | What to enable in Subtitle Translator |
+| --- | --- | --- |
+| Tell voices apart | Community-1 | Use audio to identify speakers |
+| Recognize words | Community-1 and one speech model | Use speech for translation |
+| Both | Same two downloads | Both options |
+
+If you are unsure, try voices only on CPU first. You can add speech later
+using the same folder and tokens. For an NVIDIA GPU with enough free
+memory, Qwen3-ASR-1.7B matches the subtitle app defaults.
+
 1. Choose **one** installation below for the machine that will process audio.
    It needs no media folders, library credentials or Node.js.
-2. Extract `inference-server.zip` into a private folder, or open the
+2. Extract [inference-server.zip](https://github.com/Nreel/subtitle-translatarr/releases/latest/download/inference-server.zip) into a private folder, or open the
    repository's `inference-server` folder. Run commands from the directory
    containing `server.py` and `compose.yaml`. Keep the files together.
 3. Install the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli)
-   where you download the models. Check `hf --help`. Complete the common
-   download step below, then follow your installation guide.
+   where you download the models. If you use [uv](https://docs.astral.sh/uv/getting-started/installation/),
+   run `uv tool install huggingface_hub`. Check `hf --help` in a new terminal.
+4. [Download the models](#download-the-models-once) before using the table
+   below. After installation, [connect the app](#connect-and-verify).
 
 | Installation | What you need | Start again after setup |
 | --- | --- | --- |
@@ -32,13 +49,17 @@ credentials](#upgrade-and-rollback).
 
 Accept the [Community-1 terms](https://huggingface.co/pyannote/speaker-diarization-community-1)
 in the browser with the account you will use to download the model. Create
-a read token with access to that repository and enter it when prompted.
+a [read token](https://huggingface.co/settings/tokens) with access to that
+repository. From the folder containing `server.py`, run the following commands.
+Paste the token at the login prompt only. You can decline saving it to Git.
 
 ~~~sh
 hf auth login
 hf download pyannote/speaker-diarization-community-1 --local-dir model
 ~~~
 
+If the download returns 401 or 403, run `hf auth whoami`. Check that the
+account accepted the terms and the token has read access, then try again.
 Confirm that `model/config.yaml` exists. Community-1 is required even for
 speech-only use. Stop downloading here if you only need voice grouping.
 
@@ -51,6 +72,24 @@ hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd
 
 For a smaller CPU installation, use multilingual [Whisper Tiny](#try-multilingual-whisper-tiny).
 Follow that section for its download and the two required subtitle app settings.
+
+### Check your folder before starting
+
+For voices and Qwen, the files below should be in the same project folder.
+For voices alone, skip the last line. Keep all other extracted files too.
+
+~~~text
+inference-server/
+  server.py
+  start.ps1
+  compose.yaml
+  model/config.yaml
+  qwen-asr/config.json
+~~~
+
+Continue with **one** setup. [Linux Docker](#linux-compose) ·
+[Docker Desktop on Windows](#docker-desktop-on-windows) ·
+[Linux with Python](#linux-with-python) · [Windows](#windows)
 
 ## Linux Compose
 
@@ -315,22 +354,36 @@ cannot be checked, GPU tasks fail safely. Try CPU or a smaller model.
 
 ## Connect and verify
 
+Keep the terminal running for a native installation. Use a second terminal
+or a private text editor to read tokens. The two token files serve different
+purposes. Never share their contents in screenshots or logs.
+
+| Task | Native Windows | Linux examples and Docker |
+| --- | --- | --- |
+| Sign in to the audio dashboard | `admin.token` | `config/admin.token` |
+| Connect Subtitle Translator | `service.token` | `config/service.token` |
+
+
+
 1. Open `http://127.0.0.1:5761` on the service host for a local installation.
    If you bound the service to a private address, use that address instead.
    Sign in with **admin.token**, created on first start. Check **Models**.
    “Ready to load on request” is normal. Look in `config/` for the Linux
    commands above or beside `start.ps1` for the default Windows setup.
-   With Compose you can read each token privately using
+   On Linux with Docker, read the files privately using
    `sudo cat config/admin.token` or `sudo cat config/service.token`.
 2. Choose how **Subtitle Translator** will reach the companion. The default
    address is local only. Port 5761 serves both the dashboard and API.
    Restrict it to trusted clients. Use TLS or a secure tunnel across networks.
 3. In **Settings → Audio analysis**, enter the reachable URL without `/v1`
-   and the contents of **service.token**. Test, save and enable the options
-   you want. A Hugging Face token is only for downloads.
+   and the contents of **service.token**. Click **Test connection**, choose **Use audio to
+   identify speakers**, **Use speech for translation** or both, then
+   click **Save audio settings**. A Hugging Face token is only for downloads.
 4. Queue a file with timed text subtitles and supported tagged audio.
    Check **Activity** and **Queue → Active jobs**. Use an uncached file to
-   test speech. Cached results can skip the service entirely. Qwen requires
+   test speech. Open the file in Subtitle Translator and choose **View
+   audio analysis**. Look for voice IDs or recognized words. Cached results can
+   skip the service entirely. Qwen requires
    at least 6 GiB free on CUDA before loading.
 
 ### Another machine on your network

@@ -162,6 +162,13 @@ server + `admin`/`admin` login is enough, using a temp `DATA_DIR`.
   must update its visible description and matching search entry together.
 - Do not run production deploy or create/push release tags unless the user explicitly
   asks. A container restart requeues the active translation job from the beginning.
+- **Write for first-time users** in READMEs and user guides under `docs/`.
+  Explain what each feature does, what is required and what is optional. Give
+  steps in the order a new user follows them, using exact UI labels. Say where
+  to run commands, which example values to replace and how to check success
+  or recover from common errors. Link prerequisites before platform-specific
+  steps. Keep advanced options separate and verify examples and links against
+  the current app. Never assume the reader shares the developer's setup.
 - Update `docs/` (and `README.md` for quick-start/user-facing changes) when behavior,
   settings, API routes, deployment, or release process changes. Keep `AGENTS.md` concise
   and pointing to docs instead of duplicating them.

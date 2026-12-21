@@ -31,63 +31,145 @@ Only **Subtitle Translator** needs access to your media folders. It keeps the
 library, queue and settings in `/data`. The translation backend and optional
 audio service can run on the same computer or elsewhere on your network.
 
-| What are you installing? | Start here |
-| --- | --- |
-| The web app and a translation backend | [Quick start](#quick-start) · [Connect a model](docs/model-setup.md) |
-| Optional audio analysis in Docker | [Linux Compose](inference-server/README.md#linux-compose) · [Docker Desktop with WSL 2](inference-server/README.md#docker-desktop-on-windows) |
-| Optional audio analysis without Docker | [Linux with Python](inference-server/README.md#linux-with-python) · [Windows with PowerShell](inference-server/README.md#windows) |
-
 ## Quick start
 
-1. Install [Docker with Compose](https://docs.docker.com/compose/install/) for Linux containers.
-   [Download the repository](https://github.com/Nreel/subtitle-translatarr) and open its directory.
-   Edit [docker-compose.yml](docker-compose.yml) to mount your media. Use the
-   same container paths as Sonarr and Radarr or set [path mappings](docs/integrations.md#path-mappings).
-   The container user (UID 1000) needs write access to the data directory and
-   the media folders where it saves subtitles.
+For your first test, have one episode in **Sonarr** or one movie in
+**Radarr** with readable subtitles and no subtitle in your desired output
+language. You only need one of these library apps. Bazarr, a GPU and audio
+analysis are optional. You can use a local or hosted translation service.
 
-   ```yaml
+[Install the app](#install-the-app) → [Translate one file](#translate-one-file) →
+[Add context](#add-character-context) → [Try audio](#try-audio-analysis) →
+[Automate imports](#automate-new-imports)
+
+### Install the app
+
+1. Install [Docker with Compose](https://docs.docker.com/compose/install/)
+   for Linux containers. [Download and extract the project](https://github.com/Nreel/subtitle-translatarr/archive/refs/heads/main.zip).
+   Open the folder containing **docker-compose.yml**. Use this folder for
+   the next three steps. The optional audio service has its own folder.
+2. Edit the existing `volumes` list in [docker-compose.yml](docker-compose.yml).
+   Keep `./data:/data` for your settings and queue. Add one line per media
+   folder. On the left use the real folder on the Docker host. On the right
+   use the path Sonarr or Radarr sees. Omit folders you don't use.
+
+   ~~~yaml
    volumes:
      - ./data:/data
      - /srv/media/shows:/tv
      - /srv/media/movies:/movies
-   ```
+   ~~~
 
-2. Set `AUTH_USERNAME` and `AUTH_PASSWORD` in a private `.env` before first
-   start. For a pinned image also set `SUBTITLE_TRANSLATOR_TAG=2.15.2`.
-   From the repository directory run
+   For example, if Sonarr sees `/tv/Example/Season 1`, the first media line
+   makes the same episodes available under `/tv` in Subtitle Translator.
+   On Docker Desktop a Windows folder could be mounted as `"D:/Shows:/tv"`.
+   Create the `data` folder beside the Compose file. On Linux, give the
+   container user (UID 1000) write access to it and to the folders where
+   subtitles will be saved.
+3. Create a private file named `.env` beside `docker-compose.yml`. Replace
+   the example password with a unique one **before first startup**.
 
-   ```sh
-   mkdir -p data
+   ~~~dotenv
+   AUTH_USERNAME=admin
+   AUTH_PASSWORD=replace-this-with-your-own-password
+   ~~~
+
+4. Open a terminal in that folder and run
+
+   ~~~sh
+   docker compose config -q
    docker compose pull
    docker compose up -d
-   ```
+   docker compose ps
+   ~~~
 
-   For a local checkout with unreleased changes use `docker compose up -d --build`.
-   Open [the app](http://localhost:5760) on that computer or use its private network address and port 5760 from another device. If you used the initial
-   `admin` / `admin` login, change it in **Settings → Account** immediately.
+   Check that `subtitle-translator` is running. Open
+   [http://localhost:5760](http://localhost:5760) on the Docker host or
+   use its private address, such as `http://192.168.1.20:5760`, from another
+   device. Sign in with the credentials you chose. For an existing install,
+   change credentials under **Settings → Account**. If the page won't open,
+   check `docker compose logs --tail 30 subtitle-translator`.
 
-3. In **Settings → Backends**, add the server URL, model and key if needed.
-   Test the connection. Inside Docker, `localhost` points to the container.
-   Use a reachable host address or a shared Docker network.
-4. In **Settings → Language profile**, choose the output language, add source
-   languages in priority order and save. For a controlled first run choose
-   manual-only library monitoring in [Connections](docs/configuration.md#connections)
-   before connecting your library.
-5. In **Settings → Connections**, enter your Arr URLs and API keys for library
-   sync. Copy each private webhook URL into the corresponding application's
-   Connect settings. [Sonarr events](docs/integrations.md#sonarr-events) ·
-   [Radarr events](docs/integrations.md#radarr-events) · [Bazarr setup](docs/integrations.md#bazarr-events)
-6. Pull the library, open a title and preview one source track. Queue it and
-   follow **Queue → Active jobs**. Check the new subtitle beside the video.
-   Enable automatic monitoring when ready.
+### Translate one file
+
+1. **Settings → Connections** — select **None — manual queueing only**
+   under Library monitor mode and click **Save monitor mode**. Do this
+   before adding your library so you can test one file at a time.
+2. **Settings → Backends** — [connect a translation model](docs/model-setup.md#1-get-text-translation-working).
+   For example, if PolyStrata runs on another computer, enter its private
+   address with `/v1`, click **Test**, choose the model and **Save backends**.
+   In Docker, `localhost` points inside the container.
+3. **Settings → Language profile** — choose the output language and add
+   the languages of your existing subtitles in order of preference. Click
+   **Save language profile**. Leave both audio options off for this test.
+4. **Settings → Connections** — if Sonarr reports `/shows` but the app
+   sees those files at `/tv`, add a [path mapping](docs/integrations.md#path-mappings)
+   from `/shows` to `/tv` and click **Save path mappings**. Skip this
+   when the paths already match.
+5. Enter your Sonarr or Radarr URL and API key from that app's **Settings →
+   General**. For example, use `http://192.168.1.20:8989` for Sonarr or
+   `http://192.168.1.20:7878` for Radarr, replacing the host and port.
+   Click **Test**, then **Save & pull titles**.
+6. Open **Titles**, choose a title and expand an episode or movie.
+   Select a text track and click **Preview**. If files are missing, check
+   the mount and mapping, then click **Rescan title**. If you see only
+   picture subtitles such as PGS, get a text subtitle such as SRT first.
+7. Click **Queue translation**. Follow **Queue → Active jobs** and check
+   for a new subtitle beside the video. If you see **Re-translate**, a
+   target subtitle already exists. Choose another file for this test.
+
+**You can stop here for manual translation.** If a job waits for a model,
+check the saved backend address and that the model server is running.
+For failures, open **Queue → History** and search for the title.
+
+### Add character context
+
+1. Under **Settings → Metadata**, choose sources for cast and background
+   information, such as AniList for anime. Test the provider and click
+   **Save metadata settings**. Under **Backends**, keep **Context mode**
+   set to **Every prompt**.
+2. Open a title, select the season if applicable and click **Generate context**.
+   When the job finishes, review the cast, names, glossary and relationships.
+   For example, a captain may use a first name while a recruit says “Captain”.
+   [Set each direction separately](docs/translation-pipeline.md#forms-of-address).
+3. In **Settings → Language profile**, enable **Identify speakers and
+   listeners before translation** and save. On the next file, select a
+   subtitle and use **Preview translation request** to check the saved
+   instructions. Speaker guesses made during the job can differ from this preview.
+
+### Try audio analysis
+
+Follow [the Pyannote and Qwen walkthrough](docs/model-setup.md#2-install-the-companion-once)
+to install Inference Server on Linux, Windows or Docker. Start with voice
+grouping or add speech recognition too. Check **View audio analysis** on
+an episode after the first run. You still need a timed text subtitle.
+
+### Automate new imports
+
+1. To generate background notes automatically, turn on **Automatically
+   generate context/glossary for titles that need translation** in
+   **Settings → Queue** and save.
+2. For immediate updates, copy the private webhook URL for each app from
+   **Settings → Connections**. In Sonarr or Radarr, open **Settings →
+   Connect**, add a **Webhook**, paste the URL and use POST with JSON. If the link starts
+   with `localhost`, replace that host with the address Sonarr or Radarr
+   can reach. Keep the full path and token private. Enable addition, import,
+   upgrade, rename and deletion events. Test and save. Look for the test in
+   **Queue → History**. Keep API sync on for monitoring changes.
+   [Sonarr events](docs/integrations.md#sonarr-events) ·
+   [Radarr events](docs/integrations.md#radarr-events) ·
+   [Optional Bazarr notifications](docs/integrations.md#bazarr-events)
+3. In **Connections**, select **Only items monitored in Sonarr/Radarr**
+   and **Save monitor mode**. Existing monitored files missing translations
+   may also enter the queue. On the next import, check **Queue → History**
+   for the title. If you only want to choose files yourself, keep **None**.
 
 ## Choose a workflow
 
 | Goal | Settings to use | What changes |
 | --- | --- | --- |
-| Translate text only | Leave audio options off. Set backend context to None and disable automatic context generation for a minimal run. | Sends timed subtitle text in batches. |
-| Keep names and terminology consistent | Enable context on the backend. Generate or edit the season or movie context. | Adds the saved glossary, cast and style. Window mode also includes translated history. |
+| Translate text only | Leave audio options off. Set backend context to **No context** and disable automatic context generation for a minimal run. | Sends timed subtitle text in batches. |
+| Keep names and terminology consistent | Enable context on the backend. Generate or edit the season or movie context. | Adds the saved glossary, cast and style. **Conversation** also includes translated history. |
 | Resolve who is speaking | Enable speaker identification and use context with a cast. | Uses dialogue and available speaker labels. Directional rules can guide how a character addresses a known listener. |
 | Distinguish unlabeled voices | Enable **Use audio to identify speakers**. | Adds anonymous voice groups to help match the cast. A voice group alone cannot establish identity or gender. |
 | Check meaning against the soundtrack | Enable **Use speech for translation**. Voice identification is independent. | The translator prioritizes usable recognized speech. Subtitles supply timing, line boundaries and fallback wording. |

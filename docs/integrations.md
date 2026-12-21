@@ -1,5 +1,25 @@
 # Arr integrations
 
+## First connection
+
+[Translate one file manually](../README.md#translate-one-file) before enabling
+automatic work. The two directions use different credentials.
+
+| Goal | Where to enter the details | How to check |
+| --- | --- | --- |
+| List series or movies | Subtitle Translator → Settings → Connections. Enter the Sonarr or Radarr address and that app's API key. | Click **Test**, then **Save & pull titles**. Open **Titles**. |
+| Receive immediate updates | Sonarr or Radarr → Settings → Connect → Add → Webhook. Copy the matching private URL from Subtitle Translator. | Choose POST and JSON. Test, save and check **Queue → History**. |
+| Keep monitoring changes in sync | Subtitle Translator → Settings → Connections. Leave the sync interval above zero. | After changing monitoring in Sonarr or Radarr, wait for the next refresh or click **Pull from Sonarr/Radarr** under **Titles**. |
+| Pick up subtitle downloads | [Configure Bazarr](#bazarr-events) if you use it. | Check the file after a download. |
+
+If the address starts with `localhost`, check which machine or container
+will make the request. For example, if you opened the app at
+`http://localhost:5760` but Sonarr runs elsewhere, change the webhook host
+to the app's reachable address. Keep its port, full path and private token.
+If titles appear but the app cannot open files, [check the paths](#path-mappings).
+
+## How updates work
+
 The app integrates with Sonarr, Radarr, and Bazarr through two complementary paths:
 
 1. **Inbound webhooks** — push immediate updates for additions, downloads/imports,
@@ -118,8 +138,24 @@ and the background fast scan. Saving a different mode reconciles every title.
 
 ### Bazarr events
 
-Bazarr notifications are optional; their purpose is to tell the app that a media path
-changed (especially that a target-language subtitle arrived). Payload path fields are
+Bazarr is optional. Configure either direction or both.
+
+1. **Show new translations in Bazarr.** In Bazarr, copy the API key from
+   **Settings → General → Security**. In Subtitle Translator, open
+   **Settings → Connections**, enter the Bazarr URL and API key and click
+   **Save & test**. After a translation, look for a Bazarr scan in **Queue → History**.
+2. **Tell Subtitle Translator about Bazarr downloads.** With Bazarr 1.5.7
+   or newer, expand **Bazarr communication setup (two-way)** in Connections.
+   Copy the generated **Apprise JSON notification URL**. In Bazarr, open
+   **Settings → Notifications → Apprise**, add that URL and enable subtitle
+   download and upgrade notifications. Keep the placeholders intact.
+3. After a real download, check the episode in **Titles**. When the requested
+   subtitle arrives, automatic translation for that file should stop.
+   If it does not, check the reported file path in **Queue → History**.
+
+### Bazarr notification details
+
+Payload path fields are
 collected from body/query (`path`, `filePath`, `file_path`, `moviePath`, `movie_path`,
 `episodePath`, `episode_path`, `seriesPath`, `series_path`) and nested `movie/series/episode`
 `path` fields.

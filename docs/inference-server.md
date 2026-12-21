@@ -1,13 +1,16 @@
 # Inference Server
 
-This optional Python companion runs pyannote Community-1 and serves a browser dashboard
-on the same port. It groups voices. The Node application still owns media, subtitle
-timings, character matching, translation and the durable queue. PolyStrata stays
-under your control. [Transcription](#speech-recognition) is an optional translation step.
-The Node queue [groups requests](queue-and-backends.md#automatic-audio-groups)
-to allow reuse of a warm speech model. It never sends load or unload commands
-to PolyStrata. The companion can do this locally when [explicitly configured](model-setup.md#3-start-both-services).
-Subtitle timings are required.
+**Installing for the first time?** Follow the [model walkthrough](model-setup.md#2-install-the-companion-once)
+to download Community-1 and optional speech recognition, or use the
+[standalone installation guide](../inference-server/README.md#first-installation)
+included in the ZIP. The rest of this page covers packaging, upgrades and the API.
+
+Inference Server groups voices and optionally recognizes speech. Subtitle
+Translator still reads the video, uses the original subtitle timings, matches
+voices to characters and queues translation. The apps can run on different
+computers. The [queue can group episodes](queue-and-backends.md#automatic-audio-groups)
+to reuse a loaded model. Only the companion can put a local PolyStrata
+profile into standby, and only [when configured](model-setup.md#3-start-both-services).
 
 ## Standalone package
 

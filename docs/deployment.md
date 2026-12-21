@@ -1,13 +1,13 @@
 # Deployment
 
-The optional [Inference Server](inference-server.md#standalone-package)
-runs separately. Choose [Linux Docker Compose](../inference-server/README.md#linux-compose),
-[native Linux](../inference-server/README.md#linux-with-python) or
-[Windows](../inference-server/README.md#windows). The app and companion
-can run on different systems. See [connection examples](model-setup.md#choose-an-address).
-Its dependencies and weights stay out of the subtitle image. Upgrade one
-service at a time while idle. Verify the audio connection before enabling
-speech and disable that option before reverting to a legacy service.
+**First installation?** Start with [installing the app](../README.md#install-the-app)
+and [translating a single file](../README.md#translate-one-file). For
+optional audio features, [download the models before starting Inference Server](model-setup.md#2-install-the-companion-once).
+The two services can run on separate computers and have separate Compose files.
+
+**Upgrading?** Back up your data and wait for the queue to become idle.
+Upgrade one service at a time. Test the audio connection before enabling
+speech. Disable speech before reverting to a voice-only service.
 
 ## Upgrading to 2.15.2
 

@@ -1,9 +1,8 @@
 # Use audio with subtitles
 
 Start with [text translation](model-setup.md#1-get-text-translation-working).
-Then install the optional Inference Server using [Linux Compose](../inference-server/README.md#linux-compose),
-[native Linux](../inference-server/README.md#linux-with-python) or
-[Windows](../inference-server/README.md#windows). It can run alongside
+Then [download Community-1 and choose an installation](model-setup.md#2-install-the-companion-once)
+for Linux, Windows or Docker. Inference Server can run alongside
 Subtitle Translator or on another machine. CPU mode leaves GPU memory
 available to your translation model.
 

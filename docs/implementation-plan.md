@@ -1,6 +1,23 @@
 # Audio translation implementation and handoff
 
-## Current checkpoint — v2.15.2 release preparation and deployment
+## Current checkpoint — first installation guides
+
+The v2.15.2 release at d9f8be8 passed both workflows. Verified the
+multi-architecture image, standalone ZIP and five stable release labels.
+The WSL shared GPU memory limitation below remains open.
+
+Documentation only. Start with the root README for manual queueing before
+library import, one translation, context, audio and automation. Model setup
+covers the tested Gemma profile, Community-1 access and optional Qwen.
+Keep the packaged companion README self-contained. AGENTS.md now requires
+beginner-friendly instructions and verifiable steps. No change to running
+services, model settings or translation defaults.
+
+Validated local guide links and anchors, the example app and llama.cpp
+Compose configuration, packaged README and four companion Compose variants
+plus the Windows example. Configuration checks only. No new live inference run.
+
+## v2.15.2 release preparation and deployment
 
 Release baseline d6297a8. The operator requested deployment, publication
 and roughly five stable GitHub milestones. Keep v2.0.0 (web app), v2.6.0
@@ -14,7 +31,7 @@ Keep tags, images, release notes and downloads. No change to future automation.
 * Deployed the app on an idle queue, preserving data and Compose settings.
   Confirmed v2.15.2, healthy container, 62 titles, idle queue and both
   companion capabilities. No installed companion or model changes.
-* Verify publication through the tag workflow, release asset and registry.
+* Publication checks completed as recorded above.
   The WSL shared GPU memory limitation below remains open.
 
 ## Docker Desktop WSL 2 GPU validated

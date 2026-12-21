@@ -1,6 +1,19 @@
 # Configuration
 
-Settings are managed in the web UI (**Settings**) and persisted in `DATA_DIR/settings.json`.
+For a new installation, [follow the first-file walkthrough](../README.md#translate-one-file).
+You can set everything needed for a first translation in the browser after
+sign-in. Use this page to look up individual settings.
+
+| I want to change… | Open in Settings |
+| --- | --- |
+| Which files get translated automatically | [Connections → Library monitor mode](#connections) |
+| Which subtitle track to read and which language to write | [Language profile](#language-profile) |
+| Which model translates and how many lines it sees | [Backends](#backends) |
+| How the app finds cast information | [Metadata](#metadata-sources) |
+| When the app builds character notes | [Queue](#queue) |
+| Whether the app listens to audio | [Audio analysis](model-setup.md#4-connect-subtitle-translator-and-test-one-episode) |
+
+The app saves settings in `DATA_DIR/settings.json`.
 The **Search settings…** box on the Settings page searches every setting across all tabs
 (including per-backend and metadata-provider fields); selecting a result switches to the
 right tab, expands the relevant backend model tab, scrolls to the setting, and highlights it.

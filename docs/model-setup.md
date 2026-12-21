@@ -1,17 +1,24 @@
-# Connect a translation model and optional audio analysis
+# Set up translation, speaker identification and speech recognition
 
-Start with text translation. **Subtitle Translator** keeps your library, queue
-and settings, reads your videos and saves subtitles. It can send work to two
-different services. Neither needs access to your media folders.
+**Start with one episode that already has timed text subtitles.** The app
+keeps those timings even when it uses speech. If you have only audio or
+image subtitles, you need a text track first.
 
-| Service | What it receives | When you need it |
+| What you want | What to run | Example used in testing |
 | --- | --- | --- |
-| Translation backend | Subtitle text and any enabled context or speech hints | Always. Use a server that accepts OpenAI-compatible chat requests. |
-| Inference Server | Audio for voice grouping, or audio with timestamps and supported vocabulary for transcription | Only if you enable an audio feature. |
+| Translate existing subtitles | Subtitle Translator and a translation backend | Gemma 4 26B-A4B in PolyStrata |
+| Help the translator tell voices apart | Add Inference Server with pyannote.audio | `pyannote/speaker-diarization-community-1` |
+| Check dialogue against the soundtrack | Add a speech model to the same Inference Server | `Qwen/Qwen3-ASR-1.7B` |
 
-You can run everything on one machine, split the work between a media server
-and a computer with a GPU, or use a hosted translation backend. Check what
-you're comfortable sending before enabling a remote service.
+For example, two characters might both say “I'm ready.” Pyannote can mark
+the lines as two different voices. The translator uses the cast and nearby
+dialogue to suggest who spoke and who listened. Qwen supplies the words it
+heard. None of these steps guarantees the right name or form of address.
+
+[1. Connect a translator](#1-get-text-translation-working) ·
+[2. Download Pyannote and optional speech](#2-install-the-companion-once) ·
+[3. Start Inference Server](#3-start-both-services) ·
+[4. Test an episode](#4-connect-subtitle-translator-and-test-one-episode)
 
 ## Choose an address
 
@@ -33,15 +40,64 @@ Restrict access to trusted clients. Use TLS or a secure tunnel across networks.
 
 ## 1. Get text translation working
 
-1. [Install the app](../README.md#quick-start). Have the backend's API base
-   URL, model name and any API key ready. If you already run a compatible
-   model server, keep it. The app does not need its model files.
-2. In **Settings → Backends**, add the base URL (usually ending in `/v1`),
-   enter the key if required, test the connection, select the exact served
-   model ID and save. Use the context length configured on the backend.
-3. Set your language profile, leave both audio options off and queue one
-   file with a readable subtitle track. Check the result before enabling
-   automatic work. **You can stop here for text-only translation.**
+Follow the [app quick start](../README.md#quick-start) through sign-in.
+Your **backend** is the service that runs the translation model. If you
+already use an OpenAI-compatible chat service, skip to step 3 below.
+For a Linux CPU example, expand the llama.cpp instructions below the settings table.
+It receives subtitle text and enabled context, including recognized speech.
+Only Inference Server receives audio. Neither service needs your media folders.
+
+### Example with Gemma and PolyStrata
+
+1. On the computer that will translate, install
+   [PolyStrata](https://github.com/simplexai-labs/PolyStrata). For the tested
+   model, choose **UD-Q4_K_XL** from the
+   [Gemma 4 26B-A4B IT QAT GGUF files](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/tree/main).
+   Load the model in PolyStrata and start its API. The example uses port
+   `8780`. Allow the subtitle app to reach it on your private network.
+2. Check which model is running. For example, in PowerShell on that computer
+   with local access enabled, run the following. If your server requires an
+   API key, use its authenticated model list instead.
+
+   ~~~powershell
+   Invoke-RestMethod http://127.0.0.1:8780/v1/status | Select-Object model,loaded,context
+   ~~~
+
+3. Open **Subtitle Translator → Settings → Backends → Add backend**.
+   Replace the sample IP with your server's address. Click **Test** to
+   load available models, select yours and click **Save backends**.
+
+| Field | Example | What to change |
+| --- | --- | --- |
+| Name | `Local Gemma` | Any label you recognize |
+| Base URL | `http://192.168.1.50:8780/v1` | Use the [address the app can reach](#choose-an-address) |
+| API key | Leave blank for an unauthenticated local service | Use the translation service's key if required |
+| Model | `gemma-4-26b-a4b-qat-ud-q4_k_xl` | Copy the served ID exactly, even if it differs from the filename |
+| Context budget | 32,768 tokens | Match your server's configured limit |
+| Context mode | **Every prompt** | Keeps cast, glossary and style available in each batch |
+| Max lines per request | 8 | Start here for short dialogue |
+| Thinking | Off | Use when supported by your backend |
+
+**Check your first translation.** [Connect your library and queue one file](../README.md#translate-one-file)
+with both audio switches off. If the new subtitle looks good, text setup is
+complete. Continue below only if you want audio features.
+
+<details>
+<summary>Why this Gemma model? Hardware and other models tested</summary>
+
+The example ran on a Ryzen 7 7700X with 32 GB RAM and an RTX 5070 Ti
+with 16 GB of video memory. The profile used an optional Q8_0 MTP draft
+model to speed up generation. Some of Gemma ran in system RAM, with
+3,072 MiB reserved on the GPU for other work. See the
+[tested profile](audio-analysis.md#1-configure-gemma-in-polystrata)
+before changing memory settings. This is one working configuration.
+
+In informal subtitle comparisons, `gemma-4-12b-it-UD-Q6_K_XL` and
+`Hy-MT3-7B-Q8_0` made more gender and relationship mistakes and produced
+less natural dialogue than the 26B model. Results depend on the material.
+[Compare settings on your own dialogue](dialogue-benchmark.md).
+
+</details>
 
 <details>
 <summary>Example backend with Docker on Linux — llama.cpp</summary>
@@ -70,88 +126,129 @@ audio tests.
 
 </details>
 
-<details>
-<summary>Example backend on Windows — Gemma in PolyStrata</summary>
-
-Follow the [PolyStrata installer](https://github.com/simplexai-labs/PolyStrata).
-Start the profile, check its port and allow connections from the app. To let
-Inference Server manage this profile, also allow local loopback access.
-Check the model ID in PowerShell on the machine running PolyStrata.
-If authentication is enabled, supply the authorization header privately.
-
-~~~powershell
-$status = Invoke-RestMethod http://127.0.0.1:8780/v1/status
-$status | Select-Object model,loaded,auto_load,context
-~~~
-
-The [tested profile](audio-analysis.md#1-configure-gemma-in-polystrata)
-used Gemma 4 26B-A4B QAT UD-Q4_K_XL, an optional Q8_0 MTP draft,
-32,768 tokens of context and 3,072 MiB of GPU memory reserved, with some
-experts in system RAM. See [translation trials](dialogue-benchmark.md)
-before copying sampling settings.
-
-</details>
-
 ## 2. Install the companion once
 
-Download the [standalone ZIP](inference-server.md#standalone-package) or
-use the repository's `inference-server` folder. For Docker CPU speech use a package
-containing `compose.cpu-asr.yaml` or use this checkout. Follow [first installation](../inference-server/README.md#first-installation)
-to download Community-1. This companion requires it even when you only want
-speech recognition. For speech, also choose **one** model. Qwen3-ASR-1.7B
-is the app default. [Smaller models](#change-the-speech-model) require
-matching model and revision settings in the app. No forced aligner is needed.
+**For speakers only, complete A and B, then skip to step 3.** For speech
+recognition, complete A, B and C. Both features use the same service.
 
-| Where you want to process audio | Follow this guide |
-| --- | --- |
-| A Linux server running containers | [Linux Compose](../inference-server/README.md#linux-compose) |
-| Linux without Docker | [Python environment and launch commands](../inference-server/README.md#linux-with-python) |
-| Docker Desktop on Windows | [WSL 2 GPU container](../inference-server/README.md#docker-desktop-on-windows) |
-| Windows without Docker | [PowerShell setup and launch commands](../inference-server/README.md#windows) |
+### A. Prepare a folder on the computer that will process audio
+
+Download [inference-server.zip](https://github.com/Nreel/subtitle-translatarr/releases/latest/download/inference-server.zip)
+and extract it into a new private folder. If you already have the repository,
+use its `inference-server` folder. Open a terminal **inside the folder with
+`server.py` and `compose.yaml`**. Keep using this folder for the audio steps.
+
+Install the [Hugging Face command-line tool](https://huggingface.co/docs/huggingface_hub/guides/cli)
+and run `hf --help`. If the command is missing, reopen your terminal after
+installation. If you already have [uv](https://docs.astral.sh/uv/getting-started/installation/),
+you can install the tool with `uv tool install huggingface_hub`.
+
+### B. Download Pyannote Community-1
+
+1. Sign in to Hugging Face, open
+   [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
+   and accept the model's access conditions.
+2. In the **same account**, [create a read token](https://huggingface.co/settings/tokens)
+   with access to Community-1. Run these commands in the audio folder.
+   Paste the token only when prompted. You can decline saving it to Git.
+
+   ~~~sh
+   hf auth login
+   hf download pyannote/speaker-diarization-community-1 --local-dir model
+   ~~~
+
+3. Check that `model/config.yaml` is present beside the other downloaded
+   model files. If you get **401 or 403**, use `hf auth whoami` to check
+   the account, confirm access in the browser and repeat the download.
+
+The platform setup in step 3 includes the **pyannote.audio** software.
+You don't need a second Pyannote server. Community-1 is required even
+if you enable only speech recognition.
+
+### C. Optional — download Qwen for speech
+
+For the default speech model run this once in the same folder.
+
+~~~sh
+hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir qwen-asr
+~~~
+
+You should now have `model/config.yaml` and `qwen-asr/config.json` in separate
+folders. For a smaller installation see [Qwen 0.6B or Whisper Tiny](#change-the-speech-model).
+No separate aligner is needed.
 
 ## 3. Start both services
 
-Start your translation backend and the companion using your chosen guide.
-Open the companion dashboard at its private address on port 5761. Sign in
-and check **Models** for the expected device and models. A model can be
-ready to load without occupying memory yet.
+Leave the translator running. Choose **one** row below. The link takes
+you to the commands for installing dependencies, creating a private
+service token and starting Inference Server. Return here after startup.
 
-| Credential | Where to use it |
-| --- | --- |
-| Hugging Face read token | Download Community-1 with `hf auth login` |
-| `service.token` | Subtitle Translator → Settings → Audio analysis |
-| `admin.token` | Browser login to Inference Server |
-| Translation API key, if required | Settings → Backends. For local PolyStrata control also set `POLYSTRATA_API_KEY` privately for the companion. |
+| Where you run audio | For voices only | To include Qwen |
+| --- | --- | --- |
+| [Linux Docker Compose](../inference-server/README.md#linux-compose) | Choose CPU or NVIDIA voices only | Choose NVIDIA voices and Qwen |
+| [Linux with Python](../inference-server/README.md#linux-with-python) | Use the first launch command | Install speech packages and use `--asr-model qwen-asr` |
+| [Windows with PowerShell](../inference-server/README.md#windows) | Start with `.\start.ps1 -Device cpu` for local testing | Install speech packages and use `-AsrModel .\qwen-asr` |
+| [Docker Desktop on Windows](../inference-server/README.md#docker-desktop-on-windows) | Omit the speech override | Follow the WSL 2 GPU example, which uses port **15769** |
 
-**Sharing a GPU?** The provided Docker setup manages audio models only.
-Budget memory for any translation model left running. Native launches can
-optionally control a compatible PolyStrata profile on the same system via
-its loopback API. For example on Windows, replace the address and model ID.
+If the subtitle app runs elsewhere, [enable access from that machine](../inference-server/README.md#another-machine-on-your-network)
+before starting. Open the address printed at startup, for example
+`http://192.168.1.50:5761`. Sign in with **admin.token** and open **Models**.
+“Ready to load on request” means the model can wait until the first episode.
+
+| Secret | Where to find it | Where it goes |
+| --- | --- | --- |
+| Hugging Face token | Your Hugging Face account | `hf auth login` during download only |
+| `admin.token` | Created at first startup | Inference Server browser login |
+| `service.token` | Created during installation | Subtitle Translator → Settings → Audio analysis |
+
+Look beside `start.ps1` for native Windows or in `config/` for Linux and Docker.
+Paste the text inside each file. Keep these credentials private.
+
+### Sharing one NVIDIA GPU with PolyStrata
+
+For native Windows, after installing the dependencies, use this **instead of**
+the normal launch command. Replace the IP, model ID and port with your own.
+Both services must run on the same machine and PolyStrata must allow local
+loopback access. If required, set `POLYSTRATA_API_KEY` privately for this process.
 
 ~~~powershell
 .\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr -PolyStrataModel gemma-4-26b-a4b-qat-ud-q4_k_xl -PolyStrataPort 8780 -MemoryMode saving
 ~~~
 
-With this profile, [Memory saving](../inference-server/README.md#model-memory)
-can put the translator in standby before loading audio models. Leave the
-PolyStrata service running. Omit the PolyStrata options for other backends.
+For voices alone remove `-AsrModel .\qwen-asr`. With the explicit profile,
+[Memory saving](../inference-server/README.md#model-memory) can put idle
+Gemma in standby, run Pyannote, release it, run Qwen and restore Gemma.
+Keep PolyStrata open until recovery finishes. Standard Docker setups manage
+only audio models. On WSL 2 check free GPU memory on the Windows host with
+`nvidia-smi` before starting. Qwen needs at least 6 GiB free on CUDA.
 
 ## 4. Connect Subtitle Translator and test one episode
 
-1. In **Settings → Audio analysis**, enter the audio URL without `/v1`
-   and paste the contents of `service.token`. Test and save. This checks
-   the voice service. Only an uncached speech task tests transcription.
-2. In **Language profile**, include the subtitle languages you allow.
-   Enable **Prefer matching audio and subtitle languages** for closer
-   timing when available. Manual subtitle choices still win.
-3. Enable either audio option or both. Choose wait and retry if you want
-   the queue to wait for an offline service. For character matching,
-   review the cast and both directions of any forms of address.
-4. Queue one episode. Compare **Queue → Active jobs** with **Activity** on
-   the companion. Inspect **View audio analysis** and the finished subtitle.
-   Cached results can skip audio work on repeat runs.
-5. For automatic work leave the services running. Before shutdown, let
-   active jobs finish. Stop the companion first if it manages the translator.
+1. Open **Settings → Audio analysis**. Set **Service URL** to the reachable
+   address, for example `http://192.168.1.50:5761` **without** `/v1`. Paste
+   **service.token** into **Authentication token**. Click **Test connection**.
+   Expect CPU or GPU. This checks the service without sending audio.
+2. Turn on **Use audio to identify speakers** for voice groups and/or
+   **Use speech for translation** if you installed speech recognition.
+   For speaker names, keep **Every prompt** enabled and
+   [check the cast](../README.md#add-character-context).
+3. Under **Audio analysis**, **Prefer matching audio and subtitle languages**
+   can pick an English track over higher-priority French subtitles when the
+   audio is English. A manual subtitle choice wins. Review **If no subtitle
+   matches the audio language** if you use translated source subtitles.
+4. Click **Save audio settings** after making your choices. In **Language profile**,
+   include the source subtitle languages you allow and save. Queue an unprocessed
+   episode with a supported, language-tagged audio track and timed text.
+   Watch **Queue → Active jobs** and **Inference Server → Activity**.
+5. Open the episode → **View audio analysis**. Look for repeated voice IDs
+   and, if speech is enabled, recognized words next to the matching lines.
+   Check the saved subtitle too. An online indicator alone cannot confirm
+   transcription. [Inspect results and cached runs](audio-analysis.md#inspect-an-episode).
+
+If the model computer is sometimes off, select **Wait and retry automatically**
+for offline audio to wait for it. Otherwise failed steps can fall back to
+subtitles. If no results appear, check [common connection problems](../inference-server/README.md#if-something-looks-wrong).
+Once your test passes, [turn on automatic imports](../README.md#automate-new-imports).
 
 ## Change the speech model
 
