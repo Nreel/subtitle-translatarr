@@ -17,7 +17,7 @@ Inference Server if you want voice grouping or speech recognition.
 | Understand how the app is put together | [Architecture](architecture.md) |
 | Configure languages, backends, models, queue, metadata, connections | [Configuration](configuration.md) |
 | Connect Sonarr, Radarr, and Bazarr | [Arr integrations](integrations.md) |
-| Install audio analysis | [Linux Docker](../inference-server/README.md#linux-compose) · [Native Linux](../inference-server/README.md#linux-with-python) · [Windows](../inference-server/README.md#windows) |
+| Install audio analysis | [Linux Docker](../inference-server/README.md#linux-compose) · [Docker Desktop](../inference-server/README.md#docker-desktop-on-windows) · [Native Linux](../inference-server/README.md#linux-with-python) · [Windows](../inference-server/README.md#windows) |
 | Choose audio options and check results | [Audio guide](audio-analysis.md) · [Shared GPU example](audio-analysis.md#tested-hardware-and-models) |
 | Understand track selection, context, batching, translation, retries, output | [Translation pipeline](translation-pipeline.md) |
 | Understand queued jobs, waiting for backends, live monitoring, dynamic pruning | [Queue & backends](queue-and-backends.md) |

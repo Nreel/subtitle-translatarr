@@ -106,6 +106,7 @@ matching model and revision settings in the app. No forced aligner is needed.
 | --- | --- |
 | A Linux server running containers | [Linux Compose](../inference-server/README.md#linux-compose) |
 | Linux without Docker | [Python environment and launch commands](../inference-server/README.md#linux-with-python) |
+| Docker Desktop on Windows | [WSL 2 GPU container](../inference-server/README.md#docker-desktop-on-windows) |
 | Windows without Docker | [PowerShell setup and launch commands](../inference-server/README.md#windows) |
 
 ## 3. Start both services

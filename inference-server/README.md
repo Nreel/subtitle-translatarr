@@ -21,6 +21,7 @@ separately.
 | [Linux Docker Compose](#linux-compose) | Docker Engine with Compose. No host Python environment for inference. | `docker compose up -d --wait` with the same files |
 | [Linux with Python](#linux-with-python) | Python 3.12 via uv, no Docker needed | Repeat the chosen Python launch command |
 | [Windows](#windows) | PowerShell 7 and uv, no Docker needed | Repeat the chosen `start.ps1` command |
+| [Docker Desktop on Windows](#docker-desktop-on-windows) | WSL 2 engine, Linux containers and PowerShell 7 | `docker compose up -d --wait` from the same folder |
 
 CPU works without a graphics card. For NVIDIA, check `nvidia-smi` first.
 Use one setup per folder. Keep downloaded models, passwords and logs private.
@@ -80,8 +81,8 @@ and compatible driver. Test Docker access with
 A working host driver alone does not prove container access. On Windows,
 [Docker Desktop GPU passthrough](https://docs.docker.com/desktop/features/gpu/)
 requires its WSL 2 backend. Linux Docker CPU inference has been tested
-with Community-1 and Whisper Tiny. The CUDA image builds, but GPU inference
-inside Docker still needs validation.
+with Community-1 and Whisper Tiny. GPU inference with Community-1 and
+Qwen3-ASR-1.7B passed on [Docker Desktop with WSL 2](#docker-desktop-on-windows).
 
 | Audio features | Line to put in the companion’s `.env` |
 | --- | --- |
@@ -109,6 +110,61 @@ Look for **healthy**. The check authenticates against the voice service.
 It does not transcribe audio. Check the model and run a new task below.
 Use `docker compose logs -f` to watch progress. Ctrl+C exits the log
 viewer. Run `docker compose stop` when idle to stop the service.
+
+## Docker Desktop on Windows
+
+Use this route for a Linux container on Windows. If you want the companion
+to put a Windows PolyStrata profile into standby on a shared GPU, use the
+[native Windows launcher](#windows) instead. The container manages only
+its own audio models.
+
+**Check GPU memory on Windows.** Run `nvidia-smi` on the host before
+starting a shared GPU workload. CUDA in WSL can report more free memory
+than the card has available when Windows apps are using the GPU. Allow at
+least 6 GiB free for Qwen and room for other active applications. The
+dashboard alone cannot confirm this. With limited memory, stop other GPU
+work first or use a dedicated device.
+
+1. Choose the [WSL 2 engine](https://docs.docker.com/desktop/features/wsl/)
+   in Docker Desktop and use Linux containers. Switching engines can show a
+   different set of local images and containers. Check for active work first.
+2. For NVIDIA, run the check below in PowerShell. Confirm your GPU appears
+   **inside the container** before building. If the runtime reports a missing
+   `libnvidia-ml.so.1`, check the active Docker engine and GPU driver first.
+
+~~~powershell
+docker info --format '{{.KernelVersion}}'
+docker run --rm --gpus all ubuntu:24.04 nvidia-smi
+~~~
+
+3. Use a private folder containing the extracted companion, `model` and
+   `qwen-asr` from the [download step](#download-the-models-once). In
+   PowerShell 7 create a new configuration folder and random service token
+   on first installation. Skip this step when reusing an existing config.
+
+~~~powershell
+New-Item -ItemType Directory -Path config -Force | Out-Null
+if (!(Test-Path config/service.token)) {
+  [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) | Set-Content -Encoding ascii config/service.token
+}
+~~~
+
+4. For GPU voices and speech, put these lines in the companion's `.env`.
+   Compose on Windows separates file names with `;`. For voices only,
+   leave out the last file. The example port avoids conflicting with a native
+   service on 5761.
+
+~~~dotenv
+COMPOSE_FILE=compose.yaml;compose.gpu.yaml;compose.gpu-asr.yaml
+INFERENCE_MEMORY_MODE=saving
+INFERENCE_PORT=15769
+~~~
+
+5. Run `docker compose config -q` and `docker compose up --build -d --wait`.
+   Open `http://127.0.0.1:15769` and sign in with `config/admin.token`.
+   Follow [Connect and verify](#connect-and-verify) using your chosen port.
+   For another machine to connect, set `INFERENCE_BIND` to your private
+   address before startup. Use `docker compose stop` when idle.
 
 ## Linux with Python
 

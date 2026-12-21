@@ -1,6 +1,47 @@
 # Audio translation implementation and handoff
 
-## Current checkpoint — portable setup and Linux validation
+## Current checkpoint — Docker Desktop WSL 2 GPU validated
+
+Baseline f7e8ff4. The operator requested switching Docker Desktop and
+testing real container GPU inference. No app or companion runtime changes.
+No push, deployment or release. This supersedes the container GPU limitation
+in the prior checkpoint for this specific environment.
+
+* Backed up Docker Desktop settings outside Git. The previous Docker VMM
+  engine was idle, with one local image and no containers or volumes.
+  Settings version 49 ignored the older WslEngineEnabled key. Removed that
+  key and changed EngineTypeWindows from docker-vmm to wsl2. The engine
+  reported a Microsoft WSL 2 kernel and a separate empty image store. The
+  previous image store was left untouched. A disposable GPU container
+  verified NVIDIA access before building the packaged companion.
+* Used the Linux GPU and speech Compose overrides, Memory saving, private
+  loopback port, new test credentials and read-only Windows model mounts.
+  Queue idle on preflight. No PolyStrata control. Confirmed device CUDA,
+  RTX 5070 Ti, torch 2.10.0+cu128, pyannote.audio 4.2.0, authenticated health,
+  token rejection, browser API login, dashboard status and capabilities.
+* Tested with the Windows models stopped. A 6.585 s synthetic 16 kHz mono
+  FLAC produced one voice turn (0.217–6.342 s) via v1 in about 21 s.
+  Qwen3-ASR-1.7B reproduced the spoken sentence in about 30 s including
+  weight loading. Sampled CUDA free memory dropped about 4,492 MiB on
+  that task. The legacy /diarize request then returned the same turn in
+  about 1 s. Both loaded flags were false after every task. Verified
+  clean shutdown and recovery of GPU memory. These are functional checks,
+  not throughput estimates, a full episode or a standalone Linux GPU test.
+* Important follow-up for WSL. While native Windows models were loaded,
+  CUDA reported 15,009 MiB free versus 3,432 MiB on the host. In-container
+  nvidia-smi also reported limited space. Do not rely solely on CUDA for
+  admission. Consider extending the native Windows lower-of-two memory
+  guard to WSL with tests. Confirmed nvidia-smi queries by CUDA UUID work
+  in this container. Do not assume every Linux install has this utility.
+  No concurrent model loading attempted. Prefer native Windows for local
+  PolyStrata standby until shared GPU use is addressed.
+* Removed the isolated container, network, cache volume, temporary
+  credentials, test images and large dependency layer. Docker Desktop
+  returned to stopped with WSL 2 saved. User notified that native services
+  can restart. Updated the standalone guide with PowerShell setup and the
+  Windows Compose path separator. Checked the example, package and links.
+
+## Previous checkpoint — portable setup and Linux validation
 
 Baseline 8ee262f, v2.15.1, released after task 10 (e2234cf). Confirmed
 the app deployment, GitHub release, attached companion ZIP and multi-arch

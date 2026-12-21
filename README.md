@@ -34,7 +34,7 @@ audio service can run on the same computer or elsewhere on your network.
 | What are you installing? | Start here |
 | --- | --- |
 | The web app and a translation backend | [Quick start](#quick-start) · [Connect a model](docs/model-setup.md) |
-| Optional audio analysis in Docker | [Linux Compose](inference-server/README.md#linux-compose) |
+| Optional audio analysis in Docker | [Linux Compose](inference-server/README.md#linux-compose) · [Docker Desktop with WSL 2](inference-server/README.md#docker-desktop-on-windows) |
 | Optional audio analysis without Docker | [Linux with Python](inference-server/README.md#linux-with-python) · [Windows with PowerShell](inference-server/README.md#windows) |
 
 ## Quick start

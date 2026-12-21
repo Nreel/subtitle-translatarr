@@ -34,6 +34,7 @@ the companion instructions for your platform.
 | --- | --- | --- |
 | Docker on Linux | [Compose](../inference-server/README.md#linux-compose) | `./config` mounted at `/config` |
 | Native Linux | [Python and uv](../inference-server/README.md#linux-with-python) | `--config config` in the example |
+| Docker Desktop on Windows | [WSL 2 and Compose](../inference-server/README.md#docker-desktop-on-windows) | `./config` mounted at `/config` |
 | Native Windows | [PowerShell and uv](../inference-server/README.md#windows) | Launcher folder unless you pass `-Config` |
 
 For a parallel test, use a separate configuration directory, credentials
@@ -154,7 +155,10 @@ continues across the group. Speech always gets a separate stage in
 Automatic. Before cold task loads the guards require 2 GiB for voices,
 1 GiB for Whisper Tiny and 6 GiB for either Qwen size. Warm stages check
 for 512 MiB of free working space. These thresholds cannot guarantee fit.
-Windows takes the lower of CUDA and driver-reported free memory by GPU UUID.
+Native Windows takes the lower of CUDA and driver-reported free memory by
+GPU UUID. Linux containers use CUDA's value. In WSL 2 this can overstate
+available space when Windows applications hold GPU memory. Check the host
+with `nvidia-smi` before running concurrent workloads.
 A failed voice allocation resets Automatic's peak estimate. Retry or text
 fallback follows the subtitle app setting. There is no immediate retry loop.
 
@@ -287,11 +291,12 @@ check **Models** and run an uncached request for each enabled operation.
 | Linux x86-64 Docker Engine, CPU | Community-1 alone and with multilingual Whisper Tiny, including authenticated tasks and a shared Docker network |
 | Linux x86-64 under WSL 2, native Python | Community-1 on CPU and NVIDIA CUDA, plus Qwen3-ASR-1.7B on CUDA |
 | Native Windows | Community-1 and supported speech adapters. See [hardware example](audio-analysis.md#tested-hardware-and-models). |
-| Linux container with NVIDIA | Image built and both speech libraries imported. **GPU inference remains unverified** because the Docker host could not expose the GPU. |
+| Linux container on Docker Desktop with WSL 2, NVIDIA | Community-1 → Qwen3-ASR-1.7B → Community-1 in Memory saving mode, authenticated dashboard and both voice APIs. Verified that each model unloaded between requests. |
 
-The Linux trials used a short synthetic voice clip. They check that the
-service can process audio, not long recordings, translation quality or
-speed. A native CUDA test does not verify GPU passthrough. On Windows,
+The Linux trials used a short synthetic voice clip. They covered model
+loading and inference. Full episodes, GPU passthrough on a standalone
+Linux host and simultaneous Windows translation were outside these tests.
+On Windows,
 [Docker Desktop requires its WSL 2 backend](https://docs.docker.com/desktop/features/gpu/)
 for NVIDIA passthrough. Run the container GPU check in the setup guide first.
 The slim image can warn about missing TorchCodec FFmpeg libraries during
