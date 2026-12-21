@@ -257,3 +257,7 @@ test('voice grouping requires authenticated capability, caches first and registe
   await group.release();
   assert.equal(uploads, 3);
 });
+
+test('a local model without its own revision cannot retry forever in wait mode', async () => {
+  await assert.rejects(transcribe({ model: 'whisper-tiny' }), { permanent: true });
+});

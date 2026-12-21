@@ -734,3 +734,22 @@ test('Bazarr without media path is ignored', () => {
   assert.equal(unknownFields.ignored, true);
   assert.equal(unknownFields.reason, 'no media path in payload');
 });
+
+test('Sonarr identifies shared episodes by file ID and handles missing external IDs like sync', () => {
+  const result = normalizeWebhook('sonarr', {
+    eventType: 'Download', series: { ...sonarrSeries, tvdbId: 0 },
+    episodeFile: { id: 9, path: '/tv/Dark/S01E01.mkv' },
+    episodes: [
+      { episodeFileId: 9, seasonNumber: 1, episodeNumber: 1, monitored: false },
+      { episodeFileId: 9, seasonNumber: 1, episodeNumber: 2, monitored: true },
+    ],
+  });
+  assert.equal(result.actions[1].sourceId, 'sonarr:3');
+  assert.equal(result.actions[1].file.monitored, true);
+});
+
+test('a Sonarr delete with several files processes every valid entry', () => {
+  const { actions } = normalizeWebhook('sonarr', { eventType: 'EpisodeFileDelete', series: sonarrSeries,
+    episodeFiles: [{ id: 11 }, null, { id: 12 }] });
+  assert.deepEqual(actions.map(action => action.arrFileId), [11, 12]);
+});

@@ -655,6 +655,9 @@ class SettingsStore {
       next.languageProfile = normalizeLanguageProfile({
         ...this.data.languageProfile,
         ...patch.languageProfile,
+        // A partial update may switch away from the legacy "first" flag.
+        ...(patch.languageProfile.trackPreference !== undefined && patch.languageProfile.preferDialogue === undefined
+          ? { preferDialogue: patch.languageProfile.trackPreference !== 'first' } : {}),
       });
     }
     if (isPlainObject(patch.output)) {

@@ -163,7 +163,7 @@ const TAG_TO_CODE = {
   sv: 'SV', swe: 'SV',
   tr: 'TR', tur: 'TR',
   uk: 'UK', ukr: 'UK',
-  zh: 'ZH', chi: 'ZH', zho: 'ZH',
+  zh: 'ZH', chi: 'ZH', zho: 'ZH', chs: 'ZH-HANS', cht: 'ZH-HANT',
   th: null, tha: null,
   vi: null, vie: null,
   tl: null, fil: null, tgl: null,
@@ -403,10 +403,12 @@ function fromTag(tag, { extended = false } = {}) {
   const subtags = parts.slice(1).map((part) => part.toUpperCase());
 
   if (subtags.length > 0) {
-    if (base === 'zh') {
-      const hasHans = subtags.includes('HANS');
-      const traditional = subtags.includes('HANT') || (!hasHans && subtags.some((part) => part === 'TW' || part === 'HK' || part === 'MO'));
-      return { code: traditional ? 'ZH-HANT' : 'ZH-HANS', tag: raw };
+    if (['zh', 'chi', 'zho', 'cmn'].includes(base)) {
+      const script = subtags.find(part => ['HANS', 'HANT', 'CHS', 'CHT'].includes(part));
+      if (script) return { code: ['HANT', 'CHT'].includes(script) ? 'ZH-HANT' : 'ZH-HANS', tag: raw };
+      if (subtags.some(part => ['TW', 'HK', 'MO'].includes(part))) return { code: 'ZH-HANT', tag: raw };
+      if (subtags.some(part => ['CN', 'SG'].includes(part))) return { code: 'ZH-HANS', tag: raw };
+      return { code: 'ZH', tag: raw };
     }
     if (base === 'pt') return { code: subtags.includes('BR') ? 'PT-BR' : 'PT-PT', tag: raw };
     if (base === 'en') return { code: subtags.includes('GB') ? 'EN-GB' : 'EN-US', tag: raw };
@@ -428,8 +430,11 @@ function fromTag(tag, { extended = false } = {}) {
 function variantFromTitle(title) {
   if (!title) return null;
   const lower = String(title).toLowerCase();
-  if (/simplified|\bsimpl\b|\bhans\b/.test(lower)) return 'ZH-HANS';
-  if (/traditional|\btrad\b|\bhant\b|\btw\b|\bhk\b/.test(lower)) return 'ZH-HANT';
+  const simplified = /simplified|\bsimpl\b|\bhans\b|\bchs\b|简体|簡體/.test(lower);
+  const traditional = /traditional|\btrad\b|\bhant\b|\bcht\b|\btw\b|\bhk\b|繁体|繁體/.test(lower);
+  if (simplified && traditional) return null;
+  if (simplified) return 'ZH-HANS';
+  if (traditional) return 'ZH-HANT';
   return null;
 }
 

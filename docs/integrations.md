@@ -244,6 +244,21 @@ See [speaker identification](queue-and-backends.md#speaker-identification).
 
 ## Dynamic queue reconciliation
 
+A successful title list is authoritative. An invalid title entry blocks
+pruning for that response. If the connection, mappings or same-source webhook
+activity change during a pull, sync stops applying the old snapshot at its
+next check. Already applied changes remain. Retry the pull or wait for the
+next scheduled sync.
+
+For a missed file deletion, sync removes the library record and jobs only
+when the old file has an Arr ID, the source returned a complete inventory
+without warnings, the file is absent locally and its parent directory is
+still visible. This does not delete media. Numeric and string forms of the
+same file ID compare equally. A delayed rename with a conflicting old ID
+cannot remove a newer import. A Sonarr file shared by multiple episodes is
+monitored if any linked episode is monitored, subject to the series setting.
+Failure to fetch episode details preserves previously saved episode flags.
+
 The queue is durable and dynamically adapted whenever Arr/Bazarr state changes:
 
 | External event | Queue behavior |

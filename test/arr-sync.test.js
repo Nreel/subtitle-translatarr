@@ -281,3 +281,24 @@ test('testArrConnection probes system status and reports auth and config errors'
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('partial Sonarr failures preserve episode monitoring and shared files respect every episode', async () => {
+  const files = [{ id: 14, path: '/media/show.mkv' }];
+  const series = { id: 1, title: 'Show', monitored: true };
+  const shared = mapSonarrFiles(series, files, [
+    { episodeFileId: 14, episodeNumber: 1, monitored: false },
+    { episodeFileId: 14, episodeNumber: 2, monitored: true },
+  ]);
+  assert.equal(shared[0].monitored, true);
+  const result = await fetchArrLibrary({ source: 'sonarr', url: 'http://example.invalid', apiKey: 'test',
+    fetchImpl: async url => Response.json(url.includes('/series') ? [series] : url.includes('/episodefile') ? files : {}) });
+  assert.equal(result.warnings.length, 1);
+  assert.equal(result.titles[0].files[0].monitored, null);
+});
+
+test('reject incomplete title lists before authoritative pruning', async () => {
+  for (const source of ['sonarr', 'radarr']) {
+    await assert.rejects(fetchArrLibrary({ source, url: 'http://example.invalid', apiKey: 'test',
+      fetchImpl: async () => Response.json([{ id: 1, title: 'OK' }, {}]) }), /Incomplete title list/);
+  }
+});

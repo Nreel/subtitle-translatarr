@@ -10,7 +10,7 @@ const { isVideoFile, probeStreams, extractStream } = require('./ffmpeg');
 const { fromTag, variantFromTitle, detectLanguage, toSourceCode } = require('./lang');
 const { isSidecarOf, sidecarLanguageToken } = require('./naming');
 const subtitle = require('./subtitle');
-const { normalizeSourceLanguages, normalizeTrackPreference, languageProfileKey } = require('./language-profile');
+const { normalizeSourceLanguages, normalizeTrackPreference, languageProfileKey, matchesSource } = require('./language-profile');
 const { createCancelledError, isCancelledError } = require('./util');
 
 // Codes in the language profile, including TL for Filipino.
@@ -48,14 +48,18 @@ const NEGATIVE_DIALOGUE_TOKENS = new Set([
   'forced', 'commentary', 'credits', 'credit', 'op', 'ed', 'ncop', 'nced',
 ]);
 const DIALOGUE_STYLE = /default|dialog|main|talk|speech/i;
-const NON_DIALOGUE_STYLE = /sign|song|karaoke|typeset|op|ed|title|credit|note/i;
+const NON_DIALOGUE_STYLE = /sign|song|karaoke|typeset|(?:^|[^a-z])(?:nc)?(?:op|ed)(?![a-z])|opening|ending|title|credit|note/i;
 const SAMPLE_STYLE = /default|dialog|main|talk/i;
 const MAX_SAMPLE_LINE_CHARS = 500;
 const SDH_TOKENS = new Set(['sdh', 'hi', 'cc', 'hearing', 'impaired', 'closed', 'captions']);
 
 /** True/false when filename/title hints at the track type, null when unknown. */
-function classifyDialogueHints(track) {
-  const text = `${track?.fileName ?? ''} ${track?.title ?? ''}`.toLowerCase();
+function classifyDialogueHints(track, videoBase = null) {
+  let name = track?.fileName ?? '';
+  if (videoBase) {
+    name = track.source === 'sidecar' ? name.slice(videoBase.length, name.lastIndexOf('.')) : '';
+  }
+  const text = `${name} ${track?.title ?? ''}`.toLowerCase();
   const tokens = text.split(/[^a-z0-9]+/).filter(Boolean);
   if (tokens.some((token) => POSITIVE_DIALOGUE_TOKENS.has(token))) return true;
   if (tokens.some((token) => NEGATIVE_DIALOGUE_TOKENS.has(token))) return false;
@@ -74,7 +78,9 @@ function classifyTrackFlags(track, videoBase = null) {
     const lower = String(track.fileName ?? '').toLowerCase();
     const stem = lower.slice(0, lower.lastIndexOf('.'));
     const prefix = `${String(videoBase).toLowerCase()}.`;
-    if (stem.startsWith(prefix)) hintText += ` ${stem.slice(prefix.length)}`;
+    // A leading .hi is the Hindi language tag, whereas .en.hi is SDH.
+    if (stem.startsWith(prefix) && /^hi(?:[._-]|$)/.test(stem.slice(prefix.length))) hintText += ' ' + stem.slice(prefix.length + 2);
+    else if (stem.startsWith(prefix)) hintText += ` ${stem.slice(prefix.length)}`;
   }
   const tokens = hintText.split(/[^a-z0-9]+/).filter(Boolean);
   const tokenSet = new Set(tokens);
@@ -284,7 +290,7 @@ async function probeVideoFile(videoPath, tools, { signal, cacheDir, inspectDialo
     track.forced = Boolean(track.forced || flags.forced);
     track.commentary = Boolean(track.commentary || flags.commentary);
     track.sdh = Boolean(flags.sdh);
-    track.dialogue = (track.forced || track.commentary) ? false : classifyDialogueHints(track);
+    track.dialogue = (track.forced || track.commentary) ? false : classifyDialogueHints(track, base);
     let extractedText = null;
     if (track.dialogue === null && inspectDialogue && track.format === 'ass' && track.translatable) {
       try {
@@ -352,6 +358,9 @@ function trackLanguageCode(track, sourceLangMode = 'tag', { untaggedSubtitleMode
   if (!hasTag && untaggedSubtitleMode === 'skip') return null;
   const tagCode = hasTag ? toSourceCode(track.language.code) : null;
   const guessCode = trackGuessCode(track);
+  if (tagCode === 'ZH' && (!guessCode || guessCode === 'ZH' || sourceLangMode !== 'guess')) {
+    return track.language.code.toUpperCase();
+  }
   if (sourceLangMode === 'guess') return guessCode || tagCode;
   return tagCode || guessCode;
 }
@@ -399,7 +408,7 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
       ? [...audio.filter(s => supportsSpeech(s, profile)),
         ...(profile.audioSpeakers ? audio.filter(s => !supportsSpeech(s, profile)) : [])]
       : audio;
-    const ordered = eligible.map(({ code }) => priority.find((lang) =>
+    const ordered = eligible.flatMap(({ code }) => priority.filter((lang) =>
       languageProfileKey(lang) === languageProfileKey(code))).filter(Boolean);
     priority = [...new Set(profile.audioSpeakers && profile.audioMismatch === 'skip' ? ordered : [...ordered, ...priority])];
     if (!priority.length) return { action: 'skip', reason: 'no-audio-match', targetPresent: false, track: null, sourceLang: null };
@@ -439,11 +448,10 @@ function selectSourceTrack(tracks, profile = {}, options = {}) {
   let nonDialogueFallback = null;
 
   for (const wanted of priority) {
-    const key = languageProfileKey(wanted);
     const matches = list.filter((track) => {
       if (!track || track.translatable === false) return false;
       const code = trackLanguageCode(track, sourceLangMode, { untaggedSubtitleMode });
-      return Boolean(code) && languageProfileKey(code) === key;
+      return matchesSource(wanted, code);
     });
     if (matches.length === 0) continue;
 
@@ -632,8 +640,9 @@ function streamEmbeddedPreview(videoPath, track, tools, {
     const countCues = (text) => (format === 'ass'
       ? (text.match(/^Dialogue:/gm) ?? []).length
       : (text.match(/\n\s*\n/g) ?? []).length);
+    child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk) => {
-      out += chunk.toString('utf8');
+      out += chunk;
       if (countCues(out) >= maxCues || out.length > maxChars) finish();
     });
     child.stderr?.on('data', () => {});

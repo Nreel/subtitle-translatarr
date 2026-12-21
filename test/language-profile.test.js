@@ -12,7 +12,7 @@ const {
 test('source languages normalize to an ordered, unique priority list', () => {
   assert.deepEqual(
     normalizeSourceLanguages([' ja ', 'EN-US', 'en', 'PT-BR', 'pt', null, 'ZH-HANT', 'zh']),
-    ['JA', 'EN-US', 'PT-BR', 'ZH-HANT'],
+    ['JA', 'EN-US', 'PT-BR', 'ZH-HANT', 'ZH'],
   );
   assert.deepEqual(normalizeSourceLanguages('EN'), []);
   assert.deepEqual(normalizeSourceLanguages(undefined), []);

@@ -12,6 +12,14 @@ const {
 } = require('./context');
 
 const MAX_HISTORY = 200;
+
+function clearJobEvidence(job) {
+  delete job.audioRetryAt;
+  delete job.audioMap;
+  delete job.speakerMap;
+  delete job.preparedTrack;
+  if (isPlainObject(job.progress)) job.progress.live = null;
+}
 const MAX_EVENTS = 100;
 
 function isPlainObject(value) {
@@ -185,6 +193,7 @@ class StateStore {
 
     state.queue = state.queue.filter((job) => isPlainObject(job) && typeof job.id === 'string' && typeof job.type === 'string');
     state.history = state.history.filter((job) => isPlainObject(job) && typeof job.id === 'string').slice(0, MAX_HISTORY);
+    state.history.forEach(clearJobEvidence);
     state.events = state.events.filter((event) => isPlainObject(event)).slice(0, MAX_EVENTS);
     this.state = state;
     return this.state;
@@ -217,4 +226,4 @@ class StateStore {
   }
 }
 
-module.exports = { StateStore, emptyState, MAX_HISTORY, MAX_EVENTS };
+module.exports = { clearJobEvidence, StateStore, emptyState, MAX_HISTORY, MAX_EVENTS };

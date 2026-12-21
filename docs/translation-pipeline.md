@@ -17,12 +17,22 @@ mapped container paths. Track probing (`src/core/tracks.js`, `src/core/ffmpeg.js
   rescan); fast bulk/Bazarr scans skip dialogue extraction to avoid blocking webhooks.
 - Optional track preview extracts only enough cues (or time/byte budget) for the UI.
 
+Explicit Chinese script tags and CHS/CHT labels remain distinct when matching
+the source priority list. A generic content guess for the same language does
+not override the script tag. Unknown regions do not imply Simplified Chinese.
+The broad Chinese entry accepts either script. Generic audio can match both.
+
 ### Subtitle types and flags
 
 Tracks carry classification metadata used for auto-selection and UI badges:
 
 - **Dialogue vs non-dialogue**:
-  - Track titles/filenames with `dialogue`/`dialog` are dialogue; tokens `signs`, `sign`,
+  - Only the embedded track title or the sidecar suffix contributes hints.
+    A word in the video title cannot classify every track. A leading `.hi`
+    means Hindi, while a later `.hi` in `.en.hi.srt` indicates hearing-impaired
+    subtitles. Short OP and ED style markers require token boundaries, so
+    ordinary style names such as Red are not treated as credits.
+  - Track labels with `dialogue`/`dialog` are dialogue; tokens `signs`, `sign`,
     `songs`, `song`, `karaoke`, `typesetting`, `typeset`, `forced`, `commentary`, `credits`,
     `credit`, `op`, `ed`, `ncop`, `nced` mark non-dialogue.
   - Embedded ASS tracks are also inspected by style (`Default`/dialog/main/talk/speech vs
@@ -762,3 +772,19 @@ or plural audiences. A conflict triggers a single-line correction request at tem
 zero. The app accepts only a narrow change to address and agreement with matching
 word order, punctuation and protected terms. Otherwise it keeps the draft and records
 a warning. This check cannot detect every verb-only or implied form of address.
+
+## Concurrent changes during translation
+
+The worker compares media and source identity and the set of tagged target
+sidecars immediately before writing each translation. If they changed during
+the request, it discards the draft and probes again. Check the new tracks
+before retrying. The comparison uses file metadata, not a checksum of the
+entire video. External writers are not locked. A manual re-translation
+cannot silently switch to another source if its chosen track disappears.
+
+Before translating, the worker rechecks prepared cue text, timings and audio
+stream selection. It repeats affected stages when these change. Saved voice
+intervals can still be realigned without processing unchanged audio again.
+Inspection checks the media identity even when the selected source is a
+sidecar. Request preview stays offline and cannot predict later live backend
+selection, model-generated speakers or language confirmation.

@@ -294,3 +294,12 @@ test('new scripts and shared-script languages are disambiguated', () => {
   assert.equal(lang.detectLanguage(['ово је није врло хвала']).code, 'SR');
   assert.equal(lang.detectLanguage(['ова дека ќе сум добро']).code, 'MK');
 });
+
+test('script aliases and ambiguous subtitle labels keep distinct language identities', () => {
+  for (const tag of ['cht', 'zh-CHT', 'zho-Hant', 'chi-TW']) assert.equal(lang.fromTag(tag).code, 'ZH-HANT');
+  for (const tag of ['chs', 'zh-CHS', 'chi-Hans', 'zh-SG']) assert.equal(lang.fromTag(tag).code, 'ZH-HANS');
+  assert.equal(lang.fromTag('zh-SDH').code, 'ZH');
+  assert.equal(lang.variantFromTitle('简体中文'), 'ZH-HANS');
+  assert.equal(lang.variantFromTitle('繁體中文'), 'ZH-HANT');
+  assert.equal(lang.variantFromTitle('CHS / CHT'), null);
+});

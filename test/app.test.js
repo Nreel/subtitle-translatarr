@@ -4686,6 +4686,8 @@ test('evaluateTitle preserves a queued replaceTarget translation when the target
     const preserved = app.state.queue.find((job) => job.id === queued.jobId);
     assert.ok(preserved, 'queued replaceTarget job survives evaluateTitle');
     assert.equal(preserved.replaceTarget, true);
+    await app.updateSettings({ languageProfile: { targetLang: 'IT' } });
+    assert.equal(app.queue.findActiveForFile(mediaPath), null, 'do not transfer replacement permission');
   } finally {
     await app.stop();
   }
@@ -5118,6 +5120,8 @@ test('same-path Arr replacement evicts voice, transcript and subtitle caches eve
     assert.equal(title.files[file.id].arrFileId, 11);
     await cleared();
     await prime();
+    await app.library.upsertFileMetadata(title, { path: video, arrFileId: '11' });
+    assert.deepEqual(await app.audioCache.read(voice), [], 'an equivalent ID is not an upgrade');
     await app.library.upsertFileMetadata(title, { path: video, arrFileId: 12 });
     assert.equal(title.files[file.id].arrFileId, 12);
     await cleared();
@@ -5153,5 +5157,65 @@ test('request inspection respects custom settings without sending, writing or ex
     assert.deepEqual(fs.readdirSync(dir), before);
     assert.equal(app.state.queue.length, 0);
     assert.deepEqual((await app.inspectTrack('example', 'f', 's', 'analysis')).rows, []);
+  } finally { await app.stop(); }
+});
+
+test('a different-format sidecar arriving during translation survives without a duplicate', { skip: integrationSkip }, async () => {
+  const dir = tempDir('st-arrival-');
+  const { video } = await makeVideoFixtures(dir);
+  const target = path.join(dir, 'video.de.srt');
+  const mock = await startMockOpenAICompatible({ catalogue: false, onChatRequest: () => fs.writeFileSync(target, SRT_EN) });
+  const app = makeApp(dir);
+  try {
+    await app.updateSettings(baseSettings({
+      languageProfile: { targetLang: 'DE', sourceLanguages: ['EN'] },
+      queue: { autoContext: false },
+      backends: [{ name: 'Mock', baseUrl: mock.url, model: 'translate-gemma-4-sub-e4b', enabled: true }],
+    }));
+    await sendWebhook(app, 'sonarr', sonarrDownloadPayload({ videoPath: video }));
+    assert.ok(await app.waitFor(() => app.state.history.some(job => job.type === 'translate'), { timeoutMs: 15000 }));
+    const finished = app.state.history.find(job => job.type === 'translate');
+    assert.equal(finished.state, 'skipped', finished.error);
+    assert.match(finished.reason, /changed during translation/);
+    assert.equal(fs.readFileSync(target, 'utf8'), SRT_EN);
+    assert.equal(fs.existsSync(path.join(dir, 'video.de.ass')), false);
+    assert.equal(app.titleView('sonarr:101').files[0].hasTargetSub, true);
+  } finally {
+    await app.stop();
+    await mock.close();
+  }
+});
+
+test('Arr sync reconciles missed file deletion only with a complete inventory and absent media', async () => {
+  const dir = tempDir('st-deleted-');
+  const app = makeApp(dir);
+  try {
+    app.settings.save({ library: { monitorMode: 'none' }, arr: { radarr: { url: 'http://example.invalid', apiKey: 'test' } } });
+    const title = app.library.upsertTitle({ sourceId: 'radarr:8', source: 'radarr', kind: 'movie', title: 'Movie', path: dir });
+    const file = await app.library.upsertFileMetadata(title, { path: path.join(dir, 'missing.mkv'), arrFileId: 4 });
+    const job = app.queue.enqueueTranslate({ titleId: title.id, filePath: file.path, trackId: 'source', manual: true }).job;
+    const movie = { id: 8, title: 'Movie', path: dir };
+    app.fetchImpl = async () => Response.json([movie]);
+    const sync = () => app.syncArr({ sources: ['radarr'] });
+    assert.ok((await sync()).ok);
+    assert.ok(app.state.titles[title.id].files[file.id]);
+    movie.hasFile = false;
+    assert.ok((await sync()).ok);
+    assert.equal(app.state.titles[title.id].files[file.id], undefined);
+    assert.equal(app.queue.findActive(job.id), null);
+  } finally { await app.stop(); }
+});
+
+test('a newer webhook takes priority over a stale empty Arr response', async () => {
+  const app = makeApp(tempDir('st-snapshot-'));
+  try {
+    app.settings.save({ library: { monitorMode: 'none' }, arr: { sonarr: { url: 'http://example.invalid', apiKey: 'test' } } });
+    app.fetchImpl = async () => {
+      await sendWebhook(app, 'sonarr', { eventType: 'SeriesAdd', series: { id: 44, title: 'New arrival' } });
+      return Response.json([]);
+    };
+    const result = await app.syncArr({ sources: ['sonarr'] });
+    assert.match(result.sonarr.error, /changed during sync/);
+    assert.ok(app.state.titles['sonarr:44']);
   } finally { await app.stop(); }
 });

@@ -67,6 +67,7 @@ async function inspectTrack(app, titleId, fileId, trackId, mode) {
   const season = app.library.seasonNumberForFile(title, file);
   const saved = app.library.contextForSeason(title, season)?.profile;
   const initialTrack = app.loader.cacheKey(track);
+  const initialVideo = app.loader.cacheKey({ videoPath: file.path });
   const loaded = await app.loader.loadTrack(track, { signal: AbortSignal.timeout(60000) });
   const events = loaded.subtitle?.events;
   if (!events?.length) throw httpError(400, 'No readable subtitle cues.');
@@ -88,6 +89,7 @@ async function inspectTrack(app, titleId, fileId, trackId, mode) {
   }
   function checkCurrent() {
     if (app.state.titles[titleId] !== title || !Object.values(title.files).includes(file)
+        || app.loader.cacheKey({ videoPath: file.path }) !== initialVideo
         || !file.tracks.includes(track) || app.loader.cacheKey(track) !== initialTrack) {
       throw httpError(409, 'The file changed during inspection. Refresh and try again.');
     }

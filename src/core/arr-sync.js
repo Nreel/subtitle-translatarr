@@ -28,10 +28,10 @@ function normalizeArrUrl(value) {
 function sourceId(source, entity) {
   if (!entity || typeof entity !== 'object') return null;
   if (source === 'sonarr') {
-    if (entity.tvdbId) return `sonarr:${entity.tvdbId}`;
+    if (entity.tvdbId && entity.tvdbId !== '0') return `sonarr:${entity.tvdbId}`;
     return entity.id != null ? `sonarr:${entity.id}` : null;
   }
-  if (entity.tmdbId) return `radarr:${entity.tmdbId}`;
+  if (entity.tmdbId && entity.tmdbId !== '0') return `radarr:${entity.tmdbId}`;
   return entity.id != null ? `radarr:${entity.id}` : null;
 }
 
@@ -206,8 +206,10 @@ function mapSonarrFiles(series, episodeFiles, episodes) {
       ? entry.path
       : joinRemotePath(series?.path, relativePath);
     if (!filePath) continue;
-    const episode = pickEpisode(byFile.get(String(entry.id)));
-    const episodeMonitored = monitoredFlag(episode);
+    const linked = byFile.get(String(entry.id)) || [];
+    const episode = pickEpisode(linked);
+    const flags = linked.map(monitoredFlag).filter(flag => flag !== null);
+    const episodeMonitored = flags.length ? flags.includes(true) : null;
     const seriesMonitored = monitoredFlag(series);
     files.push({
       arrFileId: entry.id ?? null,
@@ -216,7 +218,7 @@ function mapSonarrFiles(series, episodeFiles, episodes) {
       seasonNumber: entry.seasonNumber ?? episode?.seasonNumber ?? null,
       episodeNumber: episode?.episodeNumber ?? null,
       episodeTitle: episode?.title ?? null,
-      monitored: episodeMonitored !== null ? episodeMonitored : seriesMonitored,
+      monitored: episodes === null ? null : (episodeMonitored ?? seriesMonitored),
       size: Number.isFinite(entry.size) ? entry.size : null,
     });
   }
@@ -334,6 +336,11 @@ async function fetchArrLibrary({
 } = {}) {
   if (source !== 'sonarr' && source !== 'radarr') throw new Error(`unknown arr source: ${source}`);
   const data = await fetchRawList(source, { url, apiKey, fetchImpl, timeoutMs, signal });
+  // The caller treats this list as authoritative for title deletion.
+  const mapTitle = source === 'sonarr' ? mapSonarrSeries : mapRadarrMovie;
+  if (data.some(row => !mapTitle(row)?.title)) {
+    throw new Error('Incomplete title list. Refusing to remove library entries.');
+  }
   const warnings = [];
   if (source === 'radarr') {
     const titles = [];
@@ -343,6 +350,7 @@ async function fetchArrLibrary({
       if (!title || !title.title || seen.has(title.sourceId)) continue;
       seen.add(title.sourceId);
       title.files = mapRadarrFiles(movie);
+      title.fileInventoryComplete = title.files.length > 0 || movie.hasFile === false;
       titles.push(title);
     }
     return { titles, warnings };
@@ -359,7 +367,8 @@ async function fetchArrLibrary({
           source, url, apiKey, fetchImpl, timeoutMs, signal,
           `/api/v3/episodefile?seriesId=${encodeURIComponent(seriesId)}`,
         );
-        episodeFiles = Array.isArray(value) ? value : [];
+        if (!Array.isArray(value)) throw new Error('invalid episode file list');
+        episodeFiles = value;
       } catch (error) {
         warnings.push(`Sonarr series ${series.title || seriesId}: episode files unavailable (${error.message})`);
       }
@@ -368,13 +377,19 @@ async function fetchArrLibrary({
           source, url, apiKey, fetchImpl, timeoutMs, signal,
           `/api/v3/episode?seriesId=${encodeURIComponent(seriesId)}`,
         );
-        episodes = Array.isArray(value) ? value : [];
+        if (!Array.isArray(value)) throw new Error('invalid episode list');
+        episodes = value;
       } catch (error) {
+        // Preserve saved per-episode monitor flags during partial outages.
+        episodes = null;
         warnings.push(`Sonarr series ${series.title || seriesId}: episodes unavailable (${error.message})`);
       }
     }
     const title = mapSonarrSeries(series);
-    if (title) title.files = mapSonarrFiles(series, episodeFiles, episodes);
+    if (title) {
+      title.files = mapSonarrFiles(series, episodeFiles, episodes);
+      title.fileInventoryComplete = seriesId != null && title.files.length === episodeFiles.length;
+    }
     return title;
   });
 

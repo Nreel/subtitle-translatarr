@@ -785,6 +785,7 @@ async function runTranslation(options) {
     try {
       emit({ type: 'state', state: outputMode === 'embed' ? 'embedding subtitles' : 'writing subtitle files' });
       const serialized = subtitle.serialize(rebuilt, writeFormat);
+      options.beforeWrite?.();
       const target =
         outputMode === 'embed'
           ? await embedIntoVideo(track, serialized, targetLang, tools, signal)

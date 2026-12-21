@@ -362,7 +362,7 @@ export function renderLanguageSettings(host, sctx) {
         })),
       h('div', { class: 'field' },
         h('span', { class: 'field-label' }, 'Source languages (priority order)'),
-        h('span', { class: 'hint' }, 'For voice matching, include the spoken language here. Matching subtitles take priority for better timing. For speech recognition, enable Prefer matching audio and subtitle languages in Audio analysis to use matching pairs when available.'),
+        h('span', { class: 'hint' }, 'You can rank Simplified and Traditional Chinese separately. Add Chinese last to include tracks with no script specified. For voice matching, include the spoken language here. Matching subtitles take priority for better timing. For speech recognition, enable Prefer matching audio and subtitle languages in Audio analysis to use matching pairs when available.'),
         langListHost,
         h('div', { class: 'lang-add-row' }, addSelect, addBtn)),
       fieldWrap('Subtitle track preference', trackPreferenceSelect, {

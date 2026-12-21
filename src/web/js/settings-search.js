@@ -262,7 +262,7 @@ function buildLanguageEntries(entries) {
       id: 'language.sourceLanguages',
       section: 'language',
       label: 'Source languages (priority order)',
-      description: 'Include the spoken language for audio identification. Matching tracks override the usual priority order. Speech recognition can also prefer matching tracks. Used to choose which source subtitle track to translate for each file.',
+      description: 'Rank Simplified and Traditional Chinese separately. Include the spoken language for audio identification. Matching tracks override the usual priority order. Speech recognition can also prefer matching tracks. Used to choose which source subtitle track to translate for each file.',
       keywords: ['source', 'languages', 'priority', 'library', 'detection', 'fallback'],
       selector: idSelector('lp-add-select'),
     }),

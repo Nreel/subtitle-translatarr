@@ -137,8 +137,11 @@ function resolveEpisode(episodes, relativePath, path) {
 function buildFile(fileObj, { folder, episodes = null, title = null }) {
   if (!isPlainObject(fileObj)) return null;
   const base = filePathFor(fileObj, folder);
-  const episode = episodes ? resolveEpisode(episodes, base.relativePath, base.path) : null;
-  const episodeMonitored = monitoredFlag(episode);
+  const linked = (episodes || []).filter(ep => base.arrFileId != null && ep?.episodeFileId != null
+    && String(ep.episodeFileId) === String(base.arrFileId));
+  const episode = resolveEpisode(linked.length ? linked : episodes, base.relativePath, base.path) || linked[0];
+  const flags = linked.map(monitoredFlag).filter(flag => flag !== null);
+  const episodeMonitored = flags.length ? flags.includes(true) : monitoredFlag(episode);
   const titleMonitored = monitoredFlag(title);
   return {
     arrFileId: base.arrFileId,
@@ -157,7 +160,7 @@ function buildFile(fileObj, { folder, episodes = null, title = null }) {
 function arrSourceId(source, kind, item) {
   if (!isPlainObject(item)) return null;
   const primary = kind === 'series' ? item.tvdbId : item.tmdbId;
-  const hasPrimary = primary !== undefined && primary !== null && primary !== '';
+  const hasPrimary = Boolean(primary) && primary !== '0';
   const id = hasPrimary ? primary : item.id;
   if (id === undefined || id === null || id === '') return null;
   return `${source}:${id}`;
@@ -300,11 +303,11 @@ function normalizeSonarr(payload) {
       return { source: 'sonarr', eventType, actions, ignored: false, test: false };
     }
     case 'EpisodeFileDelete': {
-      let entry = isPlainObject(payload.episodeFile) ? payload.episodeFile : null;
-      if (!entry && Array.isArray(payload.episodeFiles)) {
-        entry = payload.episodeFiles.find((item) => isPlainObject(item)) || null;
+      const entries = isPlainObject(payload.episodeFile) ? [payload.episodeFile]
+        : (Array.isArray(payload.episodeFiles) ? payload.episodeFiles : []);
+      for (const entry of entries) {
+        if (isPlainObject(entry)) actions.push(fileDeleteAction('sonarr', sourceId, entry, folder));
       }
-      if (entry) actions.push(fileDeleteAction('sonarr', sourceId, entry, folder));
       return { source: 'sonarr', eventType, actions, ignored: false, test: false };
     }
     default:

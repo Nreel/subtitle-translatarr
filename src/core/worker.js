@@ -690,7 +690,9 @@ class Worker {
       || Math.abs(Number(stat.mtimeMs) - Number(file.mtimeMs)) > 0.5
       || Number(stat.size) !== Number(file.size)
     );
-    if (changed) await this.library.reprobeFile(file);
+    if (changed || !stat || file.tracks?.some(track => track.source === 'sidecar' && !fs.existsSync(track.path))) {
+      await this.library.reprobeFile(file);
+    }
 
     const sidecars = typeof this.library.findTargetSidecarsOnDisk === 'function'
       ? (this.library.findTargetSidecarsOnDisk(file.path, targetLang) || [])
@@ -809,7 +811,7 @@ class Worker {
         return true;
       }
     }
-    if (job.replaceTarget) return false;
+    if (job.replaceTarget || job.replaceMismatch) return false;
     const found = await this.recheckFileOutput({ file, targetLang, job });
     if (!found.present) {
       this.persistNow();
@@ -1295,8 +1297,12 @@ class Worker {
       ? this.library.targetVerificationSignature(currentFile, currentProfile)
       : signature;
     if (currentSignature !== signature) {
-      this.library.scheduleTargetVerification(currentTitle, currentFile, { kick: true });
-      return { skip: true, reason: 'Target subtitle changed during language verification' };
+      // Scheduling a duplicate here would find this still-running job.
+      if (!job.verificationRetried) {
+        job.verificationRetried = true;
+        return { nextStep: 'Target subtitle changed. Checking the updated track' };
+      }
+      return { skip: true, reason: 'Target subtitle changed again during language verification' };
     }
 
     const checkedAt = new Date().toISOString();
@@ -1360,7 +1366,7 @@ class Worker {
     report('speech-started', job.refreshAudio ? 'Preparing a new transcript' : 'Checking speech and saved transcript');
     try {
       if (!file.tracks?.some(track => track.audioStreams)) await this.library.reprobeFile(file);
-      if (profile.preferMatchingAudio && !job.manual && file.tracks?.length) {
+      if (profile.preferMatchingAudio && !job.manual && !job.replaceMismatch && file.tracks?.length) {
         const choice = selectSourceTrack(file.tracks, profile, { ignoreTargetSubtitle: true });
         if (choice.track && choice.track.id !== job.trackId) {
           job.trackId = file.selectedTrackId = choice.track.id;
@@ -1421,7 +1427,7 @@ class Worker {
     delete job.audioRetryAt;
     if (profile.audioSpeakers && file && !file.tracks?.some((entry) => entry.audioStreams)) {
       await this.library.reprobeFile(file);
-      if (!job.manual && file.tracks.length) {
+      if (!job.manual && !job.replaceMismatch && file.tracks.length) {
         const choice = selectSourceTrack(file.tracks, profile, { ignoreTargetSubtitle: true });
         if (!choice.track) return { skip: true, reason: 'No matching source subtitle' };
         job.trackId = file.selectedTrackId = choice.track.id;
@@ -1502,12 +1508,18 @@ class Worker {
     }
     if (job.replaceMismatch) {
       const verification = file.targetVerification;
+      if (verification?.signature && verification.signature !== this.library.targetVerificationSignature(file, profile)) {
+        delete file.targetVerification;
+        this.library.scheduleTargetVerification(title, file, { kick: true });
+        return { skip: true, reason: 'Target subtitle changed since verification. Check its language again.' };
+      }
       if (!verification || verification.status !== 'mismatch'
         || languageProfileKey(verification.targetLang) !== languageProfileKey(targetLang)) {
         return { skip: true, reason: 'Target subtitle language mismatch is no longer reported' };
       }
     } else {
       const preflight = await this.recheckFileOutput({ file, targetLang, job });
+      if (!file.exists) return { skip: true, reason: 'Media file is missing on disk' };
       if (preflight.present && !job.replaceTarget) {
         this.markFileTargetPresent(file, title);
         if (typeof this.library?.scheduleTargetVerification === 'function') {
@@ -1524,13 +1536,16 @@ class Worker {
 
     const tracks = Array.isArray(file.tracks) ? file.tracks : [];
     let track = job.trackId ? tracks.find((entry) => entry.id === job.trackId && entry.translatable) : null;
-    if (!track && (!job.manual || job.replaceTarget)) {
+    if (!track && !job.manual && !job.replaceMismatch && !job.replaceTarget) {
       const choice = selectSourceTrack(tracks, profile, {
         ignoreTargetSubtitle: job.replaceMismatch === true || job.replaceTarget === true,
       });
       if (choice.action === 'translate') track = choice.track;
     }
     if (!track) return { skip: true, reason: 'Source subtitle track is no longer available' };
+    if (job.replaceTarget && hasTargetSubtitle([track], targetLang, profile)) {
+      return { skip: true, reason: 'Selected source now matches the target language' };
+    }
 
     const outputSettings = this.settings.getOutputSettings();
     const format = ['ass', 'srt'].includes(outputSettings.format) ? outputSettings.format : 'ass';
@@ -1576,6 +1591,24 @@ class Worker {
       return this.prepareSpeakers(job, signal);
     }
     const speech = profile.japaneseSpeech ? this.speech.get(job) : null;
+    // Same path and track ID can now point to different cue timings or
+    // to a different audio stream after a settings change.
+    if (job.audioMap?.key || speech?.key) {
+      const { subtitle: source } = await this.loader.loadTrack(track, { signal });
+      const key = speakerKey(track.id, subtitle.toUnits(source), [], source.events);
+      const staleVoice = job.audioMap?.key && (job.audioMap.key !== key
+        || job.audioMap.index !== voiceStream(track, profile).stream?.index);
+      const staleSpeech = speech?.key && (speech.key !== key
+        || speech.index !== speechStream(track, profile)?.index);
+      if (staleVoice || staleSpeech) {
+        if (staleVoice) {
+          delete job.audioMap;
+          delete job.speakerMap;
+        }
+        if (staleSpeech) this.speech.delete(job);
+        return { nextStep: 'Subtitle timing or audio selection changed. Checking analysis' };
+      }
+    }
     for (const evidence of [job.audioMap, speech]) {
       if (!evidence?.mediaKey || evidence.mediaKey === await this.audioCache.key(
         file.path, evidence.index, this.settings.getAudioConnection().url)) continue;
@@ -1795,9 +1828,26 @@ class Worker {
           },
         }
         : attemptTrack;
+      // Arr and subtitle providers can replace files without a webhook.
+      // Compare again synchronously just before writing or moving any sidecar.
+      const inputIdentity = () => [
+        this.loader.cacheKey({ videoPath: file.path }),
+        this.loader.cacheKey(attemptTrack),
+      ].join('|');
+      const targetIdentity = () => JSON.stringify(this.library.findTargetSidecarsOnDisk(file.path, targetLang)
+        .sort().map(name => this.loader.cacheKey({ id: name, source: 'sidecar', path: name })));
+      const inputBefore = inputIdentity();
+      const targetsBefore = targetIdentity();
+      let changed = false;
       translateError = null;
       try {
         result = await runTranslation({
+          beforeWrite: () => {
+            if (inputBefore !== inputIdentity() || targetsBefore !== targetIdentity()) {
+              changed = true;
+              throw new Error('Media or subtitles changed during translation');
+            }
+          },
           jobs: [{ track: translationTrack, sourceLang: sourceCode }],
           speakerMap: mappingCast && job.speakerMap ? { ...job.speakerMap, characters: mappingCast } : null,
           speech,
@@ -1831,6 +1881,18 @@ class Worker {
         throw error;
       }
 
+      if (changed) {
+        const current = this.state.titles[job.titleId];
+        const updated = Object.values(current?.files || {}).find(entry => entry.path === job.filePath);
+        if (updated) {
+          await this.library.reprobeFile(updated);
+          delete updated.targetVerification;
+          updated.hasTargetSub = hasTargetSubtitle(updated.tracks, targetLang, profile);
+          if (updated.hasTargetSub) this.markFileTargetPresent(updated, current);
+        }
+        this.persistNow();
+        return { skip: true, reason: 'Media or subtitles changed during translation. Check the new tracks before retrying.' };
+      }
       const attemptItems = Array.isArray(result?.results) ? result.results : [];
       if (attemptItems.length > 0 || signal.aborted || result?.cancelled) break;
 

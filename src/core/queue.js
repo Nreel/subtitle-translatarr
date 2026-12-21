@@ -1,6 +1,7 @@
 'use strict';
 
-const { MAX_HISTORY } = require('./state');
+const { httpError } = require('./util');
+const { MAX_HISTORY, clearJobEvidence } = require('./state');
 const { normalizeSeasonNumber, seasonKeyFor, seasonLabelFor } = require('./context');
 
 /**
@@ -170,6 +171,11 @@ class Queue {
     const normalizedSeason = normalizeSeasonNumber(seasonNumber);
     const resolvedSeasonLabel = seasonLabelFor(normalizedSeason, kind);
     const existing = this.findActiveForFile(filePath);
+    if (existing && !existing.cancelRequested &&
+        ((replaceTarget && existing.replaceMismatch) || (replaceMismatch && existing.replaceTarget))) {
+      // Mixing these operations could back up unrelated, valid subtitles.
+      throw httpError(409, 'Finish or cancel the active subtitle replacement first.');
+    }
     if (existing) {
       const markExisting = () => {
         let changed = false;
@@ -232,7 +238,7 @@ class Queue {
         existing.trackId = trackId;
         delete existing.audioRetryAt;
         existing.trackLabel = trackLabel;
-        existing.sourceLangOverride = sourceLangOverride ?? existing.sourceLangOverride ?? null;
+        existing.sourceLangOverride = sourceLangOverride;
         existing.replaceMismatch = Boolean(existing.replaceMismatch || replaceMismatch);
         existing.replaceTarget = Boolean(existing.replaceTarget || replaceTarget);
         existing.manual = Boolean(existing.manual || manual);
@@ -607,10 +613,6 @@ class Queue {
     if (index < 0) return null;
     const job = this.state.queue[index];
     this.state.queue.splice(index, 1);
-    delete job.audioRetryAt;
-    delete job.audioMap;
-    delete job.speakerMap;
-    delete job.preparedTrack;
     job.state = state;
     job.error = error;
     job.reason = reason;
@@ -663,6 +665,7 @@ class Queue {
   }
 
   pushHistory(job) {
+    clearJobEvidence(job);
     this.state.history.unshift(job);
     if (this.state.history.length > MAX_HISTORY) {
       this.state.history.length = MAX_HISTORY;

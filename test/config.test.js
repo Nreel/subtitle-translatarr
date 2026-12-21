@@ -597,3 +597,13 @@ test('audio connection redacts secrets and scopes credentials to the saved servi
   assert.equal(next.getAudioConnection().token, 'env-secret');
   assert.equal(next.getAudioConnection().checkIntervalSeconds, 0);
 });
+
+test('both Chinese scripts and a generic fallback survive saving and reloading in order', () => {
+  const { store, path: file } = tmpStore();
+  store.save({ languageProfile: { targetLang: 'DE', sourceLanguages: ['zh-hant', 'ZH-HANS', 'zh-hant', 'ZH'], trackPreference: 'first' } });
+  store.save({ languageProfile: { trackPreference: 'sdh' } });
+  const restored = new SettingsStore({ path: file, env: {} });
+  restored.load();
+  assert.deepEqual(restored.getLanguageProfile().sourceLanguages, ['ZH-HANT', 'ZH-HANS', 'ZH']);
+  assert.equal(restored.getLanguageProfile().trackPreference, 'sdh');
+});

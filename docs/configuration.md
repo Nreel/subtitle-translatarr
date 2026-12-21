@@ -38,6 +38,12 @@ credentials; use **Settings → Account** or reset the data directory.
   guessed from subtitle text and used for selection/target detection/translation; with
   `skip` it is not auto-selected and the file reports no source-language subtitle track.
   Empty list means only manually selected tracks can be queued.
+  Simplified and Traditional Chinese are independent source priorities.
+  Add generic Chinese last for tracks with no script specified. Put it first
+  to accept either script in ordinary track order. Older releases saved only
+  one of these choices. Add the missing choices again and rescan titles if
+  the original labels were unrecognized. This distinction applies to subtitle
+  selection. Audio pairing and existing target detection use the base language.
 - **Subtitle track preference** (`languageProfile.trackPreference`, default `standard`) —
   decides among multiple tracks sharing the same source language:
   - `standard` — prefer normal dialogue; avoid SDH/HI when a standard dialogue track
@@ -561,6 +567,12 @@ The subtitle server expects Qwen3-ASR-1.7B at revision
 `7278e1e70fe206f11671096ffdd38061171dd6e5`. Set `AUDIO_SPEECH_MODEL` and
 `AUDIO_SPEECH_REVISION` together for [another speech model](model-setup.md#change-the-speech-model).
 Both identify cached transcripts even when the PC is offline.
+The supplied Compose files pass these variables and `AUDIO_ANALYSIS_REVISION`
+to the app. Recreate the container after editing its environment. An alternate
+model with no matching revision configured locally falls back to text with a
+warning because waiting cannot repair the local configuration. When a valid
+configuration differs from the model currently served, the chosen offline
+policy still applies.
 Settings → Audio analysis shows the expected model. For `whisper-tiny`
 the app skips Cantonese and sends no vocabulary hints.
 

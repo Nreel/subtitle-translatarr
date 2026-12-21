@@ -100,6 +100,7 @@ class WebhookService {
     this.recordEvent = recordEvent;
     this.logger = logger;
     this.eventChain = Promise.resolve();
+    this.libraryVersion = { sonarr: 0, radarr: 0 };
   }
 
   async flushEvents() {
@@ -131,6 +132,9 @@ class WebhookService {
       normalized = normalizeWebhook(source, payload, { query });
     } catch (error) {
       throw httpError(400, errorText(error));
+    }
+    if (normalized.actions.length && Object.hasOwn(this.libraryVersion, source)) {
+      this.libraryVersion[source] += 1;
     }
     const receivedAt = new Date().toISOString();
     this.eventChain = this.eventChain
@@ -251,11 +255,11 @@ class WebhookService {
         const mappedPath = action.path ? normalizePath(mapArrPath(action.path, mappings)) : '';
         let match = null;
         for (const file of Object.values(title.files || {})) {
-          if (action.arrFileId != null && file.arrFileId === action.arrFileId) {
+          if (action.arrFileId != null && file.arrFileId != null && String(file.arrFileId) === String(action.arrFileId)) {
             match = file;
             break;
           }
-          if (action.arrFileId == null && mappedPath && file.path === mappedPath) {
+          if ((action.arrFileId == null || file.arrFileId == null) && mappedPath && file.path === mappedPath) {
             match = file;
             break;
           }
@@ -285,6 +289,9 @@ class WebhookService {
           (previousPath && file.path === previousPath)
           || (action.previousRelativePath && file.relativePath === normalizePath(action.previousRelativePath))
         ));
+        // A delayed rename must not remove a newer import at the old path.
+        if (oldFile?.arrFileId != null && action.file.arrFileId != null
+            && String(oldFile.arrFileId) !== String(action.file.arrFileId)) return;
         if (oldFile) {
           delete title.files[oldFile.id];
           this.queue.removeForFile(oldFile.path, { reason: 'Media file was renamed' });

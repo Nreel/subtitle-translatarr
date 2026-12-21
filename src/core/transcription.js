@@ -51,7 +51,8 @@ async function readTranscript(cache, key, windows) {
 async function transcribe({ video, index, tools, windows, language = 'ja', vocabulary = [], url, token, cache,
   model = MODEL, revision = REVISION, signal, progress = () => {}, pollMs = 1000, group, episode, refresh = false }) {
   if (![model, revision].every(id => typeof id === 'string' && /^[a-zA-Z0-9_./-]{1,128}$/.test(id))
-      || (model !== MODEL && revision === REVISION)) throw new Error('Set the speech model name and matching revision');
+      || (model !== MODEL && revision === REVISION)) throw Object.assign(
+    new Error('Set the speech model name and matching revision'), { permanent: true });
   if (!Number.isInteger(index) || index < 0 || !windows.length || !token || !revision) {
     throw new Error('Missing speech input');
   }

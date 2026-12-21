@@ -920,15 +920,30 @@ class App {
       let sourceUnmonitored = 0;
       let sourceQueuedTranslations = 0;
       try {
+        // An API snapshot started before a webhook cannot safely undo it.
+        const version = this.webhooks.libraryVersion[source];
+        await this.webhooks.flushEvents();
+        const mappings = JSON.stringify(this.settings.getPathMappings());
         const library = await fetchArrLibrary({
           source,
           url: connection.url,
           apiKey: connection.apiKey,
           fetchImpl: this.fetchImpl,
         });
+        const checkSnapshot = () => {
+          const current = this.settings.getArrConnection(source);
+          if (current.url !== connection.url || current.apiKey !== connection.apiKey) {
+            throw new Error('Connection changed during sync. Retry with current settings.');
+          }
+          if (version !== this.webhooks.libraryVersion[source] || mappings !== JSON.stringify(this.settings.getPathMappings())) {
+            throw new Error('Library changed during sync. Retry to refresh the remaining entries.');
+          }
+        };
+        checkSnapshot();
         const titles = Array.isArray(library.titles) ? library.titles : [];
         entry.warnings = Array.isArray(library.warnings) ? library.warnings.slice(0, 20) : [];
         for (const title of titles) {
+          checkSnapshot();
           const existed = Boolean(this.state.titles[title.sourceId]);
           const oldTitle = existed ? this.state.titles[title.sourceId] : null;
           const oldFilesByPath = new Map();
@@ -953,6 +968,23 @@ class App {
           const files = Array.isArray(title.files) ? title.files : [];
           for (const fileMeta of files) {
             if (await this.library.upsertFileMetadata(saved, fileMeta)) entry.files += 1;
+            checkSnapshot();
+          }
+          // Recover missed delete/rename webhooks only for known Arr files
+          // absent from both a complete inventory and the local directory.
+          if (oldTitle && !library.warnings.length && title.fileInventoryComplete) {
+            const reported = new Set(files.map(meta => meta.path));
+            for (const old of oldFilesByPath.values()) {
+              if (old.arrFileId == null || reported.has(old.arrPath || old.path) || saved.files[old.id] !== old) continue;
+              try { fs.statSync(old.path); continue; } catch (error) {
+                if (error.code !== 'ENOENT' || !fs.existsSync(path.dirname(old.path))) continue;
+              }
+              delete saved.files[old.id];
+              this.queue.removeForFile(old.path, { reason: 'Media file removed during sync' });
+              await this.library.invalidateMedia(old);
+              checkSnapshot();
+              sourceChanged = true;
+            }
           }
           const titleEligible = this.library.isTitleMonitored(saved);
           const becameMonitored = Boolean(oldTitle) && titleEligible && !wasTitleEligible;
@@ -972,7 +1004,7 @@ class App {
             const oldFile = oldFilesByPath.get(file.path) || null;
             const oldEligible = oldFile ? oldEligibleByPath.get(file.path) === true : false;
             const newEligible = this.library.isFileMonitored(saved, file);
-            const replaced = oldFile?.arrFileId != null && file.arrFileId != null && oldFile.arrFileId !== file.arrFileId;
+            const replaced = oldFile?.arrFileId != null && file.arrFileId != null && String(oldFile.arrFileId) !== String(file.arrFileId);
             if (newEligible && (!oldEligible || replaced)) newlyEligibleFiles.push(file);
             const oldCombined = oldFile ? oldCombinedByPath.get(file.path) === true : false;
             const newCombined = saved.monitored !== false && file.monitored !== false;
@@ -1024,6 +1056,7 @@ class App {
         }
         // A successful full sync is authoritative for that source: titles
         // deleted in Sonarr/Radarr disappear here and their queued work is pruned.
+        checkSnapshot();
         const syncedIds = new Set(titles.map((title) => title.sourceId));
         let removedForSource = 0;
         for (const [titleId, title] of Object.entries(this.state.titles)) {
@@ -1306,6 +1339,12 @@ class App {
     }
     const afterAutoContext = after.queue?.autoContext !== false;
     const targetLangChanged = beforeTargetLang !== afterTargetLang;
+    if (targetLangChanged) {
+      // Permission to replace a sidecar applies only to the original language.
+      this.queue.removeMatching(job => !job.cancelRequested &&
+        (job.replaceTarget || job.replaceMismatch || job.state === 'running'),
+      { reason: 'Target language changed. Queue again for the new language.' });
+    }
     const autoContextEnabled = !beforeAutoContext && afterAutoContext;
     const autoContextQueue = afterAutoContext && (targetLangChanged || autoContextEnabled);
     const metaChanged = beforeMeta.providers !== JSON.stringify(after.metadata?.providers ?? [])

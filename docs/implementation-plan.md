@@ -1,6 +1,80 @@
 # Audio translation implementation and handoff
 
-## Resume here — task 9.5 complete locally, pause before task 10
+## Resume here — task 10 reliability audit complete locally
+
+The baseline is bd5f85b, **v2.15.0**, published after the previous checkpoint.
+Both the Ubuntu test app and Windows companion were updated at that release.
+Existing Performance mode was preserved. The older handoffs below are historical.
+Task 10 changes remain local. No deployment, push, release, model switch,
+production queue action or live configuration change. Work without subagents.
+
+### Audit results
+
+* Reproduced the Chinese script collision in profile deduplication, effective
+  track code and audio priority ordering. Keep explicit source scripts distinct
+  across save, selection and strict audio matching. Generic Chinese remains
+  the wildcard. Existing users must add any discarded choice back. No attempt
+  to guess old preferences or change target filename or base-language checks.
+  Support explicit script labels, CHS/CHT and common regional tags. The
+  source list can include a generic fallback after both specific scripts.
+* Track classification now ignores the video title, distinguishes a language
+  suffix from a later HI flag, avoids matching ED/OP inside unrelated words
+  and streams UTF-8 preview text across chunk boundaries. Retained the existing
+  manual override, dialogue weighting, first-track mode, non-dialogue last
+  resort, image exclusion and ASS preservation. Avoid new broad content
+  filters that might remove short dialogue, captions or readable signs.
+* Reviewed context, hints, speech alignment, batching, validation and retries,
+  prompt preview, output and language verification. Preserved model defaults.
+  Prepared evidence checks cue identity and selected audio before reuse.
+  Inspection checks video changes for sidecar sources. Re-translation stops
+  when the manual source disappears or becomes a target. File metadata and
+  tagged target inventory are compared just before writing, including a
+  different-format target arriving during translation. On change re-probe
+  and skip the draft. A mismatch repair checks the earlier verification
+  signature and cannot use the original bad file as restart completion.
+  A concurrent verification change requeues once instead of deduplicating
+  against the still-running job. No merging mismatch and replacement jobs.
+* Settings review included partial updates, track preference legacy flags,
+  target changes, preview, audio and backend configuration. A new target
+  withdraws replacement permission and stops running jobs. A new track
+  drops stale source overrides. Cancellation and pruning clear temporary
+  maps and live rows in history, including restart settlement. Preserve
+  refresh requests across interruption. Both Compose templates now forward
+  speech model and revision and voice cache revision. Invalid local model
+  configuration falls back with a warning. Retain wait or text policy for
+  a valid expected revision temporarily missing from the companion.
+* Arr sync rejects malformed title lists before pruning and checks connection,
+  mapping and webhook changes during a pull. Missing episode details preserve
+  known flags. Shared files consider all linked episodes. Reconcile confirmed
+  missing files conservatively and keep existing local media. Numeric versus
+  string file IDs no longer cause false upgrades. Handle multiple file deletes,
+  zero external IDs and stale rename events. See [integration rules](integrations.md#dynamic-queue-reconciliation).
+* Rebuilt the [README](../README.md) around four diagrams and linked setup,
+  settings and troubleshooting guides. No operator-specific target examples.
+
+### Validation and boundaries
+
+* 621 Node tests passed with no skips, including isolated FFmpeg media,
+  mock model services and Arr lifecycle races. 29 Python companion tests
+  passed. Checked browser module syntax, README local links and anchors,
+  Compose config and the deployment template with synthetic mount paths.
+  Headless Chrome on an isolated local app saved and reloaded Traditional
+  followed by Simplified as separate entries. No live library or GPU tests.
+* Retained bounded group scheduling and restart release protocol. Pending
+  409/503 responses deliberately keep waiting to avoid simultaneous loads.
+  Unreachable recovery has a bounded escape. Unknown memory stays conservative.
+  No physical device, outage or power-loss validation in this audit.
+* File checks cannot lock out another writer between final stat and rename.
+  Identical metadata may hide changes. Sync is not transactional. A webhook
+  can interrupt a partial sync, so use another pull for remaining entries.
+  A structurally valid but incomplete upstream title list cannot be reliably
+  distinguished from real title deletion. Offline preview cannot predict
+  generated hints or failover. No translation quality comparison was run.
+* Stop here. For future live validation obtain a fresh request, check service
+  activity and queue first, and preserve profiles, media and manual context.
+  Keep the earlier benchmark provenance requirements for any quality tests.
+
+## Previous checkpoint — task 9.5 complete locally, pause before task 10
 
 After compact start **task 10 only** using the scope below under
 “Deferred until after task 9.5 and compact”. Read AGENTS.md, this handoff,

@@ -637,3 +637,28 @@ test('season sampler covers multiple scenes even when one episode fills the budg
     assert.ok(lines.includes('[Aya] ' + episode + ' 280'));
   }
 });
+
+test('Chinese source scripts retain priority even with generic audio, content guesses and strict matching', () => {
+  const tracks = ['ZH', 'ZH-HANS', 'ZH-HANT'].map((code, order) =>
+    makeTrack({ id: code, language: { code }, order, audioStreams: [{ code: 'ZH', index: 1 }], guess: { code: 'ZH' } }));
+  const pick = (sourceLanguages, list = tracks) => selectSourceTrack(list, {
+    sourceLanguages, targetLang: 'IT', audioSpeakers: true, audioMismatch: 'skip', sourceLangMode: 'guess',
+  }).track?.id;
+  assert.equal(pick(['ZH-HANT', 'ZH-HANS']), 'ZH-HANT');
+  assert.equal(pick(['ZH-HANS', 'ZH-HANT']), 'ZH-HANS');
+  assert.equal(pick(['ZH-HANT', 'ZH-HANS'], tracks.slice(0, 2)), 'ZH-HANS');
+  assert.equal(pick(['ZH-HANT'], tracks.slice(0, 2)), undefined);
+  assert.equal(pick(['ZH'], tracks.slice(1)), 'ZH-HANS');
+});
+
+test('track hints ignore the video title, respect suffixes and distinguish Hindi from HI', () => {
+  const track = { source: 'sidecar', fileName: 'Signs.hi.srt', languageTag: 'hi' };
+  assert.equal(classifyDialogueHints(track, 'Signs'), null);
+  assert.equal(classifyTrackFlags(track, 'Signs').sdh, false);
+  assert.equal(classifyTrackFlags({ ...track, fileName: 'Signs.en.hi.srt', languageTag: 'en' }, 'Signs').sdh, true);
+  assert.equal(classifyDialogueHints({ ...track, fileName: 'Signs.en.dialogue.srt' }, 'Signs'), true);
+  assert.equal(classifyDialogueHints({ source: 'embedded', fileName: 'Dialogue.mkv', title: 'Songs' }, 'Dialogue'), false);
+  const line = style => '[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,' + style + ',,0,0,0,,Hello there';
+  assert.equal(detectAssDialogue(line('Red')), true);
+  assert.equal(detectAssDialogue(line('ED1')), null, 'credits are filtered before scoring');
+});

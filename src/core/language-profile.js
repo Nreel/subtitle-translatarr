@@ -50,6 +50,18 @@
     return upper;
   }
 
+  // Written scripts affect subtitle priority, but share spoken audio and
+  // base-language target detection. Plain ZH remains a wildcard.
+  function sourceKey(code) {
+    const value = normalizeCode(code);
+    return /^ZH-HAN[ST]$/.test(value) ? value : languageProfileKey(value);
+  }
+
+  function matchesSource(wanted, code) {
+    return Boolean(code) && (sourceKey(wanted) === sourceKey(code)
+      || (normalizeCode(wanted) === 'ZH' && languageProfileKey(code) === 'ZH'));
+  }
+
   /** Ordered, unique, uppercase source language codes (priority preserved). */
   function normalizeSourceLanguages(value) {
     const out = [];
@@ -57,7 +69,7 @@
     if (!Array.isArray(value)) return out;
     for (const item of value) {
       const code = normalizeCode(item);
-      const key = languageProfileKey(code);
+      const key = sourceKey(code);
       if (!code || !key || seen.has(key)) continue;
       seen.add(key);
       out.push(code);
@@ -87,12 +99,11 @@
       if (!file || !Array.isArray(file.tracks)) continue;
       const tracks = file.tracks.filter((track) => track && track.translatable !== false);
       for (const wanted of priority) {
-        const key = languageProfileKey(wanted);
         const matches = tracks.filter((track) => {
           const code = typeof languageCodeOf === 'function'
             ? languageCodeOf(track)
             : (track.language?.code ?? null);
-          return Boolean(code) && languageProfileKey(code) === key;
+          return matchesSource(wanted, code);
         });
         if (matches.length === 0) continue;
         for (const track of matches) {
@@ -113,6 +124,7 @@
     normalizeTrackPreference,
     normalizeSourceLanguages,
     languageProfileKey,
+    matchesSource,
     selectProfileTracks,
   };
 });

@@ -362,7 +362,7 @@ class Library {
     }
     // Don't overwrite the old Arr ID before the replacement check. A sync
     // can arrive before the Download webhook, or be the only notification.
-    if (existing?.arrFileId != null && meta.arrFileId != null && existing.arrFileId !== meta.arrFileId) {
+    if (existing?.arrFileId != null && meta.arrFileId != null && String(existing.arrFileId) !== String(meta.arrFileId)) {
       if (stat) return this.upsertFileFromMeta(title, meta, { inspectDialogue: false });
       return existing;
     }
@@ -418,10 +418,7 @@ class Library {
       : '';
     if (!mappedPath) return null;
 
-    const existing = Object.values(title.files || {}).find((file) => (
-      (meta.arrFileId != null && file.arrFileId === meta.arrFileId && file.path === mappedPath)
-      || file.path === mappedPath
-    )) ?? null;
+    const existing = Object.values(title.files || {}).find(file => file.path === mappedPath) ?? null;
 
     let stat = null;
     let statError = null;
@@ -437,7 +434,7 @@ class Library {
     const mediaChanged = Boolean(existing && stat && (
       (incomingArrFileId != null
         && existing.arrFileId != null
-        && incomingArrFileId !== existing.arrFileId)
+        && String(incomingArrFileId) !== String(existing.arrFileId))
       || (existing.mtimeMs != null && Math.abs(stat.mtimeMs - existing.mtimeMs) > 0.5)
       || (existing.size != null && stat.size !== existing.size)
     ));
@@ -1336,6 +1333,9 @@ class Library {
       }
     }
 
+    if (this.queue.findActiveForFile(file.path)?.replaceMismatch) {
+      throw httpError(409, 'Finish or cancel the active mismatch repair first.');
+    }
     if (refreshAudio && (!replaceTarget || this.queue.findActiveForFile(file.path))) {
       throw httpError(409, 'Start fresh analysis with Re-translate when this file has no active job.');
     }
@@ -1643,6 +1643,7 @@ class Library {
           || languageProfileKey(verification.targetLang) !== languageProfileKey(profile.targetLang)) {
           continue;
         }
+        if (this.queue.findActiveForFile(file.path)?.replaceTarget) continue;
         summary.mismatches += 1;
         const tracks = Array.isArray(file.tracks) ? file.tracks : [];
         const mismatchedByTrack = new Map();

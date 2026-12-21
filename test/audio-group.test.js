@@ -165,10 +165,12 @@ test('restart recovers an interrupted member once and regroups with partially pr
   const b = first.add('B');
   a.preparedTrack = a.trackId;
   a.audioMap = { trackId: a.trackId };
+  b.refreshAudio = true;
   first.queue.start(b);
   store.save();
   const { worker, drain, state } = setup(t, store.load());
   assert.ok(state.queue[1].recovery);
+  assert.equal(state.queue[1].refreshAudio, true);
   let checks = 0;
   worker.recoverInterruptedJob = async job => {
     if (job.recovery) checks++;
@@ -277,4 +279,60 @@ test('restart releases an interrupted audio lease before text even with no remai
   assert.equal(await restarted.drain(), 'tA');
   assert.deepEqual(calls, ['DELETE /v1/groups/' + group.id]);
   assert.equal(restarted.state.audioReservation, undefined);
+});
+
+test('restart never mistakes the original mismatched subtitle for a completed repair', async t => {
+  const { state, worker, add } = setup(t);
+  const job = add('A');
+  Object.assign(job, { replaceMismatch: true, recovery: {}, refreshAudio: true });
+  state.titles.A = { files: { a: { path: job.filePath, exists: true } } };
+  worker.recheckFileOutput = async () => ({ present: true });
+  assert.equal(await worker.recoverInterruptedJob(job), false);
+  assert.equal(job.refreshAudio, true);
+  assert.equal(state.queue.length, 1);
+});
+
+test('switching tracks drops the previous language override and conflicting replacement modes cannot merge', t => {
+  const { queue, add } = setup(t);
+  const job = add('A');
+  Object.assign(job, { sourceLangOverride: 'EN', replaceMismatch: true });
+  const params = { titleId: 'A', filePath: '/A', trackId: 'other' };
+  assert.throws(() => queue.enqueueTranslate({ ...params, replaceTarget: true }), { statusCode: 409 });
+  queue.enqueueTranslate({ ...params, replaceMismatch: true });
+  assert.equal(job.sourceLangOverride, null);
+});
+
+test('edited subtitle cues invalidate prepared voice matches, speech and character hints', async t => {
+  const { state, worker, add } = setup(t);
+  const job = add('A');
+  const track = { id: job.trackId, translatable: true, audioStreams: [{ index: 0, code: 'EN' }] };
+  state.titles.A = { kind: 'movie', files: { a: { path: job.filePath, exists: true, tracks: [track] } } };
+  worker.recheckFileOutput = async () => ({ present: false });
+  worker.settings.getOutputSettings = () => ({});
+  worker.loader = { loadTrack: async () => ({ subtitle: { events: [{ start: 0, end: 500000, lines: ['Edited'] }] } }) };
+  job.audioMap = { trackId: track.id, index: 0, key: 'old' };
+  job.speakerMap = { rows: {} };
+  worker.speech.set(job, { ...job.audioMap });
+  const result = await Worker.prototype.runTranslateJob.call(worker, job, { backend: {}, client: {} }, new AbortController());
+  assert.match(result.nextStep, /Checking analysis/);
+  assert.equal(job.audioMap, undefined);
+  assert.equal(job.speakerMap, undefined);
+  assert.equal(worker.speech.has(job), false);
+});
+
+test('cancelling or pruning prepared jobs releases voice maps and live subtitle text', t => {
+  const { queue, add, state } = setup(t);
+  const jobs = [add('A'), add('B')];
+  for (const job of jobs) {
+    job.audioMap = job.speakerMap = { rows: {} };
+    job.progress.live = { active: { lines: ['temporary'] } };
+  }
+  queue.cancel(jobs[0].id);
+  queue.removeForFile(jobs[1].filePath);
+  assert.equal(state.history.length, 2);
+  for (const job of state.history) {
+    assert.equal(job.audioMap, undefined);
+    assert.equal(job.speakerMap, undefined);
+    assert.equal(job.progress.live, null);
+  }
 });

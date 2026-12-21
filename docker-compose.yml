@@ -14,6 +14,9 @@ services:
       PORT: 5760
       DATA_DIR: /data
       AUDIO_ANALYSIS_URL: ${AUDIO_ANALYSIS_URL:-}
+      AUDIO_SPEECH_MODEL: ${AUDIO_SPEECH_MODEL:-}
+      AUDIO_SPEECH_REVISION: ${AUDIO_SPEECH_REVISION:-}
+      AUDIO_ANALYSIS_REVISION: ${AUDIO_ANALYSIS_REVISION:-community-1}
       AUDIO_ANALYSIS_TOKEN: ${AUDIO_ANALYSIS_TOKEN:-}
       AUTH_USERNAME: ${AUTH_USERNAME:-admin}
       # Change the default password before exposing the UI.

@@ -610,3 +610,27 @@ test('mismatch queueing uses a mislabeled target track detected language as the 
     await mock.close();
   }
 });
+
+test('verification retries one concurrent subtitle edit and refuses stale repairs', async () => {
+  const dir = tempDir('st-recheck-');
+  const app = makeApp(dir);
+  try {
+    app.settings.save({ languageProfile: { targetLang: 'DE', verifyTargetSubtitles: true } });
+    const target = writeSidecar(dir, 'video.de.srt', SRT_EN);
+    const track = { id: 'target', source: 'sidecar', path: target, format: 'srt', translatable: true, language: { code: 'DE' } };
+    const file = { id: 'f', exists: true, path: path.join(dir, 'video.mkv'), tracks: [track] };
+    app.state.titles.example = { id: 'example', kind: 'movie', files: { f: file } };
+    const job = { id: 'check', titleId: 'example', filePath: file.path };
+    app.loader.previewTrack = async () => {
+      fs.appendFileSync(target, ' ');
+      return { preview: ['This is the first line.'] };
+    };
+    const check = () => app.worker.runVerifyJob(job, {}, new AbortController());
+    assert.match((await check()).nextStep, /updated track/);
+    assert.equal((await check()).skip, true);
+    file.targetVerification = { signature: 'previous file', status: 'mismatch', targetLang: 'DE' };
+    const result = await app.worker.runTranslateJob({ ...job, replaceMismatch: true }, {}, new AbortController());
+    assert.match(result.reason, /changed since verification/);
+    assert.ok(fs.existsSync(target));
+  } finally { await app.stop(); }
+});

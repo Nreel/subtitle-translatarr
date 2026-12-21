@@ -102,8 +102,11 @@ Confirm that the old service recovered before using its GPU for other work.
 
 ### When settings changes take effect
 
-- A **currently running job** finishes with the backend/client and settings it started
-  with; settings are not hot-swapped mid-request.
+- Running requests keep their original backend. Changing the target language
+  stops running work and withdraws queued replacement and mismatch repair requests.
+  Review the new language and queue again. A previous request to back up a subtitle
+  cannot authorize replacing a different language. Track selection and monitoring
+  changes can also stop work that is no longer eligible.
 - The **next job picked from the queue** — including jobs that were already queued or
   waiting while a backend was offline, not only newly added jobs — resolves the current
   settings when it starts. Saving backend/context settings invalidates the backend health
@@ -112,6 +115,15 @@ Confirm that the old service recovered before using its GPU for other work.
   and per-backend context sampling all take effect on that next job start.
 
 ### Durable state and restarts
+
+A target that was already on disk cannot prove an interrupted re-translation
+or mismatch repair succeeded. Both operations bypass normal completed-output
+recovery. Repairs recheck the saved verification signature. A changed signature
+stops the repair and requests another check when verification is enabled.
+An edit during verification can trigger one retry. Repeated edits stop that
+check. Cancelled and pruned jobs discard live lines and temporary speaker and
+voice maps when moved into history, including after restart.
+
 
 - Active queue, history, titles, and events are persisted in `state.json` with atomic
   temp-file writes.
