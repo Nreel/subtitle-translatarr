@@ -128,8 +128,31 @@ audio tests.
 
 ## 2. Install the companion once
 
-**For speakers only, complete A and B, then skip to step 3.** For speech
-recognition, complete A, B and C. Both features use the same service.
+**One Inference Server runs both models.** Keep them under the same
+parent folder, with a separate subfolder for each model. Never download
+both into `model/`. Keep Gemma in your translation backend's own folder.
+
+~~~text
+inference-server/               Open your terminal here
+├── server.py                   Starts the audio service
+├── start.ps1                   Windows launcher
+├── compose.yaml                Docker setup
+├── model/                      Pyannote Community-1
+│   ├── config.yaml
+│   └── ...                     Keep the entire download
+└── qwen-asr/                   Qwen3-ASR-1.7B (optional)
+    ├── config.json
+    └── ...                     Keep the entire download
+~~~
+
+This shows selected files after downloading. Keep the rest of the ZIP too.
+For example, if your folder is `D:\AI\inference-server`, the two downloads
+go in `D:\AI\inference-server\model` and `D:\AI\inference-server\qwen-asr`.
+On Linux the same folders could be `~/inference-server/model` and
+`~/inference-server/qwen-asr`.
+
+**For speakers only**, complete A and B, then skip to step 3. **For speech**,
+complete A, B and C. You need Community-1 installed in either case.
 
 ### A. Prepare a folder on the computer that will process audio
 
@@ -173,38 +196,217 @@ For the default speech model run this once in the same folder.
 hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd6e5 --local-dir qwen-asr
 ~~~
 
-You should now have `model/config.yaml` and `qwen-asr/config.json` in separate
-folders. For a smaller installation see [Qwen 0.6B or Whisper Tiny](#change-the-speech-model).
-No separate aligner is needed.
+Check that `qwen-asr/config.json` exists. Both models come with their
+own configuration files. Leave them unchanged. For these exact downloads
+you can keep Subtitle Translator's default model and revision settings.
+You don't need a Qwen API key or a separate aligner.
+
+**Downloading Qwen alone does not enable speech.** Choose a speech launch
+option in step 3 and enable **Use speech for translation** in step 4.
 
 ## 3. Start both services
 
-Leave the translator running. Choose **one** row below. The link takes
-you to the commands for installing dependencies, creating a private
-service token and starting Inference Server. Return here after startup.
+Leave the translation backend running. In the **Inference Server folder**,
+follow **one** installation below. Each example is for a fresh installation.
+If you already have the service, [keep your existing tokens and configuration](../inference-server/README.md#upgrade-and-rollback).
 
-| Where you run audio | For voices only | To include Qwen |
+### Which password goes where?
+
+| What you need | How to get it | Where to use it |
 | --- | --- | --- |
-| [Linux Docker Compose](../inference-server/README.md#linux-compose) | Choose CPU or NVIDIA voices only | Choose NVIDIA voices and Qwen |
-| [Linux with Python](../inference-server/README.md#linux-with-python) | Use the first launch command | Install speech packages and use `--asr-model qwen-asr` |
-| [Windows with PowerShell](../inference-server/README.md#windows) | Start with `.\start.ps1 -Device cpu` for local testing | Install speech packages and use `-AsrModel .\qwen-asr` |
-| [Docker Desktop on Windows](../inference-server/README.md#docker-desktop-on-windows) | Omit the speech override | Follow the WSL 2 GPU example, which uses port **15769** |
+| Hugging Face read token | [Create it](https://huggingface.co/settings/tokens) after accepting Community-1 terms | Paste at the `hf auth login` prompt in step 2 only |
+| `service.token` | The installation commands below generate a random secret before startup | Paste its contents into **Subtitle Translator → Settings → Audio analysis → Authentication token** |
+| `admin.token` | Inference Server creates this file on first start | Paste its contents into **Dashboard password** in the Inference Server browser tab |
 
-If the subtitle app runs elsewhere, [enable access from that machine](../inference-server/README.md#another-machine-on-your-network)
-before starting. Open the address printed at startup, for example
-`http://192.168.1.50:5761`. Sign in with **admin.token** and open **Models**.
-“Ready to load on request” means the model can wait until the first episode.
+Keep the two files private and separate. **Do not create an empty
+`admin.token`**. The translation backend's API key stays in **Settings →
+Backends**. Neither audio token belongs in a model folder.
 
-| Secret | Where to find it | Where it goes |
+After the first start, look in these locations relative to `server.py`.
+
+| Installation below | App connection | Browser login |
 | --- | --- | --- |
-| Hugging Face token | Your Hugging Face account | `hf auth login` during download only |
-| `admin.token` | Created at first startup | Inference Server browser login |
-| `service.token` | Created during installation | Subtitle Translator → Settings → Audio analysis |
+| Native Windows | `service.token` | `admin.token` |
+| Native Linux or either Docker example | `config/service.token` | `config/admin.token` |
 
-Look beside `start.ps1` for native Windows or in `config/` for Linux and Docker.
-Paste the text inside each file. Keep these credentials private.
+### Choose your installation
 
-### Sharing one NVIDIA GPU with PolyStrata
+Replace `192.168.1.50` with the private IP of the **audio computer**.
+Allow connections only from trusted devices. If the app runs directly
+on the same computer without Docker, use `127.0.0.1`. For two containers on
+one host, see [shared Docker networking](../inference-server/README.md#both-services-in-docker-on-one-host).
+If both services use Docker on the shared network, keep the default
+loopback binding for the browser by omitting `INFERENCE_BIND` below.
+For NVIDIA, check `nvidia-smi` first. Qwen needs at least 6 GiB free on CUDA.
+
+<details>
+<summary>Windows without Docker — PowerShell 7</summary>
+
+Install [PowerShell 7](https://github.com/PowerShell/PowerShell/releases)
+and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Open PowerShell 7 in the folder containing `start.ps1`. For CPU only,
+replace `cu128` with `cpu` below and `cuda` with `cpu` when starting.
+
+~~~powershell
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe --index-url https://download.pytorch.org/whl/cu128 torch==2.10.0 torchaudio==2.10.0
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt
+if (!(Test-Path service.token)) {
+  [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) | Set-Content -Encoding ascii service.token
+}
+uv pip check --python .venv\Scripts\python.exe
+~~~
+
+**For speech**, also run this once.
+
+~~~powershell
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirements-asr.txt
+~~~
+
+Start **one** command. If sharing a GPU with PolyStrata, use the shared
+GPU example below instead. Keep this window open.
+
+**Voices and Qwen**
+
+~~~powershell
+.\start.ps1 -Listen 192.168.1.50 -Device cuda -AsrModel .\qwen-asr
+~~~
+
+**Voices only**
+
+~~~powershell
+.\start.ps1 -Listen 192.168.1.50 -Device cuda
+~~~
+
+Both token files are beside `start.ps1`. Open them privately in a text
+editor. [More Windows options](../inference-server/README.md#windows).
+
+</details>
+
+<details>
+<summary>Linux without Docker — Python with uv</summary>
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+OpenSSL. The commands below install CPU support. For NVIDIA, replace
+`/whl/cpu` with `/whl/cu128` and use `--device cuda` when starting.
+
+~~~sh
+umask 077
+mkdir -p config
+( set -C; openssl rand -hex 32 > config/service.token )
+uv venv --python 3.12 .venv
+uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0 torchaudio==2.10.0
+uv pip install -r requirements.txt
+~~~
+
+**For speech**, also run this once.
+
+~~~sh
+uv pip install -r requirements.txt -r requirements-asr.txt
+~~~
+
+Start **one** command and keep the terminal open.
+
+**Voices and Qwen**
+
+~~~sh
+.venv/bin/python server.py --config config --model model --device cpu --asr-model qwen-asr --host 192.168.1.50
+~~~
+
+**Voices only**
+
+~~~sh
+.venv/bin/python server.py --config config --model model --device cpu --host 192.168.1.50
+~~~
+
+Both tokens are in `config/`. Open them privately in a text editor.
+[More Linux options](../inference-server/README.md#linux-with-python).
+
+</details>
+
+<details>
+<summary>Linux with Docker Compose — CPU or NVIDIA</summary>
+
+Use [Docker Engine with Compose](https://docs.docker.com/compose/install/)
+on Linux x86-64. For standard Docker permissions, run these commands once
+to create a private configuration folder owned by the container user.
+That user (UID 10001) also needs read access to both downloaded folders.
+
+~~~sh
+sudo install -d -m 700 -o 10001 -g 10001 config
+sudo sh -c 'umask 077 && set -C && openssl rand -hex 32 > config/service.token && chown 10001:10001 config/service.token'
+~~~
+
+Create `.env` beside the **audio** `compose.yaml`. For NVIDIA with both
+models, first [check GPU access](../inference-server/README.md#linux-compose)
+and use these lines.
+
+~~~dotenv
+COMPOSE_FILE=compose.yaml:compose.gpu.yaml:compose.gpu-asr.yaml
+INFERENCE_BIND=192.168.1.50
+INFERENCE_MEMORY_MODE=saving
+~~~
+
+For CPU with Qwen, replace the first line with **both** lines below.
+The CPU speech file otherwise expects Whisper Tiny.
+
+~~~dotenv
+COMPOSE_FILE=compose.yaml:compose.cpu-asr.yaml
+ASR_MODEL_DIR=./qwen-asr
+~~~
+
+For voices only, use `COMPOSE_FILE=compose.yaml` for CPU or
+`COMPOSE_FILE=compose.yaml:compose.gpu.yaml` for NVIDIA. Keep the bind
+and memory lines. Start the service.
+
+~~~sh
+docker compose config -q
+docker compose up --build -d --wait
+docker compose ps
+~~~
+
+Look for **healthy**. Read each token privately with
+`sudo cat config/admin.token` or `sudo cat config/service.token`.
+
+</details>
+
+<details>
+<summary>Docker Desktop on Windows — WSL 2 with NVIDIA</summary>
+
+[Check Docker GPU access](../inference-server/README.md#docker-desktop-on-windows)
+first. Check free memory on the Windows host because WSL can overestimate
+the space available. In PowerShell 7, create the service token once.
+
+~~~powershell
+New-Item -ItemType Directory -Path config -Force | Out-Null
+if (!(Test-Path config/service.token)) {
+  [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) | Set-Content -Encoding ascii config/service.token
+}
+~~~
+
+Create `.env` beside the **audio** `compose.yaml`. Windows uses semicolons
+between file names. For voices alone, remove `;compose.gpu-asr.yaml`.
+
+~~~dotenv
+COMPOSE_FILE=compose.yaml;compose.gpu.yaml;compose.gpu-asr.yaml
+INFERENCE_BIND=192.168.1.50
+INFERENCE_PORT=15769
+INFERENCE_MEMORY_MODE=saving
+~~~
+
+~~~powershell
+docker compose config -q
+docker compose up --build -d --wait
+docker compose ps
+~~~
+
+Look for **healthy**. Open both token files privately in `config/`.
+Use port **15769** in the browser and in Subtitle Translator for this example.
+
+</details>
+
+<details>
+<summary>Optional — sharing one NVIDIA GPU with PolyStrata</summary>
 
 For native Windows, after installing the dependencies, use this **instead of**
 the normal launch command. Replace the IP, model ID and port with your own.
@@ -218,15 +420,53 @@ loopback access. If required, set `POLYSTRATA_API_KEY` privately for this proces
 For voices alone remove `-AsrModel .\qwen-asr`. With the explicit profile,
 [Memory saving](../inference-server/README.md#model-memory) can put idle
 Gemma in standby, run Pyannote, release it, run Qwen and restore Gemma.
-Keep PolyStrata open until recovery finishes. Standard Docker setups manage
-only audio models. On WSL 2 check free GPU memory on the Windows host with
-`nvidia-smi` before starting. Qwen needs at least 6 GiB free on CUDA.
+Keep PolyStrata open until recovery finishes. For native Linux use the
+[Python memory settings](../inference-server/README.md#model-memory).
+Standard Docker setups manage only audio models.
+
+</details>
+
+<details>
+<summary>Optional — use model folders you already downloaded</summary>
+
+Point each option at the folder containing its configuration file. Keep
+the same pinned Qwen version from step 2 for the default app settings.
+
+| Setup | Community-1 folder | Qwen folder |
+| --- | --- | --- |
+| Windows launcher | `-Model 'D:\Models\community-1'` | `-AsrModel 'D:\Models\qwen-asr'` |
+| Linux Python | `--model /srv/models/community-1` | `--asr-model /srv/models/qwen-asr` |
+| Docker Compose | In `compose.yaml`, change the source `./model` for the `/models` mount | Set `ASR_MODEL_DIR=/srv/models/qwen-asr` in the companion's `.env` with a speech override |
+
+Replace the sample paths with yours. Keep container paths unchanged.
+Stop the service when idle before changing paths. Restart with the new
+command or run `docker compose up -d --wait` to apply the changes.
+
+</details>
+
+### Check the running service
+
+Open `http://192.168.1.50:5761` in a browser using your actual address
+and port. For the Docker Desktop example use `http://192.168.1.50:15769`.
+Sign in with the contents of `admin.token`. Here is what to expect
+before the first episode.
+
+| Inference Server screen | Expected result |
+| --- | --- |
+| **Dashboard** | **Ready for audio** and the device you chose |
+| **Models → Speaker identification** | **pyannote · Community-1** ready to load or already loaded |
+| **Models → Speech recognition** | **Qwen3-ASR-1.7B** and **Ready to load on request** or **Loaded**. **Not configured** is correct for voices only. |
+
+If you expected Qwen but see **Not configured**, check the speech launch
+option or Compose files above. If the folder is missing, check that
+`config.json` sits directly inside `qwen-asr/`. Restart after correcting the
+path. [More troubleshooting](../inference-server/README.md#if-something-looks-wrong).
 
 ## 4. Connect Subtitle Translator and test one episode
 
 1. Open **Settings → Audio analysis**. Set **Service URL** to the reachable
    address, for example `http://192.168.1.50:5761` **without** `/v1`. Paste
-   **service.token** into **Authentication token**. Click **Test connection**.
+   the contents of **service.token** into **Authentication token**. Click **Test connection**.
    Expect CPU or GPU. This checks the service without sending audio.
 2. Turn on **Use audio to identify speakers** for voice groups and/or
    **Use speech for translation** if you installed speech recognition.
@@ -250,7 +490,41 @@ for offline audio to wait for it. Otherwise failed steps can fall back to
 subtitles. If no results appear, check [common connection problems](../inference-server/README.md#if-something-looks-wrong).
 Once your test passes, [turn on automatic imports](../README.md#automate-new-imports).
 
+### What a running episode looks like
+
+With both options enabled and no saved analysis, one episode follows this path.
+
+```mermaid
+flowchart TD
+  A["Subtitle Translator reads the video and timed subtitles"] --> B["Pyannote groups voices"]
+  B --> C["Qwen recognizes speech for subtitle timings"]
+  C --> D["Translation backend uses dialogue and available cast information"]
+  D --> E["Subtitle Translator saves the new subtitle beside the video"]
+```
+
+For example, **View audio analysis** might show the same anonymous voice
+on lines 12 and 15, with a different voice on line 13. With speech enabled,
+you can also see the words recognized for each usable line. The translator
+uses this evidence to help interpret the scene. A voice number alone
+doesn't tell you the character's name.
+
+After audio finishes, Inference Server may show **Ready for audio** while
+Gemma is still translating. Follow **Queue → Active jobs** in Subtitle
+Translator until the file is saved. A repeat translation can reuse saved
+audio and skip both audio steps.
+
+**Next time**, start the translation backend and repeat just the chosen
+launch command, or run `docker compose up -d --wait` in the audio folder.
+Keep the model folders, tokens and any Compose `.env` in place.
+
 ## Change the speech model
+
+Skip this section for the standard Qwen3-ASR-1.7B setup.
+You can keep several speech models in separate folders and select one
+when starting Inference Server.
+
+<details>
+<summary>Try the smaller Qwen3-ASR-0.6B</summary>
 
 The default is the pinned 1.7B model. To try the smaller
 [Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B), stop the
@@ -278,7 +552,12 @@ overrides, recreate the subtitle container and restart with the original
 model folder. Existing caches are separate. The default revision is an
 operator declaration, not a checksum of the weight files.
 
-### Try multilingual Whisper Tiny
+</details>
+
+<a id="try-multilingual-whisper-tiny"></a>
+
+<details>
+<summary>Try multilingual Whisper Tiny</summary>
 
 Use the same Community-1 installation and optional packages. Keep the
 original speech folder for rollback. This option uses the multilingual
@@ -316,9 +595,16 @@ environment:
    remove the two subtitle environment overrides. Restart both services.
    Each model uses a separate transcript cache. Voice timings can be reused.
 
+</details>
+
+<details>
+<summary>Use a different speech engine</summary>
+
 The bundled loader supports two Qwen3-ASR sizes and multilingual Whisper Tiny. Other engines
 need an adapter implementing the [companion API](inference-server.md).
 It must accept cue windows with a language code and vocabulary, identify the model
 and revision, and return one ordered result per window. A generic
 transcription URL or a different weights folder alone is insufficient.
 Use a supported tagged audio track. Check the language list in the companion capabilities response.
+
+</details>
