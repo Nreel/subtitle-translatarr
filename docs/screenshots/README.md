@@ -1,4 +1,4 @@
-# Subtitle Translator screenshots
+# subtitle-translatarr screenshots
 
 [Quick start](../../README.md#quick-start) · [Workflows](../workflows.md)
 

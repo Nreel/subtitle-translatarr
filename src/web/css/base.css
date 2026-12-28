@@ -1,4 +1,4 @@
-/* Subtitle Translator web UI — light/dark via prefers-color-scheme. */
+/* subtitle-translatarr web UI — light/dark via prefers-color-scheme. */
 
 :root {
   --app-width: clamp(1240px, 96%, 2240px);

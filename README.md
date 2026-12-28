@@ -1,7 +1,7 @@
-# Subtitle Translator
+# subtitle-translatarr
 
 **Let your media server collect work while your PC is off.** When Sonarr
-or Radarr imports a movie or episode that needs subtitles, Subtitle Translator
+or Radarr imports a movie or episode that needs subtitles, subtitle-translatarr
 queues it. Start your local model when you want to translate. The app checks
 again every minute by default and processes one job at a time.
 
@@ -30,7 +30,7 @@ If your translation backend goes offline, the queue waits and checks again.
 
 ```mermaid
 flowchart LR
-  A["Sonarr / Radarr"] -->|Imports and library sync| T["Subtitle Translator"]
+  A["Sonarr / Radarr"] -->|Imports and library sync| T["subtitle-translatarr"]
   B["Bazarr · optional"] -->|Subtitle arrivals| T
   T -->|Read subtitles and optional audio| M[("Mounted media")]
   T -->|Write subtitle files| M
@@ -48,13 +48,13 @@ your target language. The first test skips Bazarr and audio analysis.
 
 ### Install the app
 
-1. On your Docker host, create a folder called `subtitle-translator` and
+1. On your Docker host, create a folder called `subtitle-translatarr` and
    a `data` folder inside it. Save this as `docker-compose.yml` in
-   `subtitle-translator`. You can use the published image without cloning this repository.
+   `subtitle-translatarr`. You can use the published image without cloning this repository.
 
    ```yaml
    services:
-     subtitle-translator:
+     subtitle-translator: # Keep this service name for existing Docker links.
        image: ghcr.io/nreel/subtitle-translatarr:latest
        restart: unless-stopped
        ports:

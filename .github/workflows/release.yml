@@ -83,6 +83,6 @@ jobs:
             echo "Release $TAG already exists"
           else
             gh release create "$TAG" dist/inference-server.zip \
-              --title "Subtitle Translator $TAG" \
+              --title "subtitle-translatarr $TAG" \
               --notes-file "$RUNNER_TEMP/notes.md"
           fi

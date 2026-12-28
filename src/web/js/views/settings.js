@@ -203,7 +203,7 @@ export function renderSettingsView() {
   state.settingsTabButtons = buttons;
   state.settingsRefs = { contentHost, section: null, tabsBar };
   state.activeView = { type: 'settings', onOverview: onSettingsOverview };
-  document.title = 'Settings · Subtitle Translator';
+  document.title = 'Settings · subtitle-translatarr';
   updateSettingsTabButtons();
   clear(contentHost);
   contentHost.appendChild(h('div', { class: 'card loading-card' }, 'Loading settings…'));

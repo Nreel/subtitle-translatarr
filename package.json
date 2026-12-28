@@ -1,8 +1,8 @@
 {
-  "name": "subtitle-translator",
+  "name": "subtitle-translatarr",
   "version": "2.16.0",
   "description": "Webhook-driven subtitle translator for Sonarr/Radarr with an OpenAI-compatible backend priority queue",
-  "author": "Subtitle Translator",
+  "author": "subtitle-translatarr",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Nreel/subtitle-translatarr.git"

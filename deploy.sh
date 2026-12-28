@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy Subtitle Translator to a remote Docker host over configured SSH access.
+# Deploy subtitle-translatarr to a remote Docker host over configured SSH access.
 #
 # Usage:
 #   cp .env.example .env   # then adjust if needed

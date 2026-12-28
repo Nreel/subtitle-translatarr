@@ -1,6 +1,6 @@
 # Inference Server
 
-This optional service helps Subtitle Translator group voices and recognize
+This optional service helps subtitle-translatarr group voices and recognize
 speech. It includes a web dashboard on port 5761. If you only want to translate
 existing subtitle text, skip this installation. Your translation model runs
 separately.
@@ -10,9 +10,9 @@ separately.
 **Start here even if you plan to use Docker.** You download the model files
 once, then choose one way to start the server. The Python setup or Docker build
 installs pyannote.audio for you. The companion can run on a different machine
-from Subtitle Translator.
+from subtitle-translatarr.
 
-| What you want | Download | What to enable in Subtitle Translator |
+| What you want | Download | What to enable in subtitle-translatarr |
 | --- | --- | --- |
 | Tell voices apart | Community-1 | Use audio to identify speakers |
 | Recognize words | Community-1 and one speech model | Use speech for translation |
@@ -95,7 +95,7 @@ Continue with **one** setup. [Linux Docker](#linux-compose) ·
 
 Use [Docker Engine and Compose](https://docs.docker.com/compose/install/)
 on Linux x86-64. The companion builds locally. It is separate from the
-published Subtitle Translator image. The build downloads Python packages.
+published subtitle-translatarr image. The build downloads Python packages.
 Weights are mounted read-only and credentials stay outside the image.
 
 **1. Prepare private storage.** On a fresh installation with standard Linux
@@ -361,7 +361,7 @@ purposes. Never share their contents in screenshots or logs.
 | Task | Native Windows | Linux examples and Docker |
 | --- | --- | --- |
 | Sign in to the audio dashboard | `admin.token` | `config/admin.token` |
-| Connect Subtitle Translator | `service.token` | `config/service.token` |
+| Connect subtitle-translatarr | `service.token` | `config/service.token` |
 
 
 
@@ -372,7 +372,7 @@ purposes. Never share their contents in screenshots or logs.
    commands above or beside `start.ps1` for the default Windows setup.
    On Linux with Docker, read the files privately using
    `sudo cat config/admin.token` or `sudo cat config/service.token`.
-2. Choose how **Subtitle Translator** will reach the companion. The default
+2. Choose how **subtitle-translatarr** will reach the companion. The default
    address is local only. Port 5761 serves both the dashboard and API.
    Restrict it to trusted clients. Use TLS or a secure tunnel across networks.
 3. In **Settings → Audio analysis**, enter the reachable URL without `/v1`
@@ -381,7 +381,7 @@ purposes. Never share their contents in screenshots or logs.
    click **Save audio settings**. A Hugging Face token is only for downloads.
 4. Queue a file with timed text subtitles and supported tagged audio.
    Check **Activity** and **Queue → Active jobs**. Use an uncached file to
-   test speech. Open the file in Subtitle Translator and choose **View
+   test speech. Open the file in subtitle-translatarr and choose **View
    audio analysis**. Look for voice IDs or recognized words. Cached results can
    skip the service entirely. Qwen requires
    at least 6 GiB free on CUDA before loading.
@@ -423,7 +423,7 @@ the dashboard through the published port in your browser.
 | --- | --- |
 | Browser cannot connect | Wait for Listening. Use the IP and port printed there. Check firewall and that the previous service is stopped. |
 | Dashboard opens but login fails | Read `admin.token` from the current configuration folder. The subtitle app connection uses `service.token`. The download token is different again. |
-| Subtitle Translator reports offline | Test the address from the app container. Using localhost in Docker points inside that container. Check the service token and save the connection. |
+| subtitle-translatarr reports offline | Test the address from the app container. Using localhost in Docker points inside that container. Check the service token and save the connection. |
 | GPU unavailable | Verify the NVIDIA driver and CUDA build of PyTorch. Try the CPU voice test. |
 | Speech is missing | Check Models, the optional dependencies, audio language tag, selected subtitle track and Queue history. Cache hits intentionally skip inference. |
 | PolyStrata recovery needed | Keep the original profile running and idle. Check its port and model name. Restart the companion to retry recovery. Preserve `restore-polystrata.json` while recovery is pending. |

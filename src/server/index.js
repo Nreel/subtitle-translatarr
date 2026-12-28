@@ -561,7 +561,7 @@ async function main() {
   app.start();
   const server = createHttpServer({ app });
   server.listen(port, host, () => {
-    console.log(`Subtitle Translator listening on http://${host}:${port}`);
+    console.log(`subtitle-translatarr listening on http://${host}:${port}`);
     console.log(`Data directory: ${dataDir}`);
   });
 

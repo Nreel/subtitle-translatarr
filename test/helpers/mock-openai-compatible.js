@@ -4,7 +4,7 @@ const http = require('node:http');
 
 /**
  * Stand-in for an OpenAI-compatible server for tests. Implements the endpoints
- * Subtitle Translator reads (`GET /v1/models`, optional `GET /api/v1/models`) and chat
+ * subtitle-translatarr reads (`GET /v1/models`, optional `GET /api/v1/models`) and chat
  * completions, records every chat request (batch lines, `response_format`, `reasoning_effort`)
  * so tests can assert prompt shape, and can script the failure modes real local
  * models show: dropped keys, merged batches whose rows shifted, echoed source

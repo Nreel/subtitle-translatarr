@@ -6,7 +6,7 @@ image subtitles, you need a text track first.
 
 | What you want | What to run | Example used in testing |
 | --- | --- | --- |
-| Translate existing subtitles | Subtitle Translator and a translation backend | Gemma 4 26B-A4B in PolyStrata |
+| Translate existing subtitles | subtitle-translatarr and a translation backend | Gemma 4 26B-A4B in PolyStrata |
 | Help the translator tell voices apart | Add Inference Server with pyannote.audio | `pyannote/speaker-diarization-community-1` |
 | Check dialogue against the soundtrack | Add a speech model to the same Inference Server | `Qwen/Qwen3-ASR-1.7B` |
 
@@ -18,11 +18,11 @@ heard. None of these steps guarantees the right name or form of address.
 [1. Connect a translator](#1-get-text-translation-working) ·
 [2. Download Pyannote and optional speech](#2-install-the-companion-once) ·
 [3. Start Inference Server](#3-start-both-services) ·
-[4. Test an episode](#4-connect-subtitle-translator-and-test-one-episode)
+[4. Test an episode](#4-connect-subtitle-translatarr-and-test-one-episode)
 
 ## Choose an address
 
-Use the address **as seen from Subtitle Translator**. In a container,
+Use the address **as seen from subtitle-translatarr**. In a container,
 `localhost` means that container. A browser on your laptop sees a different
 `localhost`. Replace the sample names, private addresses and ports below.
 
@@ -63,7 +63,7 @@ Only Inference Server receives audio. Neither service needs your media folders.
    Invoke-RestMethod http://127.0.0.1:8780/v1/status | Select-Object model,loaded,context
    ~~~
 
-3. Open **Subtitle Translator → Settings → Backends → Add backend**.
+3. Open **subtitle-translatarr → Settings → Backends → Add backend**.
    Replace the sample IP with your server's address. Click **Test** to
    load available models, select yours and click **Save backends**.
 
@@ -219,7 +219,7 @@ hf download Qwen/Qwen3-ASR-1.7B --revision 7278e1e70fe206f11671096ffdd38061171dd
 
 Check that `qwen-asr/config.json` exists. Both models come with their
 own configuration files. Leave them unchanged. For these exact downloads
-you can keep Subtitle Translator's default model and revision settings.
+you can keep subtitle-translatarr's default model and revision settings.
 You don't need a Qwen API key or a separate aligner.
 
 **Downloading Qwen alone does not enable speech.** Choose a speech launch
@@ -236,7 +236,7 @@ If you already have the service, [keep your existing tokens and configuration](.
 | What you need | How to get it | Where to use it |
 | --- | --- | --- |
 | Hugging Face read token | [Create it](https://huggingface.co/settings/tokens) after accepting Community-1 terms | Paste at the `hf auth login` prompt in step 2 only |
-| `service.token` | The installation commands below generate a random secret before startup | Paste its contents into **Subtitle Translator → Settings → Audio analysis → Authentication token** |
+| `service.token` | The installation commands below generate a random secret before startup | Paste its contents into **subtitle-translatarr → Settings → Audio analysis → Authentication token** |
 | `admin.token` | Inference Server creates this file on first start | Paste its contents into **Dashboard password** in the Inference Server browser tab |
 
 Keep the two files private and separate. **Do not create an empty
@@ -422,7 +422,7 @@ docker compose ps
 ~~~
 
 Look for **healthy**. Open both token files privately in `config/`.
-Use port **15769** in the browser and in Subtitle Translator for this example.
+Use port **15769** in the browser and in subtitle-translatarr for this example.
 
 </details>
 
@@ -483,7 +483,7 @@ option or Compose files above. If the folder is missing, check that
 `config.json` sits directly inside `qwen-asr/`. Restart after correcting the
 path. [More troubleshooting](../inference-server/README.md#if-something-looks-wrong).
 
-## 4. Connect Subtitle Translator and test one episode
+## 4. Connect subtitle-translatarr and test one episode
 
 1. Open **Settings → Audio analysis**. Set **Service URL** to the reachable
    address, for example `http://192.168.1.50:5761` **without** `/v1`. Paste
@@ -517,10 +517,10 @@ With both options enabled and no saved analysis, one episode follows this path.
 
 ```mermaid
 flowchart TD
-  A["Subtitle Translator reads the video and timed subtitles"] --> B["Pyannote groups voices"]
+  A["subtitle-translatarr reads the video and timed subtitles"] --> B["Pyannote groups voices"]
   B --> C["Qwen recognizes speech for subtitle timings"]
   C --> D["Translation backend uses dialogue and available cast information"]
-  D --> E["Subtitle Translator saves the new subtitle beside the video"]
+  D --> E["subtitle-translatarr saves the new subtitle beside the video"]
 ```
 
 For example, **View audio analysis** might show the same anonymous voice

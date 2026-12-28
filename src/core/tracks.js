@@ -139,10 +139,10 @@ function sidecarLanguage(token) {
 
 function unsupportedReason(track) {
   if (track.kind === 'image') {
-    return `image-based subtitles (${track.codec}) are bitmap tracks; translating them needs OCR, which Subtitle Translator does not do`;
+    return `image-based subtitles (${track.codec}) are bitmap tracks; translating them needs OCR, which subtitle-translatarr does not do`;
   }
   if (track.kind === 'unsupported') {
-    return `subtitle codec ${track.codec} is not a text format Subtitle Translator can read`;
+    return `subtitle codec ${track.codec} is not a text format subtitle-translatarr can read`;
   }
   return null;
 }

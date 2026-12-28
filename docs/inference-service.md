@@ -9,7 +9,7 @@ automatically. The companion can [manage local PolyStrata standby](model-setup.m
 
 ## Ownership
 
-Keep both applications in this repository. Subtitle Translator owns the
+Keep both applications in this repository. subtitle-translatarr owns the
 durable episode queue, media access, track selection, FFmpeg extraction,
 metadata, reusable results, character rules, translation and sidecar writes.
 Keep its existing OpenAI-compatible backend pool and serialized model requests.
@@ -18,7 +18,7 @@ Text-only users need no Python or GPU dependencies.
 The [independently packaged companion](inference-server.md#standalone-package)
 in `inference-server/` has one browser UI and the same API across operating systems.
 Keep old launch instructions working through migration. The service owns GPU
-allocation, local engine profiles and temporary audio. Subtitle Translator sends selected
+allocation, local engine profiles and temporary audio. subtitle-translatarr sends selected
 audio and a task ID. Inference Server needs no media share, Arr keys or Docker host access.
 
 ## Runtime and storage

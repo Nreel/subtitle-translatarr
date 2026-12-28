@@ -81,7 +81,7 @@ export function renderTitleDetailView(ctx, titleId, route = null) {
     fileJobHosts: new Map(),
   };
   state.activeView = { type: 'title', id: titleId, onOverview: updateDetailFileJobs };
-  document.title = 'Title · Subtitle Translator';
+  document.title = 'Title · subtitle-translatarr';
   window.scrollTo(0, 0);
   refreshDetail();
 }
@@ -141,7 +141,7 @@ function renderDetailLoadError(message) {
 function renderDetail() {
   if (!detail || !refs || !state.activeView || state.activeView.type !== 'title') return;
   if (state.activeView.id !== detail.id) return;
-  document.title = `${detail.title || 'Title'} · Subtitle Translator`;
+  document.title = `${detail.title || 'Title'} · subtitle-translatarr`;
   renderDetailHeader(detail);
   updateGenerateButton(detail);
   renderContextProgress(detail);

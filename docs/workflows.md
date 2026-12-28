@@ -85,7 +85,7 @@ an episode after the first run. You still need a timed text subtitle.
 
 ## Choose a workflow
 
-Only Subtitle Translator needs the media folders. Configure your translation service on the same computer or another machine on the network. The optional audio service has its own setup and receives audio only for enabled features.
+Only subtitle-translatarr needs the media folders. Configure your translation service on the same computer or another machine on the network. The optional audio service has its own setup and receives audio only for enabled features.
 
 | Goal | Settings to use | What changes |
 | --- | --- | --- |

@@ -168,7 +168,7 @@ export function renderTitlesView(ctx) {
     gridHost));
 
   state.activeView = { type: 'titles', search: '', filter: 'all', sort: 'name-asc', onOverview: updateTitlesGrid };
-  document.title = 'Titles · Subtitle Translator';
+  document.title = 'Titles · subtitle-translatarr';
   updateTitlesGrid();
   window.scrollTo(0, 0);
 }

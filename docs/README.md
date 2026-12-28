@@ -1,4 +1,4 @@
-# Subtitle Translator documentation
+# subtitle-translatarr documentation
 
 ## First time here?
 
@@ -7,7 +7,7 @@ the result before enabling the next feature.
 
 | Step | What you should see |
 | --- | --- |
-| 1. [Install Subtitle Translator](../README.md#install-the-app) | You can sign in on port 5760. |
+| 1. [Install subtitle-translatarr](../README.md#install-the-app) | You can sign in on port 5760. |
 | 2. [Connect a model and translate one file](../README.md#translate-one-file) | You can preview the original text and find a new subtitle beside the video. |
 | 3. [Add character context](workflows.md#add-character-context) | The request preview includes the names and terms you saved. |
 | 4. [Optional voice and speech setup](model-setup.md#2-install-the-companion-once) | **View audio analysis** shows voice groups or recognized speech. |

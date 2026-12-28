@@ -3,7 +3,7 @@
 Start with [text translation](model-setup.md#1-get-text-translation-working).
 Then [download Community-1 and choose an installation](model-setup.md#2-install-the-companion-once)
 for Linux, Windows or Docker. Inference Server can run alongside
-Subtitle Translator or on another machine. CPU mode leaves GPU memory
+subtitle-translatarr or on another machine. CPU mode leaves GPU memory
 available to your translation model.
 
 | Option | What it adds | Required models |
@@ -12,7 +12,7 @@ available to your translation model.
 | Use speech for translation | Supplies recognized speech for each subtitle timing. | Community-1 plus a [supported speech model](model-setup.md#change-the-speech-model) |
 
 Both options are off by default. You can enable either or both.
-[Connect the service](model-setup.md#4-connect-subtitle-translator-and-test-one-episode)
+[Connect the service](model-setup.md#4-connect-subtitle-translatarr-and-test-one-episode)
 before testing.
 
 With either option enabled, one episode starts immediately. For a backlog,

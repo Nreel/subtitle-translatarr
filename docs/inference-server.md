@@ -65,7 +65,7 @@ secure tunnel across networks and preserve the public Host header.
 * **Dashboard** shows the current episode number when supplied, stage,
   elapsed time and GPU memory when available. Cancel waits for a safe point.
   Cancelling audio alone may allow text translation to continue. Cancel the
-  queue job in Subtitle Translator to stop translation.
+  queue job in subtitle-translatarr to stop translation.
 * **Models** shows the installed engine, device readiness and recovery advice.
   **Activity** keeps the last 60 transitions in memory. **Settings** controls
   browser refresh and [model memory](../inference-server/README.md#model-memory). Change model location, device and port

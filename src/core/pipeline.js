@@ -936,7 +936,7 @@ async function embedIntoVideo(track, text, targetLang, tools, signal) {
   // ffmpeg picks the muxer from the output extension, so the temp file must carry
   // the source container's extension.
   const videoTemp = path.join(dir, `${base}.subtitle-translator-${stamp}.tmp.${plan.outputExt}`);
-  const options = { signal, languageTag: iso3ForCode(targetLang), title: `Subtitle Translator (${targetLang})` };
+  const options = { signal, languageTag: iso3ForCode(targetLang), title: `subtitle-translatarr (${targetLang})` };
 
   try {
     fs.writeFileSync(subTemp, text, 'utf8');

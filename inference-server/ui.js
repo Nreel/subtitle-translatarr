@@ -38,7 +38,7 @@ function activity(id, rows) {
     const time = document.createElement('time');
     time.textContent = new Date(row.at * 1000).toLocaleTimeString();
     const stage = document.createElement('b');
-    stage.textContent = row.error ? (advice[row.error] || 'Analysis failed. Retry in Subtitle Translator.') : row.stage;
+    stage.textContent = row.error ? (advice[row.error] || 'Analysis failed. Retry in subtitle-translatarr.') : row.stage;
     const label = document.createElement('span');
     label.textContent = row.label;
     item.append(time, stage, label);
@@ -86,7 +86,7 @@ function render(data) {
   if (active?.percent == null) bar.removeAttribute('value');
   else bar.value = active.percent;
   put('detail', active ? (active.percent == null ? 'Waiting for the next update…' : active.percent + '% of this stage')
-    : advice[s.error] || 'Listening for requests from Subtitle Translator.');
+    : advice[s.error] || 'Listening for requests from subtitle-translatarr.');
   show('cancel', active?.state === 'running');
   el('cancel').disabled = false;
   put('version', s.engine ? 'pyannote.audio ' + s.engine : 'Engine unavailable');

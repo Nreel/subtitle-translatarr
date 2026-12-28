@@ -361,7 +361,7 @@ export function renderQueueView(ctx) {
     jobRefs: new Map(),
   };
   state.activeView = { type: 'queue', onOverview: updateQueueView };
-  document.title = 'Queue · Subtitle Translator';
+  document.title = 'Queue · subtitle-translatarr';
   updateQueueView();
   window.scrollTo(0, 0);
 }

@@ -147,7 +147,7 @@ function clearSessionState() {
 
 function showLogin(message) {
   clearSessionState();
-  document.title = 'Sign in · Subtitle Translator';
+  document.title = 'Sign in · subtitle-translatarr';
   clear(viewEl);
 
   const errorEl = h('p', { class: 'form-error login-error', role: 'alert', hidden: !message }, message || '');
@@ -200,7 +200,7 @@ function showLogin(message) {
   viewEl.appendChild(h('div', { class: 'login-page' },
     h('section', { class: 'login-card', 'aria-label': 'Sign in' },
       h('div', { class: 'login-brand' },
-        h('h1', null, 'Subtitle Translator'),
+        h('h1', null, 'subtitle-translatarr'),
         h('p', null, 'Sign in to manage subtitle translation.')),
       form)));
   window.setTimeout(() => usernameInput.focus(), 0);

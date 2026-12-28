@@ -411,7 +411,7 @@ function buildHeader(info) {
   const primary = hexColour(style.primaryColour ?? STYLE_DEFAULT.primaryColour);
   return [
     '[Script Info]',
-    'Title: translated by Subtitle Translator',
+    'Title: translated by subtitle-translatarr',
     'ScriptType: v4.00+',
     `PlayResX: ${playResX}`,
     `PlayResY: ${playResY}`,

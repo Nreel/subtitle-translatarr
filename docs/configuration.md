@@ -11,7 +11,7 @@ sign-in. Use this page to look up individual settings.
 | Which model translates and how many lines it sees | [Backends](#backends) |
 | How the app finds cast information | [Metadata](#metadata-sources) |
 | When the app builds character notes | [Queue](#queue) |
-| Whether the app listens to audio | [Audio analysis](model-setup.md#4-connect-subtitle-translator-and-test-one-episode) |
+| Whether the app listens to audio | [Audio analysis](model-setup.md#4-connect-subtitle-translatarr-and-test-one-episode) |
 
 The app saves settings in `DATA_DIR/settings.json`.
 The **Search settings…** box on the Settings page searches every setting across all tabs
