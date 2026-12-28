@@ -48,8 +48,8 @@ const BACKEND_FIELDS = [
   {
     field: 'model',
     label: 'Model',
-    description: 'Name of the AI model to use. Leave blank to use the first chat model the backend reports.',
-    keywords: ['model id', 'llm', 'chat model'],
+    description: 'Click Test to list models or type the model ID. New Gemma 4 connections use the recommended translation preset on first save if Advanced sampling is blank.',
+    keywords: ['model id', 'llm', 'chat model', 'gemma', 'preset'],
   },
   {
     field: 'contextMode',

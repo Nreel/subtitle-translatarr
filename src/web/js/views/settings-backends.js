@@ -699,7 +699,7 @@ function appendBackendCardContent(card, parts) {
       fieldWrap('Base URL', parts.baseUrlInput, { hint: 'The API address of an OpenAI-compatible server, for example http://localhost:1234/v1.' }),
       fieldWrap('API key', parts.keyInput, { className: 'span-2' }),
       h('div', { class: 'field span-2' }, parts.clearKeyBox.label),
-      fieldWrap('Model', parts.modelInput, { hint: 'Type a model ID, or click Test to load the backend’s list of models.' })),
+      fieldWrap('Model', parts.modelInput, { hint: 'Click Test to list models or type the model ID. New Gemma 4 connections use the recommended translation preset on first save if Advanced sampling is blank.' })),
     h('div', { class: 'form-grid cols-4' },
       fieldWrap('Context mode', parts.contextModeSelect, { info: CONTEXT_MODE_INFO }),
       fieldWrap('History lines', parts.historyInput, { info: HISTORY_LINES_INFO }),

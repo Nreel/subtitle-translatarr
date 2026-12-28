@@ -13,7 +13,7 @@ async function measure({ text, format, subtitle, glossary = [], join = false, co
   targetLang = 'RU', reading = null, examples = false, observeReply = null, grouping = false,
   intent = false, profile = null, transcript = null, observeRequest = null,
   adaptive = false, listenerTrial, openingReplies, reconcileSpeech = false, sourceHistory = false,
-  openingOnly = false }, mode, backend) {
+  openingOnly = false, exampleMode = 'none' }, mode, backend) {
   if (!['system', 'continuous', 'reset', 'split'].includes(mode)) throw Error('Unknown mode');
   const source = subtitle ?? sub.parse(text, format);
   const units = sub.toUnits(source);
@@ -39,6 +39,9 @@ async function measure({ text, format, subtitle, glossary = [], join = false, co
     let data;
     try { data = JSON.parse(messages.at(-1).content); } catch { /* text fallback */ }
     requests.push({ size: data?.lines?.length, history: data?.history?.length });
+    if (exampleMode !== 'none' && data?.lines?.length) {
+      messages = require('./relevant-examples').illustrate(messages, data.lines.map(r => r.text), targetLang, exampleMode);
+    }
     if (sourceHistory && data?.history?.length) {
       messages = require('./glossary-choices').withoutDrafts(messages);
     }

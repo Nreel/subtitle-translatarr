@@ -85,6 +85,17 @@ test('listener checks need an identified pair, a clear subject and a supported a
   assert.equal(check('I know you left.', 'Я знаю, что ты уже ушла.').expected, 'Я знаю, что ты уже ушёл.');
   assert.equal(check('Did you win?', 'Ты победил?', { listenerGender: 'female' }).expected, 'Ты победила?');
   assert.equal(check('If you helped.', 'Если ты помогла.').expected, 'Если ты помог.');
+  for (const join of [' лишь тем, что ', ', лишь потому что ', ', потому что ']) {
+    const issue = check(source, 'Не думай, что выиграла' + join + 'помогла мне.');
+    assert.equal(issue.expected, 'Не думай, что выиграл' + join + 'помог мне.');
+    assert.equal(check(source, 'Не думай, что выиграла' + join + 'помогла команда.'), null);
+  }
+  const phrase = 'Не считай, что выиграла только лишь лишив меня шанса.';
+  assert.equal(check("Don't assume you won by depriving me of a chance.", phrase).expected,
+    'Не считай, что выиграл только лишь лишив меня шанса.');
+  assert.equal(check(source, phrase), null);
+  assert.equal(check('You were late.', 'Ты опоздала.').expected, 'Ты опоздал.');
+  assert.equal(check('You returned.', 'Ты вернулся.', { listenerGender: 'female' }).expected, 'Ты вернулась.');
   for (const override of [{ speaker: null }, { to: null }, { to: 'C1' }, { label: 'Unknown' },
     { listenerGender: 'unknown' }, { addressForm: 'вы' }]) assert.equal(check(source, draft, override), null);
   assert.equal(check(source, draft, {}, [source, 'Another line']), null);
@@ -246,6 +257,39 @@ test('episode cast uses provider aliases and only evidenced omissions, without e
   const edited = episodeCast(units, profile, { ...record, updatedAt: 'now' });
   assert.equal(edited.length, 2);
   assert.equal(speakerHints(units, edited).hints[0].speaker, 'C1');
+});
+
+test('explicit speaker labels tolerate punctuation only when the full name is unique', () => {
+  const people = [
+    { source: 'Ana-María', gender: 'female', aliases: ["O'Neil"] },
+    { source: 'Lee', target: 'Ли Юн' }, { source: 'Kai Li', provisional: true },
+  ];
+  const labels = ['ANA  MARÍA', 'Ana‑María', 'O’Neil', 'Ли-Юн', 'Ana', 'AnaMaria', 'Ana Maria', 'Kai-Li'];
+  const units = labels.map(speaker => ({ speaker, text: 'Hello.' }));
+  units.push({ text: '[Ana‐María] Hello.' }, { text: 'Ana María is here.' });
+  const { hints } = speakerHints(units, people, { 4: { speaker: 'C1' } });
+  assert.deepEqual(hints.map(h => h.speaker),
+    ['C1', 'C1', 'C1', 'C2', undefined, undefined, undefined, undefined, 'C1', undefined]);
+  assert.equal(hints[0].speakerGender, 'female');
+  assert.equal(hints[4].label, 'Ana');
+  assert.deepEqual(speakerHints(units, people, {}, [], false).hints[8], {});
+  const conflict = [...people, { source: 'Other', aliases: ['Ana María'] }];
+  const collision = speakerHints(units, conflict, { 8: { speaker: 'C1' } }).hints;
+  assert.equal(collision[0].speaker, undefined);
+  assert.equal(collision[1].speaker, undefined);
+  assert.equal(collision[8].label, 'Ana‐María');
+  assert.equal(collision[8].speaker, undefined);
+  assert.equal(speakerHints([{ speaker: 'Ana María' }], conflict).hints[0].speaker, 'C4');
+});
+
+test('a speaker spelling variant does not relax listener matching or invent rules', () => {
+  const people = [{ source: 'Jean-Paul' }, { source: 'Min-Ji' }];
+  const rule = { speaker: 'Jean-Paul', listener: 'Min-Ji', form: 'вы' };
+  const units = ['Min-Ji', 'Min Ji'].map((name, eventIndex) =>
+    ({ eventIndex, speaker: 'Jean Paul', text: name + ', are you ready?' }));
+  const { hints } = speakerHints(units, people, {}, [rule]);
+  assert.equal(hints[0].addressForm, 'вы');
+  assert.deepEqual(hints[1], { speaker: 'C1' });
 });
 
 test('another season supplies candidates only with corroboration and no imported rules or ambiguous roles', () => {

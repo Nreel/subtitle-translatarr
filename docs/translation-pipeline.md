@@ -362,7 +362,7 @@ Context / glossary.
 | --- | --- |
 | `system` — **Every prompt** (default) | Sends the formatted title brief/glossary/style rules in the system prompt on every batch, like re-sending instructions with each request; no continuity history pairs. Fastest/least tokens. |
 | `window` — **Conversation** | Sends the brief first, then keeps up to `historyLines` recent source→target line pairs in the user JSON history as chat history to preserve names/formality/continuity. Batches run sequentially to preserve order. Resets history at scene gaps (> `sceneGapSeconds`, default 3s) when `resetContinuityAtScene` is true. |
-| `none` — **No context** | Sends no translation context/glossary/style or continuity history; the model sees only the subtitle batch. Glossary validation/retry is skipped. |
+| `none` — **No context** | Omits the title brief, speaker hints, glossary, style and conversation history. Enabled speech can still accompany subtitles. Glossary checks are skipped. |
 
 Neighbor source lines (profile `previousLines`/`followingLines`) are sent as context-only
 guidance per batch regardless of `window` history; they are not translated.
@@ -474,11 +474,24 @@ a translated token (short tokens match exactly; longer tokens match tokens start
 the expected stem and at most 3 characters longer). Preserve/no-translate terms never use
 inflection tolerance.
 
-Violations use episode-global line numbers (`batch.startIndex + local index`). Violations
-are retried once with a correction note appended to context; if still unresolved, the batch
-is accepted and a `track:warning` (`phase: terms`) is emitted/recorded using the post-retry
-violations only (terms fixed by the retry are not reported), and no warning is emitted when
-the retry resolves everything. Warnings are logged at job completion.
+When a name or term is missing, the app retries the batch once. Each affected
+line carries its draft and missing terms in `termCorrection`. This keeps the
+instructions with the right line even if the backend needs smaller requests
+and numbering starts again at 1. The retry requests temperature zero where
+supported. A split containing no flagged lines can reuse the draft.
+
+The app keeps the first translation of every unflagged line. It accepts a
+change only if it fixes at least one missing term on that line and introduces
+no new terminology error in the same timed subtitle. This protects terms
+that span a display break. Later address and gender edits use the same
+check for lost terms. Only accepted wording goes into translation history.
+
+If a single correction still cannot fit or returns no usable translation
+after retries, the app keeps the draft. Cancellation and backend outages
+still interrupt the job. Check **Queue → History** for unresolved terms.
+Warnings (`track:warning`, phase `terms`) use line numbers from the whole
+file and list only the remaining problems. A glossary match cannot verify
+the meaning of the rest of the sentence.
 
 When a character is recognized, each line can include `speakerName`,
 `speakerGender` and `listenerGender` alongside its IDs. Use the speaker for
@@ -505,6 +518,9 @@ explicit source subject. A linked action with the same subject can be
 checked in the same request. The app skips recognized quotations, groups,
 marked thoughts, register exceptions and formal address for this check.
 It cannot infer a missing listener or verify that an assigned ID is correct.
+When the person whose gender would drive a retry is a tentative episode
+match outside the saved cast, the app keeps the draft and records a
+warning. Review the speaker and listener before updating the season cast.
 
 For the remaining checks one targeted retry requests only the flagged line at temperature
 zero, with the original text, draft and requested inflection. Only the expected change
@@ -662,6 +678,12 @@ mapping, language confirmation, translation or output write takes place.
 ## Speaker and listener hints
 
 ASS Name/Actor and single-voice WebVTT lines provide hints even without an extra model pass.
+The app looks for an exact name first. If that fails, it can match a full
+label to one saved character despite different spacing, hyphens or curly
+apostrophes. This also works for recognized bracketed labels during speaker
+identification. It keeps accents and all parts of the name. A shared
+spelling stays unassigned. The fallback does not match a first name alone
+to a full name or change how listeners are identified.
 When a listener is missing, an explicitly labelled speaker can activate a
 saved address rule with a direct English opening like “Basen, have
 you ever…”. Both names must be unique in the cast. The check considers the
@@ -748,6 +770,11 @@ that map back to the original subtitle numbers. The usual mapping prompt
 remains available for other windows. An explicit speaker and a clear
 single-line question can also recover a missing listener. Unrecognized
 speaker labels block guesses and voice propagation for the disputed cluster.
+If someone in a voice group calls out to the very character that the app
+would assign to that voice, the app drops the group's voice hints. This
+also applies if the speaker check fails. A conflicting listener reported
+by the model can block propagation after the check. Independent speaker
+labels still apply.
 Punctuation and roles are heuristics. Even an apparently complete pair can
 be wrong. See [evaluation](scene-evaluation.md#episode-cast-and-dialogue-mapping).
 
@@ -769,7 +796,10 @@ These judgments can be wrong.
 For supported targets, the app checks common pronouns and possessives for
 contradictions before publishing the live result. It skips ambiguous mixed forms and likely quotations
 or plural audiences. A conflict triggers a single-line correction request at temperature
-zero. The app accepts only a narrow change to address and agreement with matching
+zero. For supported listener verb changes and a narrow formal address
+case, the retry includes a proposed sentence. The model can confirm it or
+keep the draft. This adds no separate review pass. The app accepts only
+a narrow change to address and agreement with matching
 word order, punctuation and protected terms. Otherwise it keeps the draft and records
 a warning. This check cannot detect every verb-only or implied form of address.
 

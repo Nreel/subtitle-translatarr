@@ -37,7 +37,8 @@ function conditions(index) {
 }
 
 async function run({ subtitle, targetLang, profile, transcript, openingReplies },
-  { kind, reasoning, adaptive = false, listenerTrial, reconcileSpeech = false, openingOnly = false }, backend, record) {
+  { kind, reasoning, adaptive = false, listenerTrial, reconcileSpeech = false, openingOnly = false,
+    exampleMode = 'none' }, backend, record) {
   if (openingOnly && listenerTrial !== undefined) throw Error('Conflicting effort trials');
   if (reconcileSpeech && kind !== 'audio') throw Error('Speech comparison requires audio');
   if (!['plain', 'context', 'audio'].includes(kind) || !['off', 'low'].includes(reasoning)) {
@@ -48,7 +49,7 @@ async function run({ subtitle, targetLang, profile, transcript, openingReplies }
     throw Error('Missing speech');
   }
   const { measure } = require('./continuity');
-  return measure({ subtitle, targetLang, observeRequest: record, adaptive, listenerTrial, openingReplies, reconcileSpeech, openingOnly,
+  return measure({ subtitle, targetLang, observeRequest: record, adaptive, listenerTrial, openingReplies, reconcileSpeech, openingOnly, exampleMode,
     profile: kind === 'plain' ? null : profile, transcript: kind === 'audio' ? transcript : null },
   'reset', { ...backend, reasoning });
 }

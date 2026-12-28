@@ -68,7 +68,7 @@ const { languageProfileKey } = require('./language-profile');
 const { translationLimits } = require('./inspection');
 const { runTranslation } = require('./pipeline');
 const subtitle = require('./subtitle');
-const { speakerKey, mapSpeakers, voiceMatches, speakerHints } = require('./speakers');
+const { speakerKey, mapSpeakers, fallbackVoices } = require('./speakers');
 const { providerCast, episodeCast } = require('./episode-cast');
 const { transcribe, speechPlan, vocabularyFor } = require('./transcription');
 const { randomUUID, createHash } = require('node:crypto');
@@ -1663,8 +1663,7 @@ class Worker {
           this.speakerProgress(job, retry ? 'failed' : 'fallback',
             retry ? 'Speaker identification interrupted' : 'Using available speaker labels', backendName, errorText(error));
           if (retry) throw error;
-          const provisional = new Set(characters.flatMap((p, i) => p.provisional ? ['C' + (i + 1)] : []));
-          const rows = voiceMatches(units, speakerHints(units, characters).hints, voices, {}, provisional);
+          const rows = fallbackVoices(units, characters, voices);
           job.speakerMap = { key, focusListeners, rows };
         }
         return { nextStep: 'Speaker check complete. Ready to translate' };

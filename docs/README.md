@@ -9,9 +9,11 @@ the result before enabling the next feature.
 | --- | --- |
 | 1. [Install Subtitle Translator](../README.md#install-the-app) | You can sign in on port 5760. |
 | 2. [Connect a model and translate one file](../README.md#translate-one-file) | You can preview the original text and find a new subtitle beside the video. |
-| 3. [Add character context](../README.md#add-character-context) | The request preview includes the names and terms you saved. |
+| 3. [Add character context](workflows.md#add-character-context) | The request preview includes the names and terms you saved. |
 | 4. [Optional voice and speech setup](model-setup.md#2-install-the-companion-once) | **View audio analysis** shows voice groups or recognized speech. |
-| 5. [Automate imports](../README.md#automate-new-imports) | A new eligible import appears in **Queue → History**. |
+| 5. [Automate imports](workflows.md#automate-new-imports) | A new eligible import appears in **Queue → History**. |
+
+[Workflows and troubleshooting](workflows.md) · [Screenshots](screenshots/README.md)
 
 ## Quick links
 
@@ -53,15 +55,13 @@ docker compose up -d
 Images are published to `ghcr.io/nreel/subtitle-translatarr`:
 
 - `latest` — current main release
-- `2.15.2` (and `2.15`, `2` for a `v2.15.2` tag) — pinned release tags
+- `2.16.0` pins this version. `2.16` and `2` follow later matching releases.
 
-Set `SUBTITLE_TRANSLATOR_TAG=2.15.2` in the environment or edit `docker-compose.yml` to
+For the repository template, set `SUBTITLE_TRANSLATOR_TAG=2.16.0` in the environment or edit `docker-compose.yml` to
 pin a version. The container runs as UID 1000 (`node`); `./data` must be writable by that
 user.
 
-Open `http://localhost:5760`. The default login is `admin` / `admin` unless
-`AUTH_USERNAME`/`AUTH_PASSWORD` were set before the first start. Change it in
-**Settings → Account**.
+Open `http://localhost:5760`. Sign in as `admin` with the password you set in `.env`. Existing accounts keep their stored credentials.
 
 ## Core capabilities
 

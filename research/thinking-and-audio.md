@@ -534,3 +534,149 @@ awkward. Even the unchanged ordinary translations varied at the same
 requested seed. Keep this as a review signal. Names and technical
 expressions can intentionally mix scripts. A single affected passage
 does not justify deleting terms or rewriting dialogue automatically.
+
+## Screening speech before translation
+
+**Study 44.** Can Gemma tell which speech hints to trust before it
+starts translating? We tried an extra step that sees whole subtitle
+cues alongside the transcript. It can keep equivalent speech or an
+alternative backed by a different cue. It must drop incomplete hints
+and unresolved differences. Only selected speech goes to the ordinary
+translator. No draft, glossary, target language or grading key goes
+to the selector.
+
+| Embedded dialogue from study 43 | Thinking off | Low thinking |
+| --- | ---: | ---: |
+| Plain | 12/12 | 12/12 |
+| Profile | 12/12 | 12/12 |
+| Profile and all speech | 11/12 | 12/12 |
+| Profile and screened speech | 12/12 | 12/12 |
+| Speech hints retained by screening | 8/12 | 7/12 |
+
+In the English audio passage the selector kept only one of four hints
+at either effort level. It dropped the contradiction about whether
+someone acted and the extra building detail. All six checks on the
+Japanese audio passage passed even when screening dropped two of
+eight hints. This is a follow-up on a known disagreement, with the
+embedded track as reference. A different dub or imperfect transcription
+can explain a difference. These results measure subtitle fidelity.
+
+### Can it also accept a useful correction?
+
+We wrote eight new exchanges. In four, another line identifies the
+intended reading. In two, neither source has stronger evidence and
+we prefer to keep the subtitle. In two, both sources agree in meaning.
+We repeated them in the other language with the exchanges in reverse
+order, switching which source was right for the four decidable claims.
+Each row below covers the same eight exchanges twice. The scores
+concern the first line in each exchange.
+
+| Method | Speech supported | Subtitle supported | Subtitle kept when unclear | Equivalent meaning |
+| --- | ---: | ---: | ---: | ---: |
+| Profile alone, off or low | 0/4 each | 4/4 each | 4/4 each | 4/4 each |
+| All speech, off | 3/4 | 2/4 | 1/4 | 4/4 |
+| All speech, low | 4/4 | 1/4 | 0/4 | 4/4 |
+| Screened, off or low | 0/4 each | 4/4 each | 4/4 each | 4/4 each |
+
+The selector rejected every disputed first line, including all four
+supported corrections at each effort. For example, two broken cups and
+six remaining imply eight purchased. Screening kept the subtitle's six.
+Full speech with low thinking recovered every supported correction but
+also accepted three wrong alternatives. A second risk showed up in a
+Russian full-speech draft with thinking off. It changed whose key it
+was in the following line, even though both sources agreed there.
+
+**Recommendation.** Keep this filter experimental. Next test a method
+that first derives the expected fact from the following line alone,
+then checks each alternative against it. Include cases where neither
+can be inferred. The key example assumes a single exchange, and other
+interpretations are possible. The repeated controls are small and the
+language changed with the order. They cannot estimate everyday error rates.
+
+The first attempt at a bare list failed parsing. We switched to a JSON
+object with validated cue numbers for all scored runs. All 12 selection
+calls and 28 new translations finished normally after that change.
+[Repeat the trial](../docs/dialogue-benchmark.md#choosing-examples-and-screening-speech).
+
+## Independent clues and direct comparison
+
+**Study 45.** Gemma made better choices when it saw the following
+line in full. Asking it to infer a short fact first often removed
+the very detail needed to resolve a disagreement.
+
+We hid which version came from speech, presented the two readings in
+both orders and required the same choice twice. One method used only
+a fact Gemma inferred before seeing either alternative. The other used
+the next line directly. On ten supported claims we wanted a decision.
+On four unresolved differences and two equivalent paraphrases we
+wanted no preference.
+
+| Evidence | Thinking | Correct choice | No decision on supported claims | Wrong choice | No preference when appropriate |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Inferred fact | Off | 5/10 | 5 | 0 | 6/6 |
+| Inferred fact | Low | 1/10 | 9 | 0 | 6/6 |
+| Following line | Off | 8/10 | 2 | 0 | 6/6 |
+| Following line | Low | 9/10 | 1 | 0 | 6/6 |
+
+For instance, a line that placed a ringing alarm after a meal became
+a statement that a meal had ended. Without the link to the alarm,
+neither option had clear support. In another case Gemma inferred the
+right initial quantity but then declined to apply it to the objects in
+the alternatives. More thinking did not consistently help both steps.
+
+Four of the ten supported claims came from study 44. On the six new
+ones, direct comparison got four with thinking off and five with low.
+In both modes it missed the starting headcount when two people resigned
+and three remained. With low thinking one presentation order got it
+right and the other abstained. The arithmetic assumes the original
+hires were the entire group. These are intended readings of short
+exchanges. Other interpretations are possible.
+
+### Did Gemma translate the chosen reading?
+
+We translated the eight new exchanges in two batches, four into French
+and four into Russian. Three claims favored speech, three favored the
+subtitle, and two lacked evidence. The score for the last two measures
+our fallback preference. The speech in this experiment comes
+from invented English transcripts. The profile only explains that
+each exchange is separate.
+
+| Input | Supported claims off | Supported claims low | Subtitle kept when unclear, off / low |
+| --- | ---: | ---: | ---: |
+| Plain | 3/6 | 3/6 | 2/2 · 2/2 |
+| Profile | 3/6 | 3/6 | 2/2 · 2/2 |
+| Profile and all speech | 3/6 | 3/6 | 0/2 · 0/2 |
+| Profile and speech selected by inferred facts | 3/6 | 3/6 | 2/2 · 2/2 |
+| Profile and speech selected by direct comparison | 3/6 | 5/6 | 2/2 · 2/2 |
+| Profile with one chosen English reading | 5/6 | 5/6 | 2/2 · 2/2 |
+
+Full speech corrected all three wrong subtitles but reversed all three
+correct ones. Direct comparison selected two helpful speech hints
+at both efforts. With thinking off, Gemma ignored both hints during
+translation. It turned a failed test into a pass and left a three-hour
+trip at two hours. Low thinking followed both. Giving the translator
+one selected English reading in a temporary copy preserved both fixes
+even with thinking off. This last comparison also removes all other
+speech, including repeated follow-up lines. It tests the entire change.
+
+These scores measure the disputed detail only. For example, we graded
+lateness without assuming whether “coach” meant a person or a vehicle.
+The two methods selected identical hints with thinking off, so those
+two batches reused the same replies.
+
+### What happened with real speech?
+
+On the two embedded passages from study 43, direct comparison kept
+two of twelve speech hints with thinking off and zero with low thinking.
+The last cue in each passage had no following evidence and was excluded
+automatically. That includes the known Russian disagreement. Both modes
+kept 12/12 checked facts. The profile alone did as well. Three of four
+runs reused those profile drafts because no hints survived.
+
+**Keep automatic source replacement experimental.** In these controls
+the next line was designed to resolve a specific disagreement. Real
+dialogue rarely supplied evidence this clear in our small sample. A
+useful follow-up would preserve equivalent speech and seek evidence
+only for identified conflicts. Test that separately on unfamiliar
+embedded passages with independently verified audio before changing
+defaults. [Repeat study 45](../docs/dialogue-benchmark.md#comparing-evidence-without-source-labels).

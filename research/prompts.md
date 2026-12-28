@@ -6,12 +6,14 @@ Start with the default translation prompt. Verify who is speaking and listening 
 
 | Test | Finding | What to watch for |
 | --- | --- | --- |
+| Keyword examples | Matched examples kept 71/72 facts, tying the ordinary prompt | Unrelated examples kept 72/72 on the same two passages. |
 | Professional role | All seven prompts missed the same gender check | The listener assignment mattered more in that scene. |
 | Generic examples | Changed 86 of 128 paired translations | A sample exchange could change how unrelated characters address each other. |
 | Examples during review | 20 of 24 planted faults detected with examples and context | The same check missed all four observed issues in the embedded sample. |
 
 ### In this report
 
+- [Choosing examples by dialogue](#choosing-examples-by-dialogue)
 - [How should Gemma read wrapped dialogue?](#how-should-gemma-read-wrapped-dialogue)
 - [Does a professional translator prompt help?](#does-a-professional-translator-prompt-help)
 - [What helped when Gemma got a line wrong?](#what-helped-when-gemma-got-a-line-wrong)
@@ -467,3 +469,45 @@ Next test whether established speaker relationships in prior dialogue
 outweigh conflicting examples. Compare against a neutral demonstration
 without address markers, and check that explicit changes of audience
 still work. Use original paired controls and fresh embedded passages.
+
+## Choosing examples by dialogue
+
+**Study 43.** Keyword matches often changed wording but gave no clear
+advantage. We compared two original examples with similar wording,
+two unrelated examples of roughly equal length and the ordinary prompt.
+
+| Examples | Embedded facts kept | Changed cues vs ordinary | Comparison and time controls | First request tokens across 12 embedded runs |
+| --- | ---: | ---: | ---: | ---: |
+| None | 71/72 | — | 32/32 | 12,692 |
+| Matched | 71/72 | 30/72 | 32/32 | 13,452 |
+| Unrelated | 72/72 | 29/72 | 32/32 | 13,446 |
+
+Two new episodes supplied eight French-bound cues with Japanese audio
+and four Russian-bound cues with English audio, all from embedded English
+tracks. Each of six settings had 12 meaning checks. A single reviewer
+grouped the outputs by cue with settings hidden. We counted a cue as
+changed if its text differed after joining wrapped lines with spaces.
+The controls checked direction and timing, including relations opposite
+to the examples. They did not grade style or how someone addressed a listener.
+
+| Setting | None | Matched | Unrelated |
+| --- | ---: | ---: | ---: |
+| Plain, off or low | 12/12 each | 12/12 each | 12/12 each |
+| Profile, off or low | 12/12 each | 12/12 each | 12/12 each |
+| Profile and speech, off | 11/12 | 11/12 | 12/12 |
+| Profile and speech, low | 12/12 | 12/12 | 12/12 |
+
+The sole reversal concerned whether someone had acted. Recognized speech
+described increased activity while the subtitle denied any action. We
+scored against the subtitle. The recording's intended meaning remains
+unverified. All three speech runs with thinking off added a description
+of a building from the transcript. The unrelated examples also introduced
+a recent time limit on the denial. Five Russian drafts attached a time
+phrase awkwardly or ambiguously. We credited the recognizable reference
+to the previous mention and recorded the ambiguity separately.
+
+One repeated disagreement cannot establish a winner. A keyword such
+as “last” can match an example about train order even when the passage
+refers to a previous conversation. This tests shallow matching only.
+All 36 embedded runs retained timing. One plain low run with unrelated
+examples needed an extra request. [Repeat the trial](../docs/dialogue-benchmark.md#choosing-examples-and-screening-speech).

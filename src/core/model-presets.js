@@ -12,7 +12,7 @@ const MODEL_SAMPLING_PRESETS = [
   {
     id: 'gemma4',
     label: 'Gemma 4',
-    pattern: /gemma[-_ ]?4|gemma4/i,
+    pattern: /gemma[-_ ]?4(?![0-9])/i,
     temperature: 1,
     topP: 0.95,
     topK: 64,

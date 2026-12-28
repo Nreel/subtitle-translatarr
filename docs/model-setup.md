@@ -73,14 +73,31 @@ Only Inference Server receives audio. Neither service needs your media folders.
 | Base URL | `http://192.168.1.50:8780/v1` | Use the [address the app can reach](#choose-an-address) |
 | API key | Leave blank for an unauthenticated local service | Use the translation service's key if required |
 | Model | `gemma-4-26b-a4b-qat-ud-q4_k_xl` | Copy the served ID exactly, even if it differs from the filename |
-| Context budget | 32,768 tokens | Match your server's configured limit |
+| Context budget | 8,192 tokens for an 8K server | Match the actual server limit. Larger windows can fit longer context. |
 | Context mode | **Every prompt** | Keeps cast, glossary and style available in each batch |
 | Max lines per request | 8 | Start here for short dialogue |
 | Thinking | Off | Use when supported by your backend |
 
-For the settings used in the English → Russian tests, see
-[Gemma results by episode](translation-results.md). The guide shows where to
-set temperature and what to check if a character uses the wrong form of address.
+### Which Gemma settings should I change?
+
+We recommend **Gemma 4 26B-A4B** because recent tests and improvements
+focused on it. Start with the table above and both audio options off.
+Leave **Translation → Advanced sampling** blank on a new connection.
+Saving sets temperature 1, Top P 0.95 and Top K 64 for Gemma 4.
+On an existing connection, use **Apply model preset** if you want these
+values. Leave **Context / glossary** sampling alone.
+
+| If you notice… | Try this | What we saw with Gemma |
+| --- | --- | --- |
+| A name keeps changing | Check the glossary, then try **Conversation**. | [Spelling switches fell from 14 to 7 across 40 transitions](../research/history.md). History takes space and can repeat mistakes. |
+| A difficult line loses meaning | Compare **Thinking → Low** with **Off**. | [Low improved plain text from 13 to 16 of 16 checks](../research/thinking-and-audio.md#longer-conversations-with-history). With generated context both scored 16. Thinking can take longer. |
+| Dialogue breaks into tiny requests | Match **Context budget** to the server. At 4K try six **History lines**. | [The same 24 short subtitles came out identically from 4K to 128K](../research/context-size.md). More space helps when a request would otherwise split. |
+| A character addresses the wrong person | Review the cast and listener before enabling **Use audio to identify speakers**. | [Voice grouping](audio-analysis.md) helps separate speakers. It cannot establish who is listening. |
+| The source subtitles seem inaccurate | Try **Use speech for translation** on one file. | [Speech helped with some words but also contradicted subtitles](../research/thinking-and-audio.md). In the same 16 checks above, context plus speech scored 14 with thinking off and 15 on low. |
+
+These are small English-to-Russian and English-to-French tests. Both audio
+features require Inference Server. Change one option at a time and compare
+the same scene before enabling it across your library.
 
 **Check your first translation.** [Connect your library and queue one file](../README.md#translate-one-file)
 with both audio switches off. If the new subtitle looks good, text setup is
@@ -475,7 +492,7 @@ path. [More troubleshooting](../inference-server/README.md#if-something-looks-wr
 2. Turn on **Use audio to identify speakers** for voice groups and/or
    **Use speech for translation** if you installed speech recognition.
    For speaker names, keep **Every prompt** enabled and
-   [check the cast](../README.md#add-character-context).
+   [check the cast](workflows.md#add-character-context).
 3. Under **Audio analysis**, **Prefer matching audio and subtitle languages**
    can pick an English track over higher-priority French subtitles when the
    audio is English. A manual subtitle choice wins. Review **If no subtitle
@@ -492,7 +509,7 @@ path. [More troubleshooting](../inference-server/README.md#if-something-looks-wr
 If the model computer is sometimes off, select **Wait and retry automatically**
 for offline audio to wait for it. Otherwise failed steps can fall back to
 subtitles. If no results appear, check [common connection problems](../inference-server/README.md#if-something-looks-wrong).
-Once your test passes, [turn on automatic imports](../README.md#automate-new-imports).
+Once your test passes, [turn on automatic imports](workflows.md#automate-new-imports).
 
 ### What a running episode looks like
 

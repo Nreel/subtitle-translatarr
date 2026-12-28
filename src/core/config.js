@@ -22,7 +22,7 @@ const {
 } = require('./openai-compatible');
 const { LM_TARGETS } = require('./lang');
 const { listProviders } = require('./metadata');
-const { publicModelPresets } = require('./model-presets');
+const { publicModelPresets, samplingPresetForModel } = require('./model-presets');
 const {
   createCredentials,
   verifyCredentials,
@@ -687,7 +687,20 @@ class SettingsStore {
       next.context = normalizeContextSettings({ ...this.data.context, ...patch.context });
     }
     if (Array.isArray(patch.backends)) {
+      const saved = new Set(this.data.backends.map(b => b.id));
       next.backends = normalizeBackends(patch.backends, { existing: this.data.backends });
+      // Seed new connections only. Reloads and later resets must respect blank fields.
+      for (const backend of next.backends) {
+        if (saved.has(backend.id) || backend.extraJson ||
+            [backend.temperature, backend.topP, backend.topK, backend.seed,
+              backend.presencePenalty, backend.frequencyPenalty].some(value => value != null)) continue;
+        const preset = samplingPresetForModel(backend.model);
+        if (preset) {
+          backend.temperature = preset.temperature;
+          backend.topP = preset.topP;
+          backend.topK = preset.topK;
+        }
+      }
     }
     if (isPlainObject(patch.metadata)) {
       const providers = patch.metadata.providers !== undefined

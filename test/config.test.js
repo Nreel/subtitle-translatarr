@@ -607,3 +607,24 @@ test('both Chinese scripts and a generic fallback survive saving and reloading i
   assert.deepEqual(restored.getLanguageProfile().sourceLanguages, ['ZH-HANT', 'ZH-HANS', 'ZH']);
   assert.equal(restored.getLanguageProfile().trackPreference, 'sdh');
 });
+
+test('new Gemma 4 connections seed translation only and respect saved or custom sampling', () => {
+  const { store } = tmpStore();
+  const base = { model: 'gemma-4-26b-a4b', baseUrl: 'http://localhost:8780/v1', apiKey: 'test' };
+  store.save({ backends: [
+    { ...base, id: 'new', temperature: null, topK: null, topP: null, contextSettings: { temperature: 0.3 } },
+    { ...base, id: 'custom', temperature: 0, reasoning: 'low', maxLines: 4 },
+    { ...base, id: 'extra', extraJson: '{"top_k":30}' },
+    { ...base, id: 'other', model: 'gemma-40b' },
+  ] });
+  const [fresh, custom, extra, other] = store.snapshot().backends;
+  assert.deepEqual([fresh.temperature, fresh.topP, fresh.topK, fresh.reasoning, fresh.maxLines, fresh.contextMode],
+    [1, 0.95, 64, 'off', 8, 'system']);
+  assert.equal(fresh.contextSettings.temperature, 0.3);
+  assert.deepEqual([custom.temperature, custom.topK, custom.reasoning, custom.maxLines], [0, null, 'low', 4]);
+  for (const b of [extra, other]) assert.equal(b.temperature, null);
+  store.save({ backends: [{ ...fresh, temperature: null, topP: null, topK: null }] });
+  store.load();
+  const [reset] = store.getSettings().backends;
+  assert.deepEqual([reset.temperature, reset.topP, reset.topK, reset.apiKey], [null, null, null, 'test']);
+});

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { normalizeLanguageProfile } = require('../src/core/config');
 const { selectSourceTrack } = require('../src/core/tracks');
 const { alignVoices } = require('../src/core/audio-speakers');
-const { mapSpeakers, speakerHints, voiceMatches } = require('../src/core/speakers');
+const { mapSpeakers, speakerHints, voiceMatches, fallbackVoices } = require('../src/core/speakers');
 
 test('audio settings are opt-in and only accept the documented choices', () => {
   const profile = normalizeLanguageProfile({ audioSpeakers: 'true', audioMismatch: 'bad', audioOffline: 'bad' });
@@ -59,6 +59,32 @@ test('voice evidence crosses mapping windows without overriding conflicting name
   assert.equal(hints[29].to, undefined);
   units[1].speaker = 'Aya';
   assert.deepEqual(voiceMatches(units, speakerHints(units, characters).hints, voices), {});
+});
+
+test('a disputed voice cannot reintroduce a reversed call before or after identification', async () => {
+  const characters = [{ source: 'Ari' }, { source: 'Mia' }];
+  const units = ['Hello.', 'Wait.', 'Stop, Ari!', 'Okay.', 'Hello.', 'Wait.', 'Fine.']
+    .map((text, eventIndex) => ({ eventIndex, text, speaker: ['Ari', 'Ari', '', '', 'Mia', 'Mia', ''][eventIndex] }));
+  const voices = units.map((_, i) => i < 4 ? 'A' : 'B');
+  const options = { units, characters, voices, signal: new AbortController().signal, progress() {} };
+  const fallback = fallbackVoices(units, characters, voices);
+  assert.equal(fallback[2], undefined);
+  assert.equal(fallback[3], undefined);
+  assert.deepEqual(fallback[6], { voice: 'B', speaker: 'C2' });
+  const rows = await mapSpeakers({ ...options, client: { async identifySpeakers({ lines }) {
+    assert.equal(lines[2].speaker, undefined);
+    assert.equal(lines[3].voice, undefined);
+    assert.equal(lines[6].speaker, 'C2');
+    return [{ n: 3, speaker: 'C1', to: 'C2', evidence: [3] }];
+  } } });
+  assert.deepEqual(rows, fallback);
+  units[2].text = 'I saw Ari.';
+  assert.equal(fallbackVoices(units, characters, voices)[3].speaker, 'C1');
+  const conflict = await mapSpeakers({ ...options, client: { async identifySpeakers() {
+    return [{ n: 3, to: 'C1', evidence: [3] }];
+  } } });
+  assert.deepEqual(conflict[2], { to: 'C1' });
+  assert.equal(conflict[3], undefined);
 });
 
 test('no-match text, skip and default offline policies do not block unrelated work', async () => {

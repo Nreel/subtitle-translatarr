@@ -7,20 +7,18 @@ here, an 8K window handled our short audio-assisted passages as well as
 
 [Set up Gemma](../docs/model-setup.md) · [Try the tested settings](../docs/translation-results.md) · [Repeat a study](../docs/dialogue-benchmark.md)
 
-## Findings through study 42
+## Findings through study 45
 
-Keep the original draft when a second pass cannot show a clear
-improvement. In the [detail and timing trial](review.md#specificity-and-timing),
-ordinary editing fixed 11 of 16 planted errors but made no corrections
-on 22 saved drafts from embedded subtitles. We also tested a wider
-review window with the same result on those drafts.
+Keep the ordinary prompt as a starting point. [Matched examples](prompts.md#choosing-examples-by-dialogue)
+changed 30 of 72 cue translations but tied the baseline on meaning.
+Our [speech selection trial](thinking-and-audio.md#screening-speech-before-translation)
+kept a denial that the transcript contradicted. It also discarded useful
+corrections when the subtitle was wrong. Check disagreements in context
+before trusting either source across a library.
 
-The [comparison of ten translation projects and research sources](other-projects.md)
-suggests testing verified examples chosen for similar dialogue. Compare
-them with unrelated examples and no examples, including cases where
-similar wording conveys the opposite meaning. These reports cover
-development experiments. Features and safeguards can differ from the
-installed release.
+See the [comparison of ten translation projects and research sources](other-projects.md)
+for the ideas behind the examples trial. These reports cover development
+experiments. Features and safeguards can differ from the installed release.
 
 ## What should I try first?
 
@@ -36,6 +34,9 @@ installed release.
 
 | Question | What we found | What remains uncertain |
 | --- | --- | --- |
+| [Can nearby dialogue settle disagreements?](thinking-and-audio.md#independent-clues-and-direct-comparison) | Low thinking chose 9/10 supported readings using the next line. One chosen input preserved 5/6 new facts at either effort. | On two embedded passages low thinking discarded every speech hint. |
+| [Can Gemma screen speech before translation?](thinking-and-audio.md#screening-speech-before-translation) | Screening kept 12/12 embedded facts with thinking off and low. | The profile alone also kept all 12. |
+| [Do similar examples help?](prompts.md#choosing-examples-by-dialogue) | Matched examples and the ordinary prompt both kept 71/72 facts. | Two passages and one reviewer. Unrelated examples kept 72/72. |
 | [How do other projects translate subtitles?](other-projects.md) | Ten projects and research sources suggest ways to choose examples, divide sentences and check edits. | A wider review window yielded no fixes on 22 saved drafts. Other approaches need matched tests. |
 | [Can Gemma fix added details and timing?](review.md#specificity-and-timing) | A separate edit fixed 11/16 planted errors and preserved 24 accepted drafts. | Thinking off produced no edits on the saved library examples. |
 | [Did factual questions work on embedded dialogue?](review.md#factual-review-on-embedded-dialogue) | Direct review caught 8/8 deliberate changes. Questions caught 4/8, or 5/8 with adjacent dialogue. | Two passages. All methods accepted a narrower term in an original draft. |

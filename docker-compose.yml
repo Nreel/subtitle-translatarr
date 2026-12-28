@@ -1,3 +1,5 @@
+# Source checkout with optional overrides. For a minimal install see README.md.
+# Use a private .env beside this file. See docs/deployment.md before upgrading.
 services:
   subtitle-translator:
     # Pull the published release image from GitHub Container Registry:
@@ -11,17 +13,16 @@ services:
     ports:
       - "5760:5760"
     environment:
-      PORT: 5760
-      DATA_DIR: /data
+      # Only AUTH_PASSWORD is required. The image already sets PORT and DATA_DIR.
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in .env}
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      TZ: ${TZ:-UTC}
+      # Optional compatibility settings. New installations can use Settings → Audio analysis.
       AUDIO_ANALYSIS_URL: ${AUDIO_ANALYSIS_URL:-}
       AUDIO_SPEECH_MODEL: ${AUDIO_SPEECH_MODEL:-}
       AUDIO_SPEECH_REVISION: ${AUDIO_SPEECH_REVISION:-}
       AUDIO_ANALYSIS_REVISION: ${AUDIO_ANALYSIS_REVISION:-community-1}
       AUDIO_ANALYSIS_TOKEN: ${AUDIO_ANALYSIS_TOKEN:-}
-      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
-      # Change the default password before exposing the UI.
-      AUTH_PASSWORD: ${AUTH_PASSWORD:-admin}
-      TZ: ${TZ:-UTC}
     volumes:
       - ./data:/data
       # Mount media with the same paths inside this container as inside Sonarr/Radarr.

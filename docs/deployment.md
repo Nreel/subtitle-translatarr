@@ -9,6 +9,21 @@ The two services can run on separate computers and have separate Compose files.
 Upgrade one service at a time. Test the audio connection before enabling
 speech. Disable speech before reverting to a voice-only service.
 
+## Upgrading to 2.16.0
+
+Back up `./data` and your Compose file first. If you use your own
+Compose file, keep it. The new repository template requires a nonempty
+`AUTH_PASSWORD` in your private `.env` before Compose will run. Use a
+unique value even if you already have an account. On existing data
+the app keeps your stored login. Change it through **Settings → Account**.
+
+Existing backend settings stay as saved. To adopt the tested Gemma 4
+settings, choose **Settings → Backends**, select the model and use
+**Translation → Advanced sampling → Apply model preset**. Check
+**Thinking** is **Off**, **Max lines per request** is 8 and
+**Context mode** is **Every prompt**. Review any custom settings before
+saving. The optional companion can stay on its current compatible version.
+
 ## Upgrading to 2.15.2
 
 From 2.15.1, your current configuration still works. For CPU speech in Docker,
@@ -54,8 +69,8 @@ Registry:
 
 ```text
 ghcr.io/nreel/subtitle-translatarr:latest
-ghcr.io/nreel/subtitle-translatarr:2.15.2   (from tag v2.15.2)
-ghcr.io/nreel/subtitle-translatarr:2.15
+ghcr.io/nreel/subtitle-translatarr:2.16.0   (from tag v2.16.0)
+ghcr.io/nreel/subtitle-translatarr:2.16
 ghcr.io/nreel/subtitle-translatarr:2
 ```
 
@@ -68,40 +83,53 @@ docker pull ghcr.io/nreel/subtitle-translatarr:latest
 
 ### Docker Compose using the published image
 
-```yaml
-services:
-  subtitle-translator:
-    image: ghcr.io/nreel/subtitle-translatarr:${SUBTITLE_TRANSLATOR_TAG:-latest}
-    container_name: subtitle-translator
-    restart: unless-stopped
-    ports:
-      - "5760:5760"
-    environment:
-      PORT: 5760
-      DATA_DIR: /data
-      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
-      AUTH_PASSWORD: ${AUTH_PASSWORD:-admin}
-      TZ: ${TZ:-UTC}
-    volumes:
-      - ./data:/data
-      - /mnt/media/tv:/tv
-      - /mnt/media/movies:/movies
+Use the [minimal Compose file and startup steps](../README.md#install-the-app).
+Docker reads the app's private `.env` beside the Compose file. Save it as
+plain text and check the filename has no extra `.txt` extension. For example,
+replace the text inside the single quotes with your own unique password.
+
+```dotenv
+AUTH_PASSWORD='choose-a-long-unique-password'
 ```
 
-Then:
+The image already uses port 5760 and stores data under `/data`.
+For a different host port, replace the left number in `"5760:5760"`.
+To pin this example to a release, change `:latest` to `:2.16.0`.
+On a failed start, run `docker compose logs --tail 30 subtitle-translator`
+from the same folder. Keep .env and data private.
 
-```bash
-mkdir -p data
-# Optional: pin a release by setting SUBTITLE_TRANSLATOR_TAG=2.15.2 in .env or inline.
-docker compose pull
-docker compose up -d
-```
+### Optional Compose overrides for source checkouts
 
-The repository's root `docker-compose.yml` uses the GHCR image and also supports
-`docker compose up -d --build` to build the local checkout instead.
+The [repository Compose file](../docker-compose.yml) also supports
+`docker compose up -d --build`. Add media mounts under `volumes` first.
+Its extra variables let existing installations keep their environment-based
+configuration. Only set the ones you need. For example,
+`${TZ:-UTC}` reads TZ or uses UTC when missing or empty. The password
+uses `:?` so Compose will explain a missing value before starting.
+
+| Variable | When to use it |
+| --- | --- |
+| `SUBTITLE_TRANSLATOR_TAG` | Choose a published version such as `2.16.0` instead of the default `latest`. |
+| `AUTH_USERNAME`, `AUTH_PASSWORD` | Seed the first account. The username defaults to `admin`. |
+| `TZ` | Set a time zone such as `Europe/Paris` instead of UTC. |
+| `AUDIO_ANALYSIS_URL`, `AUDIO_ANALYSIS_TOKEN` | Connect the optional companion through the environment. You can also use **Settings → Audio analysis**. |
+| `AUDIO_SPEECH_MODEL`, `AUDIO_SPEECH_REVISION` | Match a [different speech model](model-setup.md#change-the-speech-model) on the companion. |
+| `AUDIO_ANALYSIS_REVISION` | Change the voice cache version when replacing the voice model. Defaults to `community-1`. |
+
+The standalone README example only passes the password. To use any
+additional variable, copy its matching line from the repository template.
+For a shared Docker network, enable the network entries in the template
+and use its actual external name. The app can then receive webhooks at
+`http://subtitle-translator:5760` with the full private path from Settings.
 
 ### Permissions and data directory
 
+- On Docker Desktop a Windows media mount can look like `"D:/Shows:/tv"`.
+  On Linux create the data directory with `mkdir -p data`. If your account
+  uses another UID, grant UID 1000 access to that directory and the media
+  folders using your host's permissions or ACLs. Check with
+  `docker compose exec subtitle-translator sh -c 'test -w /data && test -w /tv && echo writable'`.
+  Replace /tv with your actual container path and repeat for movies.
 - Container runs as `node` (UID/GID 1000). `./data` must be writable by UID 1000.
 - Media mount paths inside the container should match Sonarr/Radarr paths, or configure
   path mappings under **Settings → Connections**.
@@ -112,7 +140,7 @@ The repository's root `docker-compose.yml` uses the GHCR image and also supports
 
 `deploy.sh` builds from source on a remote Docker host, syncs the build context via SSH,
 and restarts the stack. It requires `ssh` and `tar` locally and Docker Compose on the host.
-The following are **examples** for the optional SSH script. Set every value
+The following are **examples** for the optional SSH script. Set every DEPLOY_ value
 for your own host in a private `.env` before use. The script retains legacy
 fallbacks for omitted values. Review the dry run before connecting.
 For ordinary Compose installs use `AUTH_USERNAME` and `AUTH_PASSWORD`
@@ -172,7 +200,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 ## Upgrades and rollback
 
-- Compose: change the image tag (e.g. `2.14.1` → `2.15.2`), then
+- Compose: change the image tag (e.g. `2.15.3` → `2.16.0`), then
   `docker compose pull && docker compose up -d`.
 - Source: `git pull` then `docker compose up -d --build` or `bash deploy.sh`.
 - Roll back by pinning the previous image tag/checkout; `settings.json`/`state.json`

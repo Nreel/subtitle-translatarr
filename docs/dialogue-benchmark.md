@@ -2108,3 +2108,83 @@ counts in the private research directory.
    the generated profile and earlier translations. Compare flags and
    edits separately. The earlier context was a single string. The
    wider version uses two arrays, so the wire format also changes.
+
+## Choosing examples and screening speech
+
+For studies 43–44 use Gemma 4 26B A4B QAT UD Q4_K_XL at 8K with
+seed 43, temperature 1, top P 0.95, top K 64 and eight lines per batch.
+Run serially. Prepare a generated profile from the first 12 minutes and
+freeze one Qwen3-ASR transcript per episode. Select a continuous block
+of six to eight lines in the first five minutes with at least four complete
+cues and gaps up to three seconds. Favor references to people, negations
+and comparisons before viewing any translation. Keep the media private.
+
+1. For [study 43](../research/prompts.md#choosing-examples-by-dialogue),
+   call `run` in `bench/thinking-audio.js` for each setting from
+   `conditions(episodeIndex)`. Rotate `exampleMode` through `none`,
+   `matched` and `unrelated`, starting at (episode index + setting index)
+   modulo three. Rank the 12 categories in `bench/relevant-examples.js`
+   by matching lines, breaking ties by bank order. For each of the top
+   two use a distinct nonmatching pair closest in combined character
+   length as a control. Count prompt tokens before retries separately.
+2. Predetermine six facts per passage. Hide settings and group identical
+   translations by cue for grading. Flag additions separately. Repeat
+   with `sample(lang)` for FR and RU using plain translation, both
+   effort levels and all three example modes. Check the relations in
+   `contrasts`. Never send the answer key.
+3. For [study 44](../research/thinking-and-audio.md#screening-speech-before-translation)
+   reuse the no-example drafts. With each effort level call `screen`
+   in `bench/speech-evidence.js` on whole cues and frozen speech using
+   the same client settings, temperature zero and 2,048 output tokens.
+   Pass the selected transcript to the audio condition at the same
+   effort. Use profile alone if the selection is empty. Reject malformed
+   selections. Inspect which hints survived as well as the final text.
+4. Compare profile alone, full speech and screened speech with
+   `control(0, 'FR')` and `control(1, 'RU')`. Check each first line
+   against the following line. If evidence is neutral, measure whether
+   the translation follows the subtitle. Report paraphrases separately.
+5. For the follow-up, use `control(0, 'RU', true)` and
+   `control(1, 'FR', true)`. Reverse the order of exchanges and swap
+   subtitle and speech only on the two resolvable claims in each group.
+   Keep the evidence lines unchanged. This also switches target language,
+   so the repeat checks robustness without isolating the cause of a change.
+   Count each direction separately and inspect the translated evidence
+   for new contradictions.
+
+## Comparing evidence without source labels
+
+For [study 45](../research/thinking-and-audio.md#independent-clues-and-direct-comparison)
+use the study 43 model settings. Use the eight original exchanges in
+`bench/speech-evidence.js` and the separate eight in
+`bench/independent-clues.js`. Each row contains the subtitle, the
+alternative speech, the following line and a verdict for scoring only.
+
+1. For each set and effort, call `infer` with just the eight following
+   lines. Use temperature zero and a 3,072 token output limit for all
+   decisions. Check the response contains a string for each row.
+2. Call `decide` twice, swapping A and B. Compare using inferred facts
+   with using the original following lines directly. Neither choice has
+   a source label. Use `consensus` after mapping positions back to sources.
+   Count unknown and inconsistent decisions as misses on supported facts.
+   Check that neutral and equivalent cases get no preference.
+3. For the new exchanges call `passage(0, 'FR')` and `passage(1, 'RU')`.
+   Use all six settings in `bench/thinking-audio.js`. The profile states
+   that pairs are separate conversations. Speech here is simulated.
+   For each evidence method, pass its eight decisions as the third
+   argument to `passage` and run the audio condition at the same effort.
+   Keep the common follow-up and only include the disputed hint when
+   both orders support speech. Reuse identical requests. Grade the
+   translated claim separately from the choice that preceded it.
+4. For the embedded follow-up, pair every cue except the last with
+   the next embedded cue. Use direct comparison in both orders. Join
+   wrapped lines with a space for the decision only. Exclude speech
+   on the final cue because there is no following evidence. If no
+   speech survives, reuse the corresponding study 43 profile draft.
+   Count retained hints as well as facts to detect apparent improvements
+   caused by dropping audio.
+5. To check whether Gemma used the selected correction, call
+   `resolved(index, lang, votes)` with direct decisions. Run profile
+   translation at matching effort on a temporary copy with the winning
+   English wording in place of each accepted claim. This extra control
+   applies only to the invented English examples. It never changes
+   media or source files.

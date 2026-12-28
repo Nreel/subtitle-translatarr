@@ -58,6 +58,16 @@ function validAddressEdit(issue, candidate) {
     (singular ? pairedInflection(after[i], word) : pairedInflection(word, after[i])));
 }
 
+// Only propose the dative after a known governing verb. "О тебе" instead
+// requires "о вас". A second conflicting pronoun rules out this single edit.
+function proposedAddressEdit(issue) {
+  if (issue.expectedForm !== 'вы' || issue.conflict !== 'тебе') return null;
+  // A second clause may need verb agreement even without a pronoun.
+  if (/[,;:—]|[.!?…]\s+\S|(?:ешь|ёшь|ишь)(?:ся)?(?!\p{L})/iu.test(issue.draft)) return null;
+  const candidate = issue.draft.replace(/(?<!\p{L})(помогу )тебе(?!\p{L})/iu, '$1вам');
+  return candidate !== issue.draft && validAddressEdit(issue, candidate) ? candidate : null;
+}
+
 // Advisory only. Two different cues must agree, and even a single conflicting
 // form or obvious group address cancels the suggestion.
 function recentAddress(cues) {
@@ -74,4 +84,4 @@ function recentAddress(cues) {
   return null;
 }
 
-module.exports = { groupOrQuote, addressIssue, validAddressEdit, recentAddress };
+module.exports = { groupOrQuote, addressIssue, validAddressEdit, proposedAddressEdit, recentAddress };

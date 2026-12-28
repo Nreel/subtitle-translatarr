@@ -25,9 +25,18 @@ if you haven't connected a model yet.
 | Translation → Advanced sampling → Temperature | 1 |
 | Top P / Top K | 0.95 / 64 |
 
+For a new Gemma 4 connection, leave **Advanced sampling** blank and
+save to apply the translation values above. For an existing connection
+use **Apply model preset** in the Translation tab. Set **Context budget**
+to the server limit. [8K handled the short tests](../research/context-size.md).
+Start with audio off. Enable it only after comparing a few scenes,
+since [recognized speech can disagree with the subtitles](../research/thinking-and-audio.md#independent-clues-and-direct-comparison).
+
 Leave **Context / glossary** unchanged while comparing translations.
 It controls a separate task. These trials didn't establish the best
 temperature for generating character profiles.
+
+[Which Gemma settings should I change?](model-setup.md#which-gemma-settings-should-i-change)
 
 ## Find a test result
 

@@ -1,6 +1,418 @@
 # Audio translation implementation and handoff
 
-## Current checkpoint — first installation guides
+## 2.16.0 release checks
+
+The Gemma translation preset now applies on first save to new connections with blank advanced sampling. Existing choices stay intact. The release includes the guarded glossary, speaker and agreement improvements. Experimental automatic source selection remains confined to benchmarks. See [workflows](workflows.md) and the [research overview](../research/README.md).
+
+On Ubuntu, the deployed image passed the full 797-test Node suite in
+an isolated container. The same suite passed locally along with 29
+companion tests and a ZIP integrity check. A fresh Compose installation
+using the candidate image, isolated port and empty writable mounts
+passed login and settings persistence checks. The main installation
+retained its Compose file, saved settings and library.
+
+A temporary embedded English passage with Japanese speech exercised
+No context, Every prompt and Conversation. All 24 translations with
+thinking off or low retained the eight timestamps and nonempty text.
+These included subtitle-only and speech inputs in all modes, plus text
+speaker mapping, voice mapping and voice with speech where context
+was enabled. Conversation used two batches. The voice service aligned
+seven cues, while the cast mapping retained no voice labels in this
+passage. Twelve further runs with Provider default exercised the same
+modes and the anonymous voice fallback, which kept seven voice hints.
+All 36 runs retained the timestamps and produced no pipeline warnings.
+The tests checked processing and structure only. No library files or
+model settings were changed.
+
+## Research handoff before 2.16.0
+
+The active task is improving translation for ordinary users across unfamiliar
+libraries. Use live local Gemma experiments, original paired controls and
+fresh embedded tracks. Avoid title-specific fixes. External subtitles may
+be previous app outputs. Never use them as sources or references for these
+trials. Check the queue, model, retained job history and ffprobe stream
+metadata before testing. Keep runs sequential and outputs private.
+
+The pre-release research baseline was `b79e2db`.
+Prioritize translation fidelity and natural dialogue over speed or brevity.
+Start with the [research overview](../research/README.md). Results now
+live in research/ by topic. Keep summary tables, limitations and direct
+links to [procedures](dialogue-benchmark.md) with every new result.
+At the research checkpoint all 795 tests passed. Studies 28–45 were benchmark experiments.
+
+[Study 45](../research/thinking-and-audio.md#independent-clues-and-direct-comparison)
+found 9/10 supported choices using direct comparison with low thinking.
+Giving one chosen reading preserved 5/6 fresh control claims at both efforts.
+Low thinking kept no speech on two embedded passages. Next test preserving
+equivalent speech while resolving only concrete conflicts on new passages.
+
+[Study 44](../research/thinking-and-audio.md#screening-speech-before-translation)
+kept 12/12 embedded facts at both efforts but rejected all four supported
+speech corrections at each effort.
+[Study 43](../research/prompts.md#choosing-examples-by-dialogue) found
+no gain from keyword examples across six settings on two new passages.
+
+[Study 42](../research/review.md#specificity-and-timing) corrected
+11/16 planted errors but no saved drafts with thinking off. The wider
+editor window did not improve results. See the [comparison of other
+projects](../research/other-projects.md) for source links.
+
+[Study 41](../research/review.md#factual-review-on-embedded-dialogue)
+tested two new embedded passages in all six settings. All 13 cues had
+speech. The eight selected facts survived all six conditions. On the
+profile plus speech low drafts, direct meaning comparison caught 8/8
+deliberate changes. Independent low questions caught 4/8 alone and
+5/8 with neighboring English. All missed an added specificity issue.
+Temporary clips removed. Keep questions and direct comparison experimental.
+
+[Study 40](../research/review.md#independent-factual-questions)
+compared separate factual answers. Low-generated questions with low
+grouped answers flagged 16/16 fresh planted errors and 0/16 correct
+paraphrases. Only eight English facts. The isolated real cue was
+skipped. See study 41 for the embedded comparison.
+
+[Study 39](../research/review.md#quantities-and-selective-review)
+found 13/16 planted errors with direct review. Both payment reversals
+survived. Adding explanations with thinking off or low missed the same
+errors and sometimes produced wrong numbers despite a correct note.
+Keep corrections experimental.
+
+[Study 38](../research/thinking-and-audio.md#low-thinking-on-the-first-batch)
+used openingOnly on four fresh embedded passages. All six conditions
+kept 8/8 related meanings. Low opening effort had no clear advantage.
+Withholding a malformed mixed-script glossary term removed the defect
+in four profile outputs. It occurred independently without a glossary.
+Clips removed, transcripts saved privately. Keep the mixed-script
+finding exploratory.
+
+[Study 37](../research/history.md#when-a-glossary-offers-two-translations)
+compared slash alternatives, omission and review. Low thinking got 24/24
+noun senses on both mentions in invented cases. With thinking off and
+no glossary, translated history repeated six errors. Earlier English
+alone recovered five later mentions while leaving the first errors in
+place. Only one real profile had slash alternatives. Keep automatic
+replacement experimental.
+
+[Study 36](../research/review.md#english-sentences-left-in-a-translation)
+found one known paraphrase among 1,687 saved lines. Thinking off repaired
+the French cue. The intent check still approved a protected title. Keep
+these checks in the benchmark.
+
+[Study 35](../research/thinking-and-audio.md#comparing-speech-priority-on-real-audio)
+tested reconcileSpeech on four repeat and four fresh passages. No
+consistent real gain. Keep defaults unchanged. The glossary follow-up
+exposed a paraphrased English sentence in a French cue after retry.
+Study 36 compared targeted repairs against intentional English controls.
+Test glossary alternatives separately, protecting meaningful slashes.
+The repeatedQuote benchmark flags one new natural duplicate. Avoid
+deleting a repeated line when another phrase may also have gone missing.
+
+[Study 34](../research/thinking-and-audio.md#when-speech-and-subtitles-disagree)
+held profile and history fixed for real speech comparisons. The first
+versus only error did not recur. On balanced original controls,
+bench/speech-conflicts.js reconcile with low thinking scored 27/32
+against 16/32 for current low. Separate decisions scored 26/32 with
+fallback. Study 35 tested real recognized speech in English and
+Japanese with profile and opening fixed as in the
+[method](dialogue-benchmark.md#isolate-speech-disagreements).
+Check ownership, changed facts and omissions before considering defaults.
+
+[Study 33](../research/thinking-and-audio.md#listener-instructions-on-embedded-dialogue)
+completed 32 matched drafts on embedded tracks with four input and
+thinking combinations. The reminder changed 37/64 paired cues without
+a clear gain. Retain exact opening replies in memory for comparisons.
+Even a fixed seed produced different histories. Keep the reminder out
+of defaults. Study 34 followed up with matched profile-only controls.
+
+[Study 32](../research/history.md#how-far-back-can-gemma-use-a-clue)
+finished 68 Gemma calls on original controls. Four earlier rows selected
+by hand plus eight recent rows preserved the tested distinctions. A
+listener reminder helped on one scene and tied on another. Study 33
+followed up on unfamiliar episodes. The [procedure](dialogue-benchmark.md#test-whether-gemma-follows-older-evidence)
+includes the exact prompt. Automatic selection still needs testing.
+
+[Study 31](../research/thinking-and-audio.md#longer-conversations-with-history)
+finished all six conditions on 37 fresh cues and the [4K comparison](../research/context-size.md#3-longer-conversations-at-4k).
+Context alone passed 16/16 selected meanings with both thinking settings.
+Check errors outside the scorecard. The benchmark planner kept all speech
+but discarded ten history rows in one request. Study 32 tested older
+evidence in short requests. For larger trials measure actual prompt plus output and requested
+limits separately. Keep production defaults unchanged.
+
+User wants ordinary translation plus low thinking, generated context with
+audio, and context with audio and low thinking. Keep both context-only
+controls. [Study 29](../research/thinking-and-audio.md) used real English
+and Japanese audio and six matched conditions. All 24 low requests had
+reasoning. Repeat with new dialogue, varied speaker/listener relationships
+and names. Use bench/thinking-audio.js and bench/continuity.js. Keep
+unmatched ASR names and cue boundaries as challenges. No overall winner.
+
+[Study 30](../research/context-size.md) verified windows through 128K.
+On identical short inputs all five actual capacities agreed. The 4K app
+budget with 12 history lines split wrapped cues and lost eight of 24
+speech hints. Six history lines recovered them. Study 31 repeated this
+finding on fresh dialogue with the benchmark-only planner as a third arm.
+
+[Study 28](../research/rendering.md#selective-retries-for-damaged-dialogue)
+recovered 214 of 216 planted extra lines exactly but did not find a fresh
+natural copy. Retain bench/rendered-controls.js and rendered-dialogue.js.
+Private data/gemma-trial files include cases28, retry28, later28, spill28,
+prep29, more29, profile29, asr29, speechmore29, trial29, larger29, budget30,
+native30, actual30, score30, suite30 and checkdocs30. The temporary model
+servers exited and PolyStrata was restored. Never publish private extracts.
+
+Private data/gemma-trial files include run27, case27, fresh27, freshcase27,
+edit27, quotes27, qjoin27, qheld27, heldq27, reviewq27, freshq27, reflow27,
+freshquoted27 and recheck27.log. Retain heldq27 case 8 both French repeats
+for raw retry evidence, case 3 for duplication, case 0 for drift,
+freshcase27-14 for an extra speaker reply and freshquoted27 case 5 for
+name spelling. Use held26-8 for closing quotes and fixed26-33 for duration.
+Preserve study 25 track 2 positions 33–35 and track 3 positions 11–16.
+
+## Current checkpoint - full episodes and sentence fragments
+
+Based on edf4d29 with earlier work preserved. [Results](../research/history.md#does-conversation-help-over-a-whole-episode)
+and [reproduction](dialogue-benchmark.md#compare-complete-subtitle-tracks).
+No runtime changes in this round, deployment, settings edits, commit,
+push or library writes. Private extracts and results stay outside Git.
+All 637 Node tests passed with localhost available, none skipped.
+
+883 new live Gemma requests. Verified idle queue, model, retained job
+history and embedded English ASS streams. Compared two fresh S01E02
+tracks under four conditions, 655 calls, no audio, cards or glossary.
+All eight temporary SRTs retained cue counts and timestamps. Verified
+identical batch boundaries within each pair. Reviewed 24 systematically
+selected openings and eight singletons. For two recurring names, history
+reduced spelling switches from 14 to 7 across packed batches and from
+16 to 6 across scene-split batches. Only one run per mode. Incorrect
+choices can persist. See results for cost and errors.
+
+108 original fragment trials, 108 capitalization trials and 12 embedded
+replays. A lowercase second line prevented false commands in the synthetic
+controls but left a tense error in the embedded example. No production
+prompt or text normalization change. Next compare a generated glossary
+with history on fresh episodes. Measure wrong terms persisting as well
+as switches. For fragments, test preserving the subject and tense across
+breaks with held-out examples, including actual commands, proper names,
+speaker changes and new scenes. Keep source text and timings intact.
+
+## Previous checkpoint - short replies across batch boundaries
+
+Working tree based on edf4d29. Preserved earlier edits. Added
+[reply benchmark](dialogue-benchmark.md#test-short-answers-across-requests),
+tests and [results](../research/history.md#does-translated-history-help-short-answers).
+No runtime, saved settings, deployment, media or library changes in this
+round. No commit or push. Full Node suite passed all 633 tests, none
+skipped. Keep the local inputs, model replies and logs outside Git.
+
+552 additional local Gemma requests. Verified the idle queue and model.
+Checked retained history and embedded English streams with ffprobe for
+four fresh titles. No sidecars. Generated history improved agreement
+across fixed boundaries from 11 to 24 of 24 in Russian and from 17 to
+24 of 24 in French. Four distinct pairs per language. This scores form,
+not meaning. The embedded comparison showed no clear overall win and
+one broken follow-up question with history. Keep defaults unchanged.
+
+Next compare full tracks with the actual scene reset and batching policy,
+including one-line batches. Separate the effect of history from changing
+boundaries. Hold source, speaker hints and glossary fixed. Count errors
+introduced as well as corrected, request counts, retries and total time.
+Use fresh embedded tracks and keep generated output in temporary storage.
+
+## Previous checkpoint - live prompt comparison and speaker safeguards
+
+Working tree on edf4d29, with the earlier edits and private trials preserved.
+Use embedded streams for library experiments. Sidecars can be app output.
+Checked queue, retained history and ffprobe streams before testing. No
+deployment, library edits, model setting changes or saved prompt changes.
+
+[Gemma results](../research/prompts.md#how-should-gemma-read-wrapped-dialogue)
+cover 408 live English to Russian requests on the local 26B model. Counts
+are 48 plain, 36 numbered controls, 144 embedded layout tests and 108 + 72
+grammar comparisons. The second grammar set used fresh batches from two
+of the same four titles. Compare first drafts only. No corrections, cast
+cards, automatic identification or audio. Use the new plain, wraps and
+grammar modes in [the benchmark](dialogue-benchmark.md#compare-free-dialogue-line-breaks-and-grammar).
+Do not promote the joined layout. It can silently shift subtitles when
+the prompt describes the same cue with different breaks. No reliable
+net gain from either grammar reminder. Next test whether more context
+helps short replies with an omitted subject or object, using paired
+opposite readings and new embedded material. Include latency and count
+new mistakes on neighboring lines.
+
+Separate code changes match unique full speaker labels across spacing,
+hyphens and apostrophe variants. Exact labels win. No first-name expansion,
+new cast members or changes to saved relationships. Conflicting direct
+calls block voice propagation before and after identification and on
+fallback. These checks are covered by synthetic tests, not scored by the
+live prompt comparison. A missing namesake outside the known cast can
+still cause mistakes. Full Node suite passed 629 tests, none skipped,
+with localhost available for mock servers. No commit or push.
+
+## Previous checkpoint - translation stability across libraries
+
+The user wants general improvements across unfamiliar libraries. Prioritize
+reproducible failure modes across titles, languages and backends. Leave
+the audio countdown and spelling experiments below separate. No changes to
+speaker matching, cast membership, identification prompts or model settings
+in this milestone.
+
+Working tree based on edf4d29 with the earlier uncommitted work below
+preserved. [Terminology retries](translation-pipeline.md#9-glossary-validation-and-retry)
+previously gave the model episode line numbers for a request numbered
+from one, then replaced every translation in the batch. The retry now
+attaches each draft and its missing terms to the affected line. Keep
+only changes that reduce its missing terms without losing another term
+in the timed cue. Address and gender edits also check adjacent display
+lines for lost terms. A malformed or oversized isolated glossary retry
+can retain the draft with a warning. Outages and cancellation still
+interrupt translation.
+
+All 626 Node tests passed, none skipped. Mocked checks covered German,
+Japanese and Russian terms at one, two and four lines per batch, protected
+terms, wrapped cues, split requests, conversation history, malformed output,
+overflow, cancellation and backend failure. A separate six-line English to
+French mock through buildClient and runTranslation accepted one requested
+repair and discarded two unrelated rewrites. Live preview events matched
+the reopened temporary SRT. The local model endpoint timed out during the
+availability check. No live model evaluation, deployment or library changes.
+Tests establish which edits can be applied. They cannot establish fluency
+or preservation of meaning on the edited line.
+
+Next, measure stability on held-out titles. Compare drafts and final lines
+with and without corrections across repeated runs, using the same inputs
+and speaker evidence. Count introduced errors as well as fixes. Include
+unlabelled sources, missing cast members and conflicting assignments.
+Score wrong speakers and listeners separately from unknowns. Check the
+meaning of changed lines independently of the automatic term check.
+
+## Previous checkpoint - audio countdown investigated, fix pending
+
+The local checkout is still based on `edf4d29`. Preserve the uncommitted
+translation changes, tests, docs and both untracked scripts
+(`bench/prompts.js` and `bench/corrections.js`). The last full suite passed
+622 tests after the tentative-identity safeguard. No commit, push, release
+or deployment since that work. No changes to installed settings or library
+subtitles. Keep private benchmark inputs and outputs out of Git.
+
+### Why a 60-second audio check showed 23 minutes
+
+* Read-only server check confirmed a saved audio interval of 60 seconds,
+  queue backend interval of 60 seconds, subtitle fallback enabled and an
+  empty queue. A separate health probe from the subtitle container reached
+  the GPU service. That probe did not refresh the running app's status.
+  The screenshot showed an earlier eight-second timeout. Its network cause
+  and exact consecutive failure count are unknown.
+* `App.createAudioMonitor` in `src/core/app.js` uses the shared monitor in
+  `src/core/availability.js`. After consecutive failures a 60-second base
+  becomes 2, 4, 8, 16 and then 32 minutes plus up to 10% jitter. A success
+  resets the counter. `src/web/js/main.js` displays the remaining time to
+  `audioHealth.nextCheckAt`. The long countdown fits that schedule.
+* Background status and queued audio work have different timers.
+  `src/core/worker.js` uses `queue.backendCheckSeconds` for eligible retries
+  in wait mode. With subtitle fallback, a failed audio step can continue
+  without audio. The status countdown does not block the queue.
+
+### Suggested next work, not implemented
+
+1. Give audio its own fixed polling policy and consider a 60-second
+   default for new installations. The current default is 300 seconds.
+   Preserve saved intervals and zero to disable. Keep metadata and Arr
+   behavior unchanged unless requested separately.
+2. Check `check`, `refreshNextChecks`, `schedule` and `runCycle` together.
+   The due time and polling timer currently draw jitter independently.
+   An early timer can skip a check and wait another full interval.
+   Test actual probe times as well as the displayed countdown, including
+   repeated failures, recovery, manual tests, settings changes and restart.
+   Keep the timeout, single-flight protection and manual cooldown.
+3. Cover defaults and fallbacks in `src/core/config.js`, update the Audio
+   analysis help and settings search, then verify the header and status bar
+   in a browser. Test both queue policies separately from background checks.
+4. Resume the character identification experiments below. Prioritize
+   explicit label variants and unknown speakers before changing prompts.
+   Recheck service availability and the queue before further live tests.
+
+## Previous checkpoint — complete episodes with automatic identification
+
+Local working tree based on edf4d29. See [episode results](../research/prompts.md#what-happened-on-complete-episodes).
+Used the live local 26B model and Community-1. Verified queue idle before
+each episode, checked available job history and embedded stream origins.
+Used the saved season profiles and other-season candidates without edits.
+Reused the Apothecary voice timeline and computed four more without cache
+writes. Transcription and source-language confirmation were off. Ran
+episodeCast, mapSpeakers, speakerHints and runTranslation on the full
+tracks with temporary ASS outputs, outside the queue. No deployment.
+
+All 1,768 units across 1,506 translated cues (262 wrapped) survived with
+original dialogue timestamps. Mapping plus translation took 94, 78, 97,
+108 and 67 seconds respectively in table order, excluding audio preparation.
+Erased had a mapping gap at 385–393. Only two automated edits occurred.
+Neither proves a net benefit of the proposed prompt on full episodes.
+
+In Fate/Zero the same anonymous voice was mapped to opposite characters
+on lines 143 and 148. Both versions of the correction prompt endorsed
+the incorrect listener on 148. The new guard skips a gender retry based
+on a provisional identity. Replayed all five frozen maps, post-glossary
+drafts and available retry answers through the updated pipeline. Only
+148 changed, preserving its correct draft and reporting a warning.
+The guard doesn't fix wrong mappings to saved characters or initial drafts.
+Re:Zero 444 needs a group-versus-individual review. All 622 Node tests
+passed with the safeguard, including the tentative-listener regression.
+
+Next test explicit subtitle labels against unique normalized aliases
+with collision and missing-cast controls. The 332 potential matches are
+an offline count, not validated automatic assignments. Keep first-name
+matching distinct from punctuation normalization. Test rejecting ungrounded
+identities when the speaker introduces an unknown name, especially Erased.
+Do not infer listener identity from voice alone. Preserve manual context.
+
+## Previous checkpoint — targeted correction replay
+
+Local changes based on edf4d29. [Results and limitations](../research/prompts.md#what-helped-when-gemma-got-a-line-wrong)
+and [private trial instructions](dialogue-benchmark.md#test-corrections-on-saved-drafts).
+Baseline queue idle. Used the local 26B model, private first drafts and
+synthetic controls. All 622 Node tests passed, including the final address
+guard. Both benchmark scripts passed syntax checks. No deployment, profile
+changes or library writes.
+
+* The old listener matcher missed two of 21 drafts. Added a linked clause
+  variant and a tightly matched missing-comma participle. Also handle the
+  comma before a causal conjunction so both verbs change together, plus
+  two more listener actions. Keep the subject, object and ambiguity checks.
+* With the expanded detector, replayed 28 fixed drafts twice each through
+  runTranslation with real single-line retries, a minimal cast, directed
+  rules, rebuilt SRT cues and temporary sidecars. Held the initial draft
+  fixed, alternating the order of old and new retry prompts. The old
+  instructions accepted 13/28 and explicit proposals 28/28 on the focal
+  errors. No other line changed. These are just two distinct error sites.
+  One retained a semantic reversal. Do not score these as perfect translations.
+* Keep existing validation. The address suggestion is restricted to a
+  single dative construction. Other cases can need different cases or
+  verb changes. A fresh conditional example required an irregular verb
+  change the validator rejected. Avoid broad pronoun substitution.
+* Rejected general review and extra nearby dialogue for now. No change to
+  the initial prompt. Next verify actual speaker maps, wrapped cues,
+  wrong-listener controls and unrelated new titles before expanding proposals.
+  Test whether the proposed wording biases confirmation of incorrect hints.
+
+## Previous checkpoint — translation prompt comparisons
+
+At edf4d29, ran [six-title prompt tests](../research/prompts.md#does-a-professional-translator-prompt-help)
+on the local 26B profile with an idle queue. 147 first drafts plus 54 listener
+controls, all schema responses with complete numbered outputs. See
+[the runner](dialogue-benchmark.md#compare-translation-prompts-on-private-scenes).
+Kept inputs and individual results out of Git. No settings, service,
+subtitle or production prompt changes. No deployment.
+
+Keep the default. A role prefix merits a larger blinded comparison, but
+examples, more rules and translating the base prompt did not solve the
+duel. Use fixed identities to separate missing listeners from batch
+interference. Next inspect missed listener-action patterns and test
+constrained edits end to end with wrapped lines and ambiguous subjects.
+Do not treat detector hits as successful corrections. Compare against
+the existing targeted retry before adding new calls.
+
+## Previous checkpoint — first installation guides
 
 The v2.15.2 release at d9f8be8 passed both workflows. Verified the
 multi-architecture image, standalone ZIP and five stable release labels.
@@ -1254,7 +1666,7 @@ and remind the user to compact before continuing. Inspect Git status and the lat
 diff first. Preserve unrelated work and verify the actual state after any
 interruption. Follow AGENTS.md for tests, browser checks and deployment.
 
-For live evaluation use The Apothecary Diaries S03E12 around 12:06–12:58.
+For the older audio-specific regression only, use The Apothecary Diaries S03E12 around 12:06–12:58.
 Check natural phrasing, the meaning of the courtship exchange against Japanese,
 Jinshi's masculine agreement, informal address from Jinshi to Basen and formal address in reverse.
 The downloaded reference translation is a comparison, not ground truth.

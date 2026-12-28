@@ -150,6 +150,52 @@ test('a reply missing keys is halved until every line lands', async () => {
   await mock.close();
 });
 
+test('glossary edits stay with the right lines after splitting and do not enter history', async t => {
+  const mock = await startMockOpenAICompatible({ behavior: 'drops' });
+  t.after(() => mock.close());
+  const c = client(mock.url, { contextMode: 'window', historyLines: 8, temperature: 0.8 });
+  const texts = Array.from({ length: 8 }, (_, i) => 'line ' + (i + 1));
+  const glossaryDraft = texts.map(line => 'draft ' + line);
+  const hints = texts.map((_, i) => [1, 6].includes(i) ? { termCorrection: {
+    draft: glossaryDraft[i], terms: [{ source: 'line', expected: 'Zeile', preserve: false }],
+  } } : {});
+  const history = [{ source: 'Start', target: 'Anfang' }];
+  const result = await c.translate({ texts, targetLang: 'DE', hints, glossaryDraft, history });
+  const requests = mock.requests.map(req => JSON.parse(req.lastUser));
+  assert.deepEqual(requests.filter(r => r.lines.length === 2).map(r => r.lines.map(l => l.text)),
+    [texts.slice(0, 2), texts.slice(6)]);
+  assert.equal(result.texts[3], glossaryDraft[3]);
+  for (const [i, { lines, history: prior }] of requests.entries()) {
+    assert.equal(mock.requests[i].body.temperature, 0);
+    assert.deepEqual(prior, [{ source: 'Start', translation: 'Anfang' }]);
+    assert.ok(lines.some(l => l.termCorrection));
+    lines.forEach((line, j) => {
+      assert.equal(line.n, j + 1);
+      assert.deepEqual(line.termCorrection, hints[texts.indexOf(line.text)].termCorrection);
+    });
+  }
+  const messages = c.buildMessages({ lines: texts, languageName: 'German', format: 'text', hints });
+  assert.match(messages[0].content, /termCorrection/);
+  assert.match(messages[0].content, /draft line 7/);
+  assert.doesNotMatch(messages[0].content, /Speaker hints/);
+});
+
+test('only a glossary retry can fall back to a draft on unusable output or context overflow', async t => {
+  const mock = await startMockOpenAICompatible({ behavior: 'empty' });
+  t.after(() => mock.close());
+  const c = client(mock.url);
+  const req = { texts: ['Wait for Delta.'], targetLang: 'DE', glossaryDraft: ['Warte auf sie.'],
+    hints: [{ termCorrection: { draft: 'Warte auf sie.', terms: [{ source: 'Delta', expected: 'Delta', preserve: true }] } }] };
+  assert.deepEqual((await c.translate(req)).texts, req.glossaryDraft);
+  assert.equal(mock.requests.length, 2);
+  c.askBatch = async () => { throw new OpenAICompatibleError('overflow', { contextOverflow: true }); };
+  assert.deepEqual((await c.translate(req)).texts, req.glossaryDraft);
+  await assert.rejects(c.translate({ ...req, glossaryDraft: undefined }), /overflow/);
+  c.askBatch = async () => { throw new OpenAICompatibleError('offline', { retryable: true }); };
+  await assert.rejects(c.translate(req), /offline/);
+  await assert.rejects(c.translate({ ...req, signal: AbortSignal.abort() }), /cancelled/);
+});
+
 test('a merged batch whose rows shifted is refused, not written onto the wrong cues', async () => {
   // Every key came back, so the reply looks complete; the tell is one row
   // repeating an earlier translation for a different source line.

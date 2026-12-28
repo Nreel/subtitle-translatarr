@@ -2,6 +2,22 @@
 
 Versions follow semver.
 
+## 2.16.0
+
+- New Gemma 4 connections get the tested translation preset when advanced sampling
+  is blank. Existing settings and separate context generation settings stay intact.
+- Glossary retries keep unrelated lines and accept a change only when terminology
+  improves without losing another protected term in the same batch and cue.
+- More reliable speaker matching handles spacing and punctuation in unique names
+  and rejects contradictory voice assignments. Russian agreement checks keep
+  the draft for tentative identities and report the uncertainty in History.
+- The repository Compose template now requires AUTH_PASSWORD in .env. Your existing
+  saved login stays unchanged. Keep your current Compose file if it already works.
+- A shorter setup guide covers local Gemma, queued imports while your PC is offline,
+  and a minimal Compose install. See the workflow guide for optional audio and automation.
+- Includes the translation research through study 45. Experimental speech selection,
+  automatic source replacement and general second-pass rewriting remain disabled.
+
 ## 2.15.3
 
 - Scroll the Queue page to load older activity. Desktop column headings stay

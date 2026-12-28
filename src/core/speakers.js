@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { groupOrQuote } = require('./russian-address');
-const { nameIndex, bracketName, vocatives, key: nameKey } = require('./episode-cast');
+const { nameIndex, labelKey, bracketName, vocatives, key: nameKey } = require('./episode-cast');
 
 function speakerKey(trackId, units, characters, events = []) {
   return createHash('sha256').update(JSON.stringify([trackId, units, characters, events.map(({ start, end }) => [start, end])])).digest('hex');
@@ -10,7 +10,7 @@ function speakerKey(trackId, units, characters, events = []) {
 
 // Recover only explicit vocatives with a saved directional rule. A mention
 // elsewhere in the text, a voice match or rank alone cannot identify a listener.
-function directListeners(units, mapped, names, cast, rules) {
+function directListeners(units, mapped, names, cast, rules, matchLabel) {
   const listeners = new Map();
   if (!rules.length) return listeners;
   for (let first = 0, end; first < units.length; first = end) {
@@ -19,7 +19,7 @@ function directListeners(units, mapped, names, cast, rules) {
     if (Number.isInteger(unit.eventIndex)) {
       while (end < units.length && units[end].eventIndex === unit.eventIndex) end++;
     }
-    const speaker = names.get(nameKey(unit.speaker));
+    const speaker = matchLabel(unit.speaker);
     if (!speaker || !unit.text?.includes(',')) continue;
     const parts = units.slice(first, end);
     const text = parts.map(p => p.text).join(' ').trim();
@@ -42,6 +42,13 @@ function directListeners(units, mapped, names, cast, rules) {
 
 function speakerHints(units, characters, mapped = {}, addressRules = [], readBrackets = true) {
   const names = nameIndex(characters);
+  const variants = nameIndex(characters, labelKey);
+  const matchLabel = label => {
+    const exact = names.get(nameKey(label));
+    if (exact !== undefined) return exact; // Includes ambiguous exact labels.
+    const id = variants.get(labelKey(label));
+    return id && !characters[Number(id.slice(1)) - 1].provisional ? id : null;
+  };
   const cast = {};
   characters.forEach((person, index) => {
     const id = 'C' + (index + 1);
@@ -49,12 +56,12 @@ function speakerHints(units, characters, mapped = {}, addressRules = [], readBra
     cast[id] = { source, target, gender, relations, speech, role };
     if (person.aliases?.length) cast[id].aliases = person.aliases;
   });
-  const explicit = directListeners(units, mapped, names, cast, addressRules);
+  const explicit = directListeners(units, mapped, names, cast, addressRules, matchLabel);
   const hints = units.map((unit, index) => {
     const bracket = readBrackets ? bracketName(unit.text) : null;
-    const plausible = bracket && (names.has(nameKey(bracket)) || /^\p{Lu}\p{Ll}{2,24}$/u.test(bracket));
+    const plausible = bracket && (variants.has(labelKey(bracket)) || /^\p{Lu}\p{Ll}{2,24}$/u.test(bracket));
     const label = unit.speaker?.trim() || (plausible ? bracket : '');
-    const match = names.get(nameKey(label));
+    const match = matchLabel(label);
     const guess = mapped[index];
     const hint = {};
     if (guess?.voice) hint.voice = guess.voice;
@@ -93,42 +100,49 @@ function speakerHints(units, characters, mapped = {}, addressRules = [], readBra
 
 // Count distinct timed cues, never wrapped lines. Conflicting names veto propagation.
 // A voice can support a speaker assignment, never the identity of the listener.
-function voiceMatches(units, hints, voices, mapped = {}, provisional = new Set()) {
+function voiceMatches(units, hints, voices, mapped = {}, provisional = new Set(), calls = []) {
   const evidence = new Map();
   const disputed = new Set();
   units.forEach(({ eventIndex }, i) => {
     const voice = voices[eventIndex];
+    if (!voice) return;
     if (hints[i].label) disputed.add(voice);
-    const id = hints[i].speaker || mapped[i]?.speaker;
-    if (!voice || !id) return;
-    if (!evidence.has(voice)) evidence.set(voice, { ids: new Set(), cues: new Set(), labels: new Set() });
+    if (!evidence.has(voice)) evidence.set(voice, {
+      ids: new Set(), cues: new Set(), labels: new Set(), listeners: new Set(),
+    });
     const group = evidence.get(voice);
+    if (calls[i]) group.listeners.add(calls[i]);
+    if (mapped[i]?.to) group.listeners.add(mapped[i].to);
+    const id = hints[i].speaker || mapped[i]?.speaker;
+    if (!id) return;
     group.ids.add(id);
     group.cues.add(eventIndex);
     if (hints[i].speaker) group.labels.add(eventIndex);
   });
+  // Reject the cluster before sending voice anchors to the model and again
+  // after mapping. Otherwise a rejected reversed call can return via audio.
+  for (const [voice, group] of evidence) {
+    if (group.ids.size > 1) disputed.add(voice);
+    const [id] = group.ids;
+    if (id && !provisional.has(id) && group.listeners.has(id)) disputed.add(voice);
+  }
   const result = {};
   units.forEach(({ eventIndex }, i) => {
     const voice = voices[eventIndex];
     if (!voice || disputed.has(voice)) return;
     const group = evidence.get(voice);
-    if (group?.ids.size > 1) return;
     result[i] = { voice };
-    if (group && (group.labels.size >= 2 || group.cues.size >= 3)) {
+    if (group.labels.size >= 2 || group.cues.size >= 3) {
       const [speaker] = group.ids;
-      if (!provisional.has(speaker) && speaker !== mapped[i]?.to) result[i].speaker = speaker;
+      if (!provisional.has(speaker)) result[i].speaker = speaker;
     }
   });
   return result;
 }
 
-// A model can only select a known character. Keep evidence local to each exchange.
-async function mapSpeakers({ client, units, characters, signal, progress, voices = {},
-  events = [], focusListeners = false, onRetry = () => {}, onGap = () => {} }) {
+function speakerEvidence(units, characters, voices) {
   const { cast, hints } = speakerHints(units, characters);
-  const names = nameIndex(characters);
   const provisional = new Set(characters.flatMap((p, i) => p.provisional ? ['C' + (i + 1)] : []));
-  const anchors = voiceMatches(units, hints, voices, {}, provisional);
   // A unique given name is weak evidence for an ID proposed by the model,
   // never an automatic label. Shared tokens do not count.
   const mentions = nameIndex(characters.map(person => ({
@@ -136,6 +150,21 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
     aliases: [...(person.aliases || []), person.source.split(' ')[0], person.provisional && person.role],
   })));
   const cues = units.map(unit => vocatives(unit.text).map(name => mentions.get(nameKey(name))).filter(Boolean));
+  const calls = cues.map((ids, i) => ids.length === 1 && !groupOrQuote(units[i].text) ? ids[0] : null);
+  const matches = mapped => voiceMatches(units, hints, voices, mapped, provisional, calls);
+  return { cast, hints, provisional, cues, calls, matches };
+}
+
+function fallbackVoices(units, characters, voices) {
+  return speakerEvidence(units, characters, voices).matches();
+}
+
+// A model can only select a known character. Keep evidence local to each exchange.
+async function mapSpeakers({ client, units, characters, signal, progress, voices = {},
+  events = [], focusListeners = false, onRetry = () => {}, onGap = () => {} }) {
+  const { cast, hints, provisional, cues, calls, matches } = speakerEvidence(units, characters, voices);
+  const names = nameIndex(characters);
+  const anchors = matches();
   const mapped = {};
   const report = end => progress(end, units.length, Object.values(mapped).filter(row => row.speaker || row.to).length);
   const size = 24;
@@ -170,8 +199,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
     const keyed = !focusListeners && Object.keys(local).length === 2 &&
       scenes.some(s => s.ids.size === 2) && lines.every(l => !l.speaker && !l.voice && !l.label);
     if (keyed) lines.forEach(line => {
-      const ids = cues[line.n - 1];
-      if (ids.length === 1 && !groupOrQuote(line.text)) line.to = ids[0];
+      if (calls[line.n - 1]) line.to = calls[line.n - 1];
     });
     let rows;
     try {
@@ -219,7 +247,7 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
       if (hints[index].label) delete result.speaker;
       // The same vocative can appear in the overlap of a keyed window
       // and an ordinary window. Reject reversed calls in either format.
-      const addressed = cues[index].length === 1 && !groupOrQuote(units[index].text) ? cues[index][0] : null;
+      const addressed = calls[index];
       if (addressed && (result.speaker === addressed || (result.to && result.to !== addressed))) continue;
       if (groupOrQuote(units[index].text)) delete result.to;
       if (result.to === (hints[index].speaker || result.speaker)) delete result.to;
@@ -268,10 +296,10 @@ async function mapSpeakers({ client, units, characters, signal, progress, voices
       }
     }
   }
-  for (const [index, match] of Object.entries(voiceMatches(units, hints, voices, mapped, provisional))) {
+  for (const [index, match] of Object.entries(matches(mapped))) {
     mapped[index] = { ...match, ...mapped[index] };
   }
   return mapped;
 }
 
-module.exports = { speakerKey, speakerHints, mapSpeakers, voiceMatches };
+module.exports = { speakerKey, speakerHints, mapSpeakers, voiceMatches, fallbackVoices };

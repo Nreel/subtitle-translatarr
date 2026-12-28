@@ -231,8 +231,15 @@ Each tab provides:
 Model presets are defined once in `src/core/model-presets.js` and exposed to the browser
 through the settings snapshot (`modelPresets`). Currently:
 
-- **Gemma 4** (`/gemma[-_ ]?4|gemma4/i`): temperature `1.0`, top_p `0.95`, top_k `64`
+- **Gemma 4** (`/gemma[-_ ]?4(?![0-9])/i`): temperature `1.0`, top_p `0.95`, top_k `64`
   (Google's recommended sampling; keep thinking off).
+
+On the first save of a new Gemma 4 connection, leaving **Translation →
+Advanced sampling** blank applies these three values automatically.
+A custom sampling value (including zero), seed, penalty or Extra JSON
+skips the automatic preset. Saved backends, subsequent resets and
+context generation are unaffected. Select the exact model ID before
+saving so the app can recognize it.
 
 Global `context` settings remain as a fallback when a backend has no `contextSettings`
 object; per-backend values take precedence for context jobs.

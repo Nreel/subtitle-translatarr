@@ -83,7 +83,7 @@ function ambiguousTurn(event, mapping) {
 
 const actions = [
   ...pairs.filter(([word]) => /л(?:ся)?$/u.test(word) && !['был', 'стал'].includes(word)),
-  ['помог', 'помогла'], ['спас', 'спасла'],
+  ['помог', 'помогла'], ['спас', 'спасла'], ['вернулся', 'вернулась'], ['опоздал', 'опоздала'],
   ...['победил', 'проиграл', 'выиграл', 'лишил', 'потерял', 'получил',
     'вернул', 'ответил', 'обещал', 'закончил', 'начал', 'выбрал', 'оставил']
     .map(word => [word, word + 'а']),
@@ -119,9 +119,13 @@ function listenerActionIssue(draft, source, event, hint) {
   // "You ... by doing ..." can become two finite verbs. Never assume a
   // following causal clause has the same subject without that source link.
   const tail = rest.slice(match[0].length);
-  const linked = /^( (?:только |лишь )?потому, что (?:ты )?)([а-яё]+)(?!\p{L})/u.exec(tail);
+  const linked = /^((?: (?:только |лишь )?(?:потому|тем), что |, (?:только |лишь )?потому что )(?:ты )?)([а-яё]+)(?!\p{L})/u.exec(tail);
+  // Some drafts omit the comma before the participle. Require a matching
+  // English action and object instead of allowing an arbitrary trailing noun.
+  const participle = command && /\bby depriving me of\b/iu.test(source)
+    && /^ (?:только |лишь |только лишь )?лишив меня /u.test(tail);
   // Without an explicit pronoun a following noun may be the real subject.
-  if (!linked && !start.endsWith('ты ') && !/^(?:$|[.!?…,])/u.test(tail)) return null;
+  if (!linked && !participle && !start.endsWith('ты ') && !/^(?:$|[.!?…,])/u.test(tail)) return null;
   if (linked) {
     const second = action(linked[2]);
     if (!second || !/\bby [a-z]+ing\b/iu.test(source) || /\b(?:he|she|they|we|because)\b/iu.test(source)) return null;

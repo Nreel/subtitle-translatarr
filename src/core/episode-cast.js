@@ -13,20 +13,28 @@ function providerCast(characters = []) {
   }));
 }
 
-function nameIndex(characters) {
+function nameIndex(characters, normalize = key) {
   const names = new Map();
   characters.forEach(({ source, target, aliases = [] }, index) => {
     const id = 'C' + (index + 1);
     for (const name of list([source, target, ...aliases])) {
-      const k = key(name);
+      const k = normalize(name);
       names.set(k, names.has(k) && names.get(k) !== id ? null : id);
     }
   });
   return names;
 }
 
+// Only explicit labels get this fallback. Keep every name component,
+// accent and boundary. Never use it to merge cast cards or guess a listener.
+function labelKey(value) {
+  return key(value)?.replace(/[’ʼ]/gu, "'")
+    .replace(/(?<=[\p{L}\p{M}])\s*[-‐‑–]\s*(?=\p{L})/gu, ' ')
+    .replace(/\s+/gu, ' ');
+}
+
 function bracketName(text) {
-  return /^\s*(?:[-–—]\s*)?\[([\p{L}][\p{L}\p{M} .’'-]{0,59})\]\s+(?=\p{L})/u.exec(text)?.[1];
+  return /^\s*(?:[-–—]\s*)?\[([\p{L}][\p{L}\p{M} .’ʼ'‐‑–-]{0,59})\]\s+(?=\p{L})/u.exec(text)?.[1];
 }
 
 function vocatives(text) {
@@ -103,4 +111,4 @@ function episodeCast(units, profile, record, others = []) {
   return cast;
 }
 
-module.exports = { providerCast, episodeCast, nameIndex, bracketName, vocatives, key };
+module.exports = { providerCast, episodeCast, nameIndex, labelKey, bracketName, vocatives, key };

@@ -893,7 +893,7 @@ test('unresolved terminology retries once, warns, and reports warnings in done a
 
   assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
   assert.equal(requests.length, 2, 'one glossary correction retry is attempted');
-  assert.match(requests[1].context, /Terminology check/);
+  assert.equal(requests[1].hints[0].termCorrection.draft, 'Girl arrives');
   assert.equal(result.warnings.length, 1);
   const [warning] = result.warnings;
   assert.equal(warning.id, ctx.track.id);
@@ -1183,7 +1183,7 @@ Yume calls Alpha
           tokens: 1,
         };
       }
-      if (/Terminology check/.test(request.context || '')) {
+      if (request.hints[0].termCorrection) {
         return { texts: ['Yūme ruft Mädchen'], billed: null, tokens: 1 };
       }
       return { texts: ['Mädchen ruft Mädchen'], billed: null, tokens: 1 };
@@ -1209,9 +1209,14 @@ Yume calls Alpha
 
   assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
   assert.equal(requests.length, 3, 'only the second batch is retried');
-  assert.match(requests[2].context, /Terminology check/);
-  assert.match(requests[2].context, /line 3: 'Yume' -> 'Yūme'/);
-  assert.match(requests[2].context, /line 3: 'Alpha' -> 'Альфа'/);
+  assert.equal(requests[2].context, requests[1].context);
+  assert.deepEqual(requests[2].hints[0].termCorrection, {
+    draft: 'Mädchen ruft Mädchen',
+    terms: [
+      { source: 'Yume', expected: 'Yūme', preserve: false },
+      { source: 'Alpha', expected: 'Альфа', preserve: false },
+    ],
+  });
   assert.equal(result.warnings.length, 1);
   const [warning] = result.warnings;
   assert.equal(warning.phase, 'terms');
@@ -1222,6 +1227,61 @@ Yume calls Alpha
   assert.ok(events.some((event) => event.type === 'track:warning' && event.message === warning.message));
 });
 
+
+test('term retries keep clean lines, reject regressions and share only accepted wording with later batches', async t => {
+  const lines = ['First sentence.', 'Find the key.', 'Bring the key to HQ.', 'Last sentence.', 'Another sentence.'];
+  const ctx = makeSyntheticTrack(lines.map((line, i) =>
+    (i + 1) + '\n00:00:0' + i + ',000 --> 00:00:0' + (i + 1) + ',000\n' + line + '\n').join('\n'));
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  for (const [targetLang, term] of [['DE', 'Schlüssel'], ['JA', '鍵'], ['RU', 'ключ']]) {
+    for (const batchLines of [1, 2, 4]) {
+      const draft = ['Original one.', 'Missing.', 'Missing HQ.', 'Original four.', 'End.'];
+      const improved = 'Found ' + term + '.';
+      const retry = ['Rewrite one.', improved, 'Lost ' + term + '.', 'Rewrite four.'];
+      const expected = [draft[0], improved, ...draft.slice(2)];
+      const requests = [], events = [];
+      const client = { engine: 'llm', sequential: true, contextMode: 'window', async translate(req) {
+        requests.push(req);
+        const answers = req.glossaryDraft ? retry : draft;
+        return { texts: req.texts.map(text => answers[lines.indexOf(text)]) };
+      } };
+      const result = await runTranslation({
+        jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang, client, tools, scan: ctx.scan,
+        batchLines, historyLines: 8, outputMode: 'sidecar', format: 'srt', emit: e => events.push(e),
+        contextProfile: { glossary: [{ source: 'key', target: term, caseSensitive: true }], noTranslate: ['HQ'] },
+      });
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.warnings.length, 1);
+      assert.match(result.warnings[0].message, /line 3: 'key'/);
+      assert.doesNotMatch(result.warnings[0].message, /HQ/);
+      assert.deepEqual(events.filter(e => e.type === 'lines:done').flatMap(e => e.results.map(r => r.target)), expected);
+      const last = requests.at(-1);
+      assert.deepEqual(last.history.map(h => h.target), expected.slice(0, lines.indexOf(last.texts[0])));
+      assert.ok(last.history.every(h => !h.hint?.termCorrection));
+      const output = subtitle.parse(fs.readFileSync(result.results[0].target, 'utf8'), 'srt');
+      assert.deepEqual(subtitle.toUnits(output).map(u => u.text), expected);
+    }
+  }
+});
+
+test('a glossary edit cannot erase a neighboring term rendered across a display break', async t => {
+  const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'The door\nhas a lock.'));
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  const { subtitle: sub } = await ctx.scan.loadTrack(ctx.track);
+  sub.events[0].speaker = 'A';
+  const client = { engine: 'llm', contextMode: 'system', async translate(req) {
+    return { texts: req.glossaryDraft ? ['Die Tür', 'hat ein Schloss.'] : ['Hier', 'ist die Tür.'] };
+  } };
+  const result = await runTranslation({
+    jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'DE', client, tools, scan: ctx.scan,
+    batchLines: 8, outputMode: 'sidecar', format: 'srt',
+    contextProfile: { glossary: [{ source: 'door', target: 'Tür' }, { source: 'lock', target: 'Schloss' }] },
+  });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0].message, /line 2: 'lock'/);
+  assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes('Hier\nist die Tür.'));
+});
 
 test('Russian gender correction retries only the affected line before preview and serialization', async () => {
   for (const mode of ['correct', 'wrong', 'invalid', 'none', 'other-language']) {
@@ -1270,7 +1330,7 @@ test('a listener retry isolates the changed turn and accepts only the verified i
   const draft = 'Не думай, что победила только потому, что помогла мне в Delta.';
   const fixed = 'Не думай, что победил только потому, что помог мне в Delta.';
   for (const mode of ['ok', 'partial', 'paraphrase', 'register', 'group', 'quote', 'thought',
-    'missing', 'formal', 'none', 'foreign', 'protected']) {
+    'missing', 'formal', 'none', 'foreign', 'protected', 'tentative']) {
     const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'You lost.') +
       '\n2\n00:00:02,100 --> 00:00:04,000\n' + source + '\n');
     t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
@@ -1284,8 +1344,10 @@ test('a listener retry isolates the changed turn and accepts only the verified i
       glossary: mode === 'protected' ? [{ source: 'won', target: 'победила', caseSensitive: true }] : [],
     });
     const loaded = await ctx.scan.loadTrack(ctx.track);
+    const characters = profile.characters.map((person, i) =>
+      mode === 'tentative' && i === 1 ? { ...person, provisional: true } : person);
     const speakerMap = {
-      key: speakerKey(ctx.track.id, subtitle.toUnits(loaded.subtitle), profile.characters, events),
+      characters, key: speakerKey(ctx.track.id, subtitle.toUnits(loaded.subtitle), characters, events),
       rows: { 0: { speaker: 'C2', to: 'C1' }, 1: { speaker: 'C1', to: mode === 'missing' ? null : 'C2',
         addressException: mode === 'group' ? 'group' : undefined } },
     };
@@ -1318,13 +1380,54 @@ test('a listener retry isolates the changed turn and accepts only the verified i
       assert.equal(req.cast.C2.gender, 'male');
       assert.match(req.context, /Delta/);
       assert.match(req.context, /Verify the subject/);
+      assert.ok(req.context.endsWith(JSON.stringify(fixed)));
       assert.doesNotMatch(requests[0].context, /Verify the subject/);
       assert.equal(progress.find(e => e.stage === 'agreement').from, 2);
     }
-    assert.equal(result.warnings.length, retry && mode !== 'ok' ? 1 : 0, mode);
+    assert.equal(result.warnings.length, (retry && mode !== 'ok') || mode === 'tentative' ? 1 : 0, mode);
+    if (mode === 'tentative') {
+      assert.match(result.warnings[0].message, /listener is a tentative match/);
+      assert.ok(progress.some(e => e.type === 'agreement:fallback'));
+    }
     const final = mode === 'ok' ? fixed : draft;
     assert.equal(progress.find(e => e.type === 'lines:done').results[1].target, final);
     assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(final));
+  }
+});
+
+test('address retries suggest only an unambiguous dative and still reject a rewrite', async t => {
+  const { speakerKey } = require('../src/core/speakers');
+  const { normalizeContextProfile } = require('../src/core/context');
+  const profile = normalizeContextProfile({
+    characters: [{ source: 'Jo' }, { source: 'Alex' }],
+    addressRules: [{ speaker: 'Jo', listener: 'Alex', form: 'вы' }],
+  });
+  for (const [source, draft, answer, propose, accept] of [
+    ["I'll help you tomorrow.", 'Завтра я помогу тебе.', 'Завтра я помогу вам.', true, true],
+    ["I'll help you tomorrow.", 'Завтра я помогу тебе.', 'Я вам помогу.', true, false],
+    ["I'm thinking of you.", 'Я думаю о тебе.', 'Я думаю о вас.', false, true],
+    ["I'll help you if you ask.", 'Я помогу тебе, если ты попросишь.', 'Я помогу вам.', false, false],
+    ["I'll help you if you want.", 'Я помогу тебе, если хочешь.', 'Я помогу вам.', false, false],
+  ]) {
+    const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', source));
+    t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+    const { subtitle: sub } = await ctx.scan.loadTrack(ctx.track);
+    const speakerMap = { key: speakerKey(ctx.track.id, subtitle.toUnits(sub), profile.characters, sub.events),
+      rows: { 0: { speaker: 'C1', to: 'C2' } } };
+    const requests = [];
+    const client = { engine: 'llm', sequential: true, contextMode: 'system', async translate(req) {
+      requests.push(req);
+      return { texts: [requests.length === 1 ? draft : answer] };
+    } };
+    const result = await runTranslation({ jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'RU',
+      speakerMap, contextProfile: profile, batchLines: 8, outputMode: 'sidecar', format: 'srt',
+      scan: ctx.scan, client, tools });
+    assert.deepEqual(result.errors, []);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].context.includes('Proposed correction:'), propose);
+    if (propose) assert.ok(requests[1].context.endsWith(JSON.stringify('Завтра я помогу вам.')));
+    assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(accept ? answer : draft));
+    assert.equal(result.warnings.length, accept ? 0 : 1);
   }
 });
 
@@ -1378,6 +1481,25 @@ test('Russian address rules survive batch boundaries, reject rewrites and respec
     assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(expected));
     assert.equal(result.warnings.length, mode === 'rewrite' ? 1 : 0);
   }
+});
+
+test('a tentative speaker cannot trigger an automatic past tense change even with a matching label', async t => {
+  const { speakerKey } = require('../src/core/speakers');
+  const ctx = makeSyntheticTrack(ONE_LINE_SRT.replace('Yume arrives', 'I heard the stories.'));
+  t.after(() => fs.rmSync(ctx.dir, { recursive: true, force: true }));
+  const { subtitle: sub } = await ctx.scan.loadTrack(ctx.track);
+  sub.events[0].speaker = 'Kai';
+  const characters = [{ source: 'Kai', gender: 'male', provisional: true }];
+  const draft = 'Я слышала рассказы.';
+  const result = await runTranslation({
+    jobs: [{ track: ctx.track, sourceLang: 'EN' }], targetLang: 'RU',
+    speakerMap: { characters, rows: {}, key: speakerKey(ctx.track.id, subtitle.toUnits(sub), characters, sub.events) },
+    contextProfile: { characters }, outputMode: 'sidecar', format: 'srt', scan: ctx.scan, tools,
+    client: { sequential: true, contextMode: 'system', translate: async () => ({ texts: [draft] }) },
+  });
+  assert.deepEqual(result.errors, []);
+  assert.match(result.warnings[0].message, /speaker is a tentative match/);
+  assert.ok(fs.readFileSync(result.results[0].target, 'utf8').includes(draft));
 });
 
 test('labelled English first-person past actions correct only the Russian verb before history', async t => {
