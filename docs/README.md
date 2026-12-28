@@ -31,7 +31,8 @@ the result before enabling the next feature.
 | Run the companion dashboard or integrate its API | [Inference Server](inference-server.md) |
 | Package, install or roll back the companion separately | [Standalone ZIP](inference-server.md#standalone-package) · [Installation guide](../inference-server/README.md) |
 | Try speech recognition with Qwen | [Queue setup, API and cache](inference-server.md#speech-recognition) |
-| See which settings worked for English → Russian dialogue | [Gemma results by episode](translation-results.md) |
+| Choose settings from the translation tests | [Research summaries](../research/README.md) · [Tested Gemma settings](translation-results.md) |
+| Compare context size, low thinking and speech | [Context windows up to 128K](../research/context-size.md) · [Thinking and audio](../research/thinking-and-audio.md) |
 | Compare scene review and audio-only subtitles | [Local quality trial](scene-evaluation.md) |
 | Compare Gemma settings and listener accuracy | [Dialogue benchmark](dialogue-benchmark.md) |
 | Follow planned audio translation work | [Inference design](inference-service.md) · [Milestones and handoff](implementation-plan.md) |
