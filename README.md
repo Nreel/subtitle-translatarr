@@ -10,7 +10,17 @@ and improvements focused on this model. The app reads embedded text tracks
 or subtitle files and writes a timed ASS or SRT file beside each video.
 The video stays untouched.
 
-[Quick start](#quick-start) · [Screenshots](docs/screenshots/README.md) · [Workflows](docs/workflows.md) · [All guides](docs/README.md)
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Workflows](docs/workflows.md) · [All guides](docs/README.md)
+
+## Screenshots
+
+These examples use a fictional library. Select a screenshot to see it full size.
+
+| Titles | Queue and history |
+| --- | --- |
+| [![Library cards showing which titles need subtitles](docs/screenshots/titles.png)](docs/screenshots/titles.png) | [![Translation progress and searchable activity history](docs/screenshots/queue.png)](docs/screenshots/queue.png) |
+| **Language settings** | **Inference Server** |
+| [![Language priority, output format and subtitle track selection](docs/screenshots/settings.png)](docs/screenshots/settings.png) | [![Optional audio dashboard showing speaker analysis and GPU memory](docs/screenshots/inference.png)](docs/screenshots/inference.png) |
 
 ## What runs where
 
