@@ -1,0 +1,32 @@
+[
+  {
+    "line":"The pitch was perfect.",
+    "readings":["the playing field was ideal","the musical note was in tune"],
+    "contexts":["The groundskeeper had spent all morning cutting the grass.","The violinist checked the note against a tuning fork.","I still remember that afternoon."]
+  },
+  {
+    "line":"She booked the band.",
+    "readings":["arranged for musicians to perform","registered the musicians for a criminal offense"],
+    "contexts":["The wedding planner needed someone to play at the reception.","The officer took the musicians to the station and recorded the charges.","Someone asked what Maya did next."]
+  },
+  {
+    "line":"He's on the bench.",
+    "readings":["a substitute player waiting to play","serving as a judge"],
+    "contexts":["The coach hasn't put him in the game yet.","He was appointed to the district court last spring.","I finally found out where he is these days."]
+  },
+  {
+    "line":"It was a close shave.",
+    "readings":["a narrow escape from danger","a shave very close to the skin"],
+    "contexts":["The falling roof tile missed my head by an inch.","The barber left my cheeks completely smooth.","That's how I'd describe yesterday's experience."]
+  },
+  {
+    "line":"They cleared the table.",
+    "readings":["removed the dishes after a meal","pocketed all the remaining balls"],
+    "contexts":["The guests had finished dinner and the plates were dirty.","Only three balls were left on the pool table and the team sank them all.","What did they do before leaving?"]
+  },
+  {
+    "line":"The charge was dropped.",
+    "readings":["an accusation was withdrawn","a fee was removed"],
+    "contexts":["The prosecutor said the witness had recanted.","The hotel manager agreed to remove the extra fee from my bill.","I received a letter about it this morning."]
+  }
+]

@@ -1,6 +1,6 @@
 # Missing questions and requests
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 Check each request separately. A translation can still ask for a time while losing the question about when a store closes.
 
@@ -91,7 +91,7 @@ Next freeze the review prompts on unseen indirect, idiomatic and compound
 questions with several kinds of genuine omissions. Compare minimum edits
 against a fresh translation and check both lost detail and new damage.
 Also investigate quote corruption with repeatable controls.
-See the [procedure](../docs/dialogue-benchmark.md#review-question-intent).
+See the [procedure](../../docs/dialogue-benchmark.md#review-question-intent).
 
 ## Questions with more than one request
 
@@ -165,4 +165,4 @@ literal common phrase. Agreement about questions cannot certify a name.
 No automatic correction is recommended. These are small, single-reviewer
 comparisons with intentionally damaged controls. Fresh translations had
 neither the three-cue context nor the same temperature as the ordinary
-pipeline draft. See the [procedure](../docs/dialogue-benchmark.md#check-each-request-in-a-question).
+pipeline draft. See the [procedure](../../docs/dialogue-benchmark.md#check-each-request-in-a-question).

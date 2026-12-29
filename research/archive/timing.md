@@ -1,6 +1,6 @@
 # Dialogue at the wrong timestamp
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 Correct timestamps and line counts can still hide a missing sentence. Check what both the sending and receiving cues say.
 
@@ -84,7 +84,7 @@ Keep this experimental. Next test whether an independent check for missing
 meaning can distinguish displacement from omission before any repair.
 Use new windows with subtle shifts, valid cross-cue reordering, repeated
 dialogue and wrong translations in the middle of a sequence. Score new
-damage to intact cues separately. See the [procedure](../docs/dialogue-benchmark.md#check-subtitle-placement).
+damage to intact cues separately. See the [procedure](../../docs/dialogue-benchmark.md#check-subtitle-placement).
 
 ## Checking meaning after restoring boundaries
 
@@ -159,7 +159,7 @@ Next run the frozen rule on unmodified full embedded tracks. Inspect
 all proposed changes, sample unchanged windows and compare overlapping
 windows for conflicting edits. Check speaker boundaries, text on screen,
 line lengths and timing before considering app integration.
-See the [procedure](../docs/dialogue-benchmark.md#verify-reconstructed-boundaries).
+See the [procedure](../../docs/dialogue-benchmark.md#verify-reconstructed-boundaries).
 
 ## Full episode timing audit
 
@@ -228,4 +228,4 @@ cue-level grouping and explicit timestamp boundaries on fresh material.
 Score lost meaning, misplaced phrases, changes to neighboring lines,
 grammar and reading load together. Include repeated short utterances
 and several sentences within one timestamp.
-See the [procedure](../docs/dialogue-benchmark.md#audit-complete-embedded-tracks-for-timing-shifts).
+See the [procedure](../../docs/dialogue-benchmark.md#audit-complete-embedded-tracks-for-timing-shifts).

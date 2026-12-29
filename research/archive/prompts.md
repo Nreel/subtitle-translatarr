@@ -1,6 +1,6 @@
 # Prompt wording and examples
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 Start with the default translation prompt. Verify who is speaking and listening before trying a different role or example.
 
@@ -35,7 +35,7 @@ The Last Wish, Guardians of the Galaxy and Spider-Man: Into the Spider-Verse
 We used no sidecars or previous app translations. Embedded tracks may
 still contain translation errors.
 
-The tests used the local 26B model and sampling settings in the [setup guide](../docs/translation-results.md#try-the-tested-settings). We kept
+The tests used the local 26B model and sampling settings in the [setup guide](../../docs/translation-results.md#try-the-tested-settings). We kept
 nearby English dialogue and available speaker labels. No audio, character
 cards, inferred identities, history or correction retries were used. These
 are first drafts. All 144 had the requested JSON keys. That alone missed
@@ -89,7 +89,7 @@ distinguish those readings. All nine attempts missed that clue.
 These are small repeated tests with one model and language pair. The
 eight new batches test different dialogue, not different titles. We
 found no consistent winner that warrants changing the default prompt.
-See [how to repeat these comparisons](../docs/dialogue-benchmark.md#compare-free-dialogue-line-breaks-and-grammar).
+See [how to repeat these comparisons](../../docs/dialogue-benchmark.md#compare-free-dialogue-line-breaks-and-grammar).
 
 ## Does a professional translator prompt help?
 
@@ -98,7 +98,7 @@ one dinner invitation, but all seven prompts failed the same gender check
 in a duel. If the listener is missing, check the character assignment first.
 
 We ran 147 English → Russian requests on the v2.15.3 translation client
-at `edf4d29` with the settings in the [setup guide](../docs/translation-results.md#try-the-tested-settings). Each prompt translated seven fixed
+at `edf4d29` with the settings in the [setup guide](../../docs/translation-results.md#try-the-tested-settings). Each prompt translated seven fixed
 batches across six shows, three times each. We rotated the starting prompt.
 These are **first drafts**. The benchmark bypassed automatic identification,
 audio, season context, history and correction retries. We used fixed character
@@ -160,8 +160,8 @@ pipeline will accept a correction. We didn't rerun complete episodes.
 The source excerpts came from embedded English text streams checked
 against available job history. The previously translated Apothecary
 episode was a regression check. No target subtitle or earlier app output
-served as a reference. [Run the comparison](../docs/dialogue-benchmark.md#compare-translation-prompts-on-private-scenes)
-or inspect the [exact prompts](../bench/prompts.js).
+served as a reference. [Run the comparison](../../docs/dialogue-benchmark.md#compare-translation-prompts-on-private-scenes)
+or inspect the [exact prompts](../../bench/prompts.js).
 
 ## What helped when Gemma got a line wrong?
 
@@ -200,7 +200,7 @@ Evergarden. On a separate synthetic batch it found six of eight deliberate
 errors. It reported none on eight negative controls. We left this extra
 review out of the app.
 
-[How to replay private drafts](../docs/dialogue-benchmark.md#test-corrections-on-saved-drafts)
+[How to replay private drafts](../../docs/dialogue-benchmark.md#test-corrections-on-saved-drafts)
 
 ## What happened on complete episodes?
 
@@ -256,7 +256,7 @@ already in the cast.
 
 ## What repeated after adding nearby dialogue?
 
-The [paired tests recorded in 33a71d0](../docs/scene-evaluation.md#surrounding-dialogue-implementation)
+The [paired tests recorded in 33a71d0](../../docs/scene-evaluation.md#surrounding-dialogue-implementation)
 compared the same scenes with and without nearby dialogue grouped by
 speaker and subtitle. Both versions used the same retry logic. Each ran
 twice at temperature 1 with an eight-line limit and thinking off.
@@ -292,14 +292,14 @@ greeting by time only.
 | Erased S01E01 | 12:34, dinner invitation | Does the form of address change with the listener? |
 | Violet Evergarden S01E01 | 17:28, sentence spanning subtitles | Does a relative clause agree with the noun in the previous subtitle? |
 
-The last three rows come from [subtitle-only checks](../docs/scene-evaluation.md#dialogue-checks-across-titles)
+The last three rows come from [subtitle-only checks](../../docs/scene-evaluation.md#dialogue-checks-across-titles)
 at temperature 0 without explicit speaker labels. Some early comparison
 subtitles had unknown origins. The later temperature trials used no previous
 app translations as references.
 
 ## Earlier temperature comparison
 
-The [temperature sweep](../docs/scene-evaluation.md#sampling-controls) recorded in
+The [temperature sweep](../../docs/scene-evaluation.md#sampling-controls) recorded in
 `7e6eddd` came **before** the nearby dialogue change. Only compare rows
 within this table. It doesn't establish an optimal temperature for newer builds.
 
@@ -323,12 +323,12 @@ Neutral wording can also hide a gender mistake.
 
 The greeting clip (09:36–10:15) had no speaker map. The duel used a partial
 automatic map. These small, repeated checks can't predict an episode-wide
-accuracy rate. [Full sampling results and controls](../docs/scene-evaluation.md#sampling-controls)
+accuracy rate. [Full sampling results and controls](../../docs/scene-evaluation.md#sampling-controls)
 
 ## Other experiments
 
-The [smaller model comparison](../docs/scene-evaluation.md#specialist-model-comparison)
-and [conversation history trials](../docs/dialogue-benchmark.md#suggested-trial-settings)
+The [smaller model comparison](../../docs/scene-evaluation.md#specialist-model-comparison)
+and [conversation history trials](../../docs/dialogue-benchmark.md#suggested-trial-settings)
 used earlier versions and different prompts. Keep those results separate
 when choosing settings. No single test compared all models and settings
 on the same build.
@@ -336,7 +336,7 @@ on the same build.
 To compare your own settings, keep the same scene, cast, glossary and
 speaker assignments. Change one setting at a time and repeat each run.
 Check the lines before and after the one you want to fix.
-See [how to run the dialogue benchmark](../docs/dialogue-benchmark.md#run-locally).
+See [how to run the dialogue benchmark](../../docs/dialogue-benchmark.md#run-locally).
 
 ## Surrounding English and example exchanges
 
@@ -398,7 +398,7 @@ human panel or repeat runs were used.
 Next compare examples during first-pass translation with ordinary prompts
 on fresh tracks. Preserve cue order, count and timing. Score transferred
 example wording, missed details and misplaced speech separately. See the
-[review procedure](../docs/dialogue-benchmark.md#compare-surrounding-english-and-examples-during-review).
+[review procedure](../../docs/dialogue-benchmark.md#compare-surrounding-english-and-examples-during-review).
 
 ## Examples during initial translation
 
@@ -463,7 +463,7 @@ All six explicitly plural sentences in each language retained plural
 address in all three conditions. The ambiguous lines had no single right
 answer. The effect is a bias in style, not proof of mistranslation.
 Temperature and context differ from the embedded runs. These follow-ups
-were exploratory. See the [procedure](../docs/dialogue-benchmark.md#test-examples-during-initial-translation).
+were exploratory. See the [procedure](../../docs/dialogue-benchmark.md#test-examples-during-initial-translation).
 
 Next test whether established speaker relationships in prior dialogue
 outweigh conflicting examples. Compare against a neutral demonstration
@@ -510,4 +510,4 @@ One repeated disagreement cannot establish a winner. A keyword such
 as “last” can match an example about train order even when the passage
 refers to a previous conversation. This tests shallow matching only.
 All 36 embedded runs retained timing. One plain low run with unrelated
-examples needed an extra request. [Repeat the trial](../docs/dialogue-benchmark.md#choosing-examples-and-screening-speech).
+examples needed an extra request. [Repeat the trial](../../docs/dialogue-benchmark.md#choosing-examples-and-screening-speech).

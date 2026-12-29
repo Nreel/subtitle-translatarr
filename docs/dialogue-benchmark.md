@@ -1,5 +1,9 @@
 # Gemma dialogue benchmark
 
+For the latest paired comparisons, use the [study protocol](../research/PROTOCOL.md)
+and [results](../research/README.md). The recipes below document earlier
+experiments with different test material and settings.
+
 Use this local experiment to distinguish a bad speaker map from a translation
 that ignores a good map. It runs outside the queue. It never updates the
 library, deployment, prompts or saved settings.
@@ -96,7 +100,7 @@ that video. Sidecars may already be app translations.
 
 Repeat each scene with fixed inputs. Count lost meaning, invented details,
 agreement and timing errors separately. A correct number of keys can hide
-a missing sentence. [See the comparison results](../research/prompts.md#how-should-gemma-read-wrapped-dialogue).
+a missing sentence. [See the comparison results](../research/archive/prompts.md#how-should-gemma-read-wrapped-dialogue).
 
 ## Test short answers across requests
 
@@ -152,7 +156,7 @@ the app's `dialogue` string. It compares the current batch alone, one
 line on either side when different, the usual source context and a
 reminder about omitted words. Check `valid` before scoring. This mode
 bypasses retries. Keep the inputs and output private.
-[Read the results](../research/history.md#does-translated-history-help-short-answers).
+[Read the results](../research/archive/history.md#does-translated-history-help-short-answers).
 
 ## Compare complete subtitle tracks
 
@@ -250,7 +254,7 @@ This diagnostic assumes one line per cue unless you supply an `events`
 entry per line with the original cue's `lines`, style and raw text.
 It isolates one issue per line, prioritizing address. It does not run
 the pipeline's glossary checks, direct speaker fixes or file writer.
-See [the separate pipeline replay results](../research/prompts.md#what-helped-when-gemma-got-a-line-wrong).
+See [the separate pipeline replay results](../research/archive/prompts.md#what-helped-when-gemma-got-a-line-wrong).
 
 ## Run locally
 
@@ -628,7 +632,7 @@ space. Keep unknown labels absent. Freeze the automatic map before testing.
 Run from the repository root with Node 24 and an idle local OpenAI-compatible
 model. Keep extracted subtitles and replies private. Use only original
 embedded text streams. Check the queue before testing. Use one request at
-a time. See the [results and settings](../research/history.md#generated-glossary-and-translated-history).
+a time. See the [results and settings](../research/archive/history.md#generated-glossary-and-translated-history).
 
 For the glossary test, sample the full parsed track once with TrackLoader.sampleLines,
 call client.generateContext and keep the normalized glossary from
@@ -677,7 +681,7 @@ plus round is odd. A score of 3 or less flags an error.
 ## Reproduce within-cue comparisons
 
 Use the same private embedded input, model and queue checks described above.
-Read the [within-cue results](../research/readability.md#joining-within-a-cue-and-validating-glossary-entries)
+Read the [within-cue results](../research/archive/readability.md#joining-within-a-cue-and-validating-glossary-entries)
 for the trial settings. These are research helpers, outside the app.
 
 From the repository root, use a CommonJS script with the configured client
@@ -754,7 +758,7 @@ The audit checks batch boundaries, cue IDs, history exclusion and SRT timing.
 Compare long lines and reading speed with meaning in adjacent cues. For
 ASS, also serialize the translated units back into the original parsed
 source and compare each sampled event by assSource.lineIndex. See the
-[Conversation results](../research/readability.md#conversation-with-joined-cues-in-russian-and-french).
+[Conversation results](../research/archive/readability.md#conversation-with-joined-cues-in-russian-and-french).
 
 ## Test selective shortening
 
@@ -790,7 +794,7 @@ require accepted to be true. Apply wrap from bench/cue-study.js to two-line
 replacements. Keep unselected cues and count them in the totals. Reopen
 each simulated SRT and verify text and timings. Manually inspect both
 accepted and rejected edits together with their neighbors. See the
-[shortening results](../research/readability.md#selective-shortening-for-reading-speed).
+[shortening results](../research/archive/readability.md#selective-shortening-for-reading-speed).
 
 ## Compare reading targets during the first translation
 
@@ -824,7 +828,7 @@ Inspect rows privately, including neighbors for cues crossing the threshold
 in either direction. Check ordinary cues too. A smaller fast count can
 hide lost words or speaker labels. In stats, excess sums the characters
 above the targets. Long counts cues with a line over 42 characters.
-See the [first-pass results](../research/readability.md#soft-reading-targets-during-translation).
+See the [first-pass results](../research/archive/readability.md#soft-reading-targets-during-translation).
 
 ## Review meaning with prompt labels hidden
 
@@ -852,7 +856,7 @@ bench/possessives.js. Run study(client, false) and then study(client, true)
 on the same idle window-mode backend. The second argument controls sentence
 splitting. Each call includes ordinary and guided translations. Manually
 inspect ambiguous results and verify who acts on whom. See the
-[quality findings](../research/readability.md#quality-review-of-selective-reading-targets).
+[quality findings](../research/archive/readability.md#quality-review-of-selective-reading-targets).
 
 ## Review targeted repairs
 
@@ -894,7 +898,7 @@ To test planted errors, copy drafts with exactly one standalone его, её
 or ее. Switch the pronoun in memory, preserving case. Compare review and
 pronoun modes on that copy and check the unaltered draft too. Evaluate
 the entire cue, including names and idioms. Never write test edits back
-to the video library. Read the [results](../research/review.md#targeted-retries-for-ownership-and-misplaced-dialogue).
+to the video library. Read the [results](../research/archive/review.md#targeted-retries-for-ownership-and-misplaced-dialogue).
 
 ## Test batch recovery
 
@@ -936,7 +940,7 @@ For previously observed failures use regenerate(client, batch) to obtain
 a fresh translation without supplying the damaged text. Compare each
 result with its own English source and the adjacent cues. Keep all copies
 private. Do not write these proposed edits to the media directory.
-Read the [batch recovery findings](../research/review.md#recovering-misplaced-dialogue-across-a-batch).
+Read the [batch recovery findings](../research/archive/review.md#recovering-misplaced-dialogue-across-a-batch).
 
 ## Compare selective repair and isolated review
 
@@ -967,7 +971,7 @@ client sequentially. Keep source and results private.
    for moves. Review original alerts in context before calling them false
    positives. Keep null verdicts separate.
 
-[Read the results and limitations](../research/review.md#selective-repair-and-isolated-cue-review).
+[Read the results and limitations](../research/archive/review.md#selective-repair-and-isolated-cue-review).
 
 ## Compare surrounding English and examples during review
 
@@ -997,7 +1001,7 @@ applied to review neighbors. Keep model requests sequential.
   12 output tokens. The reviewer never sees expected labels, adjacent
   translations, speaker metadata or prior verdicts. No edits are applied.
 
-[Results and upstream references](../research/prompts.md#surrounding-english-and-example-exchanges).
+[Results and upstream references](../research/archive/prompts.md#surrounding-english-and-example-exchanges).
 
 ## Test examples during initial translation
 
@@ -1033,7 +1037,7 @@ speaker metadata as parsed. Pass a subtitle containing that slice to measure.
    address (Dad, Grandpa, Mom, Grandma). Score gender-neutral alternatives
    separately from incorrect gender.
 
-[Findings on examples and form of address](../research/prompts.md#examples-during-initial-translation).
+[Findings on examples and form of address](../research/archive/prompts.md#examples-during-initial-translation).
 
 ## Test history against examples and factual contradictions
 
@@ -1067,7 +1071,7 @@ log. Score the final translations.
   source and output cue, joining its lines with spaces. Repeat on changed
   neutral outputs, reusing verdicts for identical pairs.
 
-[Results and limitations](../research/history.md#history-register-and-factual-contradictions).
+[Results and limitations](../research/archive/history.md#history-register-and-factual-contradictions).
 
 ## Compare paraphrases with misplaced duplicates
 
@@ -1098,7 +1102,7 @@ fields to target and lines to source strings. Keep raw replies private.
    only the English verdict and recompute eligibility for each target.
    These are simulated errors. Never use these verdicts to alter a file.
 
-[Results and limitations](../research/history.md#valid-paraphrases-and-misplaced-duplicates).
+[Results and limitations](../research/archive/history.md#valid-paraphrases-and-misplaced-duplicates).
 
 ## Test address during single-line retries
 
@@ -1134,7 +1138,7 @@ simulated replies on a shared or production client.
    version. Expect UNKNOWN for mixed evidence. This tests the listed
    pronouns only. It does not establish that the listener stayed the same.
 
-[Results and scope](../research/history.md#address-during-single-line-retries).
+[Results and scope](../research/archive/history.md#address-during-single-line-retries).
 
 ## Match drafts without showing their timestamps
 
@@ -1171,7 +1175,7 @@ cross translation batch or scene boundaries.
    one detail removed while keeping the sentence grammatical. Compare
    detections at the changed position and alerts on untouched positions.
 
-[Results and limitations](../research/review.md#matching-drafts-without-showing-their-timestamps).
+[Results and limitations](../research/archive/review.md#matching-drafts-without-showing-their-timestamps).
 
 ## Check exact omission evidence and proposed repairs
 
@@ -1209,7 +1213,7 @@ cue at a time. Never write proposed edits back to the library.
    ties and malformed results separately. This is a model preference
    experiment. Human review remains necessary.
 
-[Results and limitations](../research/review.md#exact-omission-evidence-and-proposed-repairs).
+[Results and limitations](../research/archive/review.md#exact-omission-evidence-and-proposed-repairs).
 
 ## Review connected fragments
 
@@ -1246,7 +1250,7 @@ private. Do not apply these proposed edits to subtitle files.
    the earlier draft is always correct or that two prompts on the same
    model provide independent judgments.
 
-[Results and limitations](../research/review.md#reviewing-connected-fragments).
+[Results and limitations](../research/archive/review.md#reviewing-connected-fragments).
 
 ## Stress test grammar review
 
@@ -1272,7 +1276,7 @@ private. Do not apply these proposed edits to subtitle files.
    For the exploratory rule keep the original unless third and sourceOnly
    agree on a nonempty result. Review adjoining timestamps for moved text.
 
-[Results](../research/review.md#longer-sentences-and-unreliable-history).
+[Results](../research/archive/review.md#longer-sentences-and-unreliable-history).
 
 ## Check subtitle placement
 
@@ -1300,7 +1304,7 @@ the preceding study's third translated sample as a known failure.
    restore and restore with all drafts empty. Inspect actual omissions,
    displaced text and new meaning errors separately.
 
-[Results](../research/timing.md#detecting-misplaced-subtitle-text).
+[Results](../research/archive/timing.md#detecting-misplaced-subtitle-text).
 
 ## Verify reconstructed boundaries
 
@@ -1334,7 +1338,7 @@ the preceding study's third translated sample as a known failure.
    the fourth cue in its original position. Run step 3 over all four
    cues. Compare proposals with the original translations exactly.
 
-[Results](../research/timing.md#checking-meaning-after-restoring-boundaries).
+[Results](../research/archive/timing.md#checking-meaning-after-restoring-boundaries).
 
 ## Audit complete embedded tracks for timing shifts
 
@@ -1368,7 +1372,7 @@ the preceding study's third translated sample as a known failure.
    positions away from previously sampled starts. Record unrelated
    meaning errors separately. This sample cannot establish recall.
 
-[Results](../research/timing.md#full-episode-timing-audit).
+[Results](../research/archive/timing.md#full-episode-timing-audit).
 
 ## Compare explicit timestamp groups
 
@@ -1395,7 +1399,7 @@ the preceding study's third translated sample as a known failure.
    Check every newly fitting cue, and enumerate all word boundaries on
    remaining overflows to see whether two 42-character lines are possible.
 
-[Results](../research/readability.md#explicit-timestamps-versus-joining-before-translation).
+[Results](../research/archive/readability.md#explicit-timestamps-versus-joining-before-translation).
 
 ## Review question intent
 
@@ -1428,7 +1432,7 @@ the preceding study's third translated sample as a known failure.
    unnecessary changes and abstentions. Never treat the broad other
    category as evidence of full semantic agreement.
 
-[Results](../research/questions.md#preserving-the-question-and-the-final-thought).
+[Results](../research/archive/questions.md#preserving-the-question-and-the-final-thought).
 
 ## Check each request in a question
 
@@ -1459,7 +1463,7 @@ the preceding study's third translated sample as a known failure.
    neighboring dialogue visible. Repeated outputs from one question
    remain one source.
 
-[Results](../research/questions.md#questions-with-more-than-one-request).
+[Results](../research/archive/questions.md#questions-with-more-than-one-request).
 
 ## Compare quoted lines
 
@@ -1496,7 +1500,7 @@ the preceding study's third translated sample as a known failure.
    triple. Compare both arms on this same artificial source. Keep these
    counts separate from natural splits and count distinct tracks.
 
-[Results](../research/rendering.md#when-a-quotation-crosses-a-line-break).
+[Results](../research/archive/rendering.md#when-a-quotation-crosses-a-line-break).
 
 ## Test repairs after rendering
 
@@ -1531,7 +1535,7 @@ the preceding study's third translated sample as a known failure.
    on both adjacent rows at temperature zero. Compare the same methods on
    spillControls. Withhold intact drafts and alternate request order.
 
-[Results](../research/rendering.md#selective-retries-for-damaged-dialogue).
+[Results](../research/archive/rendering.md#selective-retries-for-damaged-dialogue).
 
 ## Compare thinking with context and speech
 
@@ -1571,7 +1575,7 @@ the preceding study's third translated sample as a known failure.
    and speech evidence. Count changed cues separately from quality.
    The study used one translation per condition for each passage.
 
-[Results](../research/thinking-and-audio.md).
+[Results](../research/archive/thinking-and-audio.md).
 
 ## Compare context size and actual history
 
@@ -1604,7 +1608,7 @@ the preceding study's third translated sample as a known failure.
    the generated profile and speech. Verify how many pairs reached the
    model. Count changes per cue and review meaning separately.
 
-[Results](../research/context-size.md).
+[Results](../research/archive/context-size.md).
 
 ## Longer conversations with recognized speech
 
@@ -1845,10 +1849,10 @@ into French and Russian only. Run from the repository root with
 
 ## Glossary alternatives and repeated meanings
 
-[Results and limitations](../research/history.md#when-a-glossary-offers-two-translations)
+[Results and limitations](../research/archive/history.md#when-a-glossary-offers-two-translations)
 
 Use [glossary-choices.js](../bench/glossary-choices.js) with the same local
-Gemma backend as the [thinking and audio study](../research/thinking-and-audio.md).
+Gemma backend as the [thinking and audio study](../research/archive/thinking-and-audio.md).
 Keep the queue idle and run one request at a time. Save only final answers
 and request counts locally. The invented cases need no media files.
 
@@ -1897,7 +1901,7 @@ and request counts locally. The invented cases need no media files.
 
 ## Low thinking on the first batch
 
-[Study 38 results](../research/thinking-and-audio.md#low-thinking-on-the-first-batch)
+[Study 38 results](../research/archive/thinking-and-audio.md#low-thinking-on-the-first-batch)
 
 1. Use fresh embedded English dialogue with a verified audio stream.
    Exclude forced tracks, commentary, previous translation jobs and
@@ -1928,7 +1932,7 @@ and request counts locally. The invented cases need no media files.
 
 ## Quantities and selective review
 
-[Study 39 results](../research/review.md#quantities-and-selective-review)
+[Study 39 results](../research/archive/review.md#quantities-and-selective-review)
 
 Use [quantities.js](../bench/quantities.js) with the local study 38 backend
 at requested seed 39. All new lines are invented. The only library
@@ -1970,7 +1974,7 @@ comparison reuses saved embedded dialogue from study 38.
 
 ## Independent factual questions
 
-[Study 40 results](../research/review.md#independent-factual-questions)
+[Study 40 results](../research/archive/review.md#independent-factual-questions)
 
 Use [factual-review.js](../bench/factual-review.js) with Gemma, temperature
 zero, requested seed 40 and an 8,192-token window. Keep requests sequential.
@@ -2024,7 +2028,7 @@ zero, requested seed 40 and an 8,192-token window. Keep requests sequential.
 
 ## Factual review on embedded dialogue
 
-[Study 41 results](../research/review.md#factual-review-on-embedded-dialogue)
+[Study 41 results](../research/archive/review.md#factual-review-on-embedded-dialogue)
 
 Use the [study 40 question writer and answer format](../bench/factual-review.js)
 with [dialogue-facts.js](../bench/dialogue-facts.js). The private subtitle
@@ -2066,7 +2070,7 @@ files and voice clips stay outside the repository.
 
 ## Specificity and timing
 
-[Study 42 results](../research/review.md#specificity-and-timing)
+[Study 42 results](../research/archive/review.md#specificity-and-timing)
 
 Use [detail-review.js](../bench/detail-review.js) with the local Gemma
 profile, 8K window, requested seed 42 and temperature zero. Run each
@@ -2100,7 +2104,7 @@ counts in the private research directory.
    Compare it with `evidence(client, row)` using thinking off. The
    previous line is either neutral, supportive or explicitly rules out
    a detail mentioned in it. Report the three conditions separately.
-6. For the [AI SubContext comparison](../research/other-projects.md),
+6. For the [AI SubContext comparison](../research/archive/other-projects.md),
    apply `windowed(row, events, index)` to the same saved cues. Use
    the original passage boundaries and up to five English cues before
    and after the current one. Run the general check and separate repair
@@ -2119,7 +2123,7 @@ of six to eight lines in the first five minutes with at least four complete
 cues and gaps up to three seconds. Favor references to people, negations
 and comparisons before viewing any translation. Keep the media private.
 
-1. For [study 43](../research/prompts.md#choosing-examples-by-dialogue),
+1. For [study 43](../research/archive/prompts.md#choosing-examples-by-dialogue),
    call `run` in `bench/thinking-audio.js` for each setting from
    `conditions(episodeIndex)`. Rotate `exampleMode` through `none`,
    `matched` and `unrelated`, starting at (episode index + setting index)
@@ -2132,7 +2136,7 @@ and comparisons before viewing any translation. Keep the media private.
    with `sample(lang)` for FR and RU using plain translation, both
    effort levels and all three example modes. Check the relations in
    `contrasts`. Never send the answer key.
-3. For [study 44](../research/thinking-and-audio.md#screening-speech-before-translation)
+3. For [study 44](../research/archive/thinking-and-audio.md#screening-speech-before-translation)
    reuse the no-example drafts. With each effort level call `screen`
    in `bench/speech-evidence.js` on whole cues and frozen speech using
    the same client settings, temperature zero and 2,048 output tokens.
@@ -2153,7 +2157,7 @@ and comparisons before viewing any translation. Keep the media private.
 
 ## Comparing evidence without source labels
 
-For [study 45](../research/thinking-and-audio.md#independent-clues-and-direct-comparison)
+For [study 45](../research/archive/thinking-and-audio.md#independent-clues-and-direct-comparison)
 use the study 43 model settings. Use the eight original exchanges in
 `bench/speech-evidence.js` and the separate eight in
 `bench/independent-clues.js`. Each row contains the subtitle, the

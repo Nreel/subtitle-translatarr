@@ -89,11 +89,11 @@ values. Leave **Context / glossary** sampling alone.
 
 | If you notice… | Try this | What we saw with Gemma |
 | --- | --- | --- |
-| A name keeps changing | Check the glossary, then try **Conversation**. | [Spelling switches fell from 14 to 7 across 40 transitions](../research/history.md). History takes space and can repeat mistakes. |
-| A difficult line loses meaning | Compare **Thinking → Low** with **Off**. | [Low improved plain text from 13 to 16 of 16 checks](../research/thinking-and-audio.md#longer-conversations-with-history). With generated context both scored 16. Thinking can take longer. |
-| Dialogue breaks into tiny requests | Match **Context budget** to the server. At 4K try six **History lines**. | [The same 24 short subtitles came out identically from 4K to 128K](../research/context-size.md). More space helps when a request would otherwise split. |
+| A name keeps changing | Check the glossary, then try **Conversation**. | [Spelling switches fell from 14 to 7 across 40 transitions](../research/archive/history.md). History takes space and can repeat mistakes. |
+| A difficult line loses meaning | Compare **Thinking → Low** with **Off**. | [Low improved plain text from 13 to 16 of 16 checks](../research/archive/thinking-and-audio.md#longer-conversations-with-history). With generated context both scored 16. Thinking can take longer. |
+| Dialogue breaks into tiny requests | Match **Context budget** to the server. At 4K try six **History lines**. | [The same 24 short subtitles came out identically from 4K to 128K](../research/archive/context-size.md). More space helps when a request would otherwise split. |
 | A character addresses the wrong person | Review the cast and listener before enabling **Use audio to identify speakers**. | [Voice grouping](audio-analysis.md) helps separate speakers. It cannot establish who is listening. |
-| The source subtitles seem inaccurate | Try **Use speech for translation** on one file. | [Speech helped with some words but also contradicted subtitles](../research/thinking-and-audio.md). In the same 16 checks above, context plus speech scored 14 with thinking off and 15 on low. |
+| The source subtitles seem inaccurate | Try **Use speech for translation** on one file. | [Speech helped with some words but also contradicted subtitles](../research/archive/thinking-and-audio.md). In the same 16 checks above, context plus speech scored 14 with thinking off and 15 on low. |
 
 These are small English-to-Russian and English-to-French tests. Both audio
 features require Inference Server. Change one option at a time and compare

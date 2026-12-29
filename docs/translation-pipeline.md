@@ -3,6 +3,51 @@
 This page covers how a media file becomes a translated subtitle sidecar: track probing and
 selection, context/glossary, batching, backend requests, retries, live progress, and output.
 
+## What happens to one translation
+
+This describes the shipping app at [fe1cb3c](https://github.com/Nreel/subtitle-translatarr/tree/fe1cb3c).
+The [controlled comparisons](../research/README.md) also test experimental methods.
+
+1. **Wait for work and a model.** The media server keeps the queue on disk.
+   Imports can accumulate while your PC is off. When a backend is available,
+   one worker processes jobs in order, with any required season context first.
+   A backend outage returns work to the queue. [Queue behavior](queue-and-backends.md)
+2. **Choose the source.** A manual track choice wins. Otherwise the language
+   profile and track preference select an eligible text track. Everyday use can
+   include external subtitles. The research sample deliberately excludes them.
+   The app can check the source language. It keeps timing and display lines
+   separate and skips unsupported drawings and effects.
+3. **Prepare clues.** A saved title or season brief can include the cast,
+   relationships, glossary and terms to preserve. Optional speaker identification
+   uses text. Voice matching and speech recognition require the companion.
+   A transcript can disagree with the subtitle. Neither is a verified answer.
+4. **Translate numbered lines.** A cue is one timed subtitle. A two-line cue
+   usually uses two of the eight lines in the starting Gemma configuration.
+   The app estimates available space before sending a batch. **Every prompt**
+   supplies the brief without prior translation pairs. **Conversation** adds
+   recent accepted pairs, subject to history length and scene resets.
+   **No context** removes the brief and pairs. Nearby source dialogue and
+   optional speech are separate inputs. See [modes](#6-context-modes).
+5. **Check the reply.** The app checks numbering, missing text, copied input,
+   suspicious repetition and some shifts across timestamps. It can retry and
+   split a bad batch. A valid reply can still reverse a comparison or omit
+   a condition. [Reply checks](#8-backend-client-behavior)
+6. **Check known terms and people.** With context enabled, missing terms
+   can prompt a targeted correction. Only affected lines that improve coverage
+   without losing other required terms in the cue can change. Narrow checks
+   cover some forms of address and gender agreement when the evidence permits.
+   Unresolved cases can keep the draft and produce a warning in **Queue → History**.
+   [Correction rules](#9-glossary-validation-and-retry)
+7. **Save a new subtitle.** The app restores the output format and timestamps
+   and writes a separate file without replacing an existing target.
+   **Check existing target-language subtitles** samples the language of an
+   existing track. It does not compare every line with the source.
+
+There is no routine second translation, independent meaning score or general
+editor pass. For example, a fluent translation that changes “at least six”
+to “more than six” can pass the built-in checks. Review numbers, ownership
+and important plot details against the original before trusting an output.
+
 ## 1. Title/file/track discovery
 
 Titles and files arrive from Arr webhooks or Sonarr/Radarr API sync. Files are stored with

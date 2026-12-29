@@ -1,6 +1,6 @@
 # Does a larger context window improve translation?
 
-[Research overview](README.md) · [Thinking and speech](thinking-and-audio.md) · [How to repeat the comparison](../docs/dialogue-benchmark.md#compare-context-size-and-actual-history)
+[Research overview](README.md) · [Thinking and speech](thinking-and-audio.md) · [How to repeat the comparison](../../docs/dialogue-benchmark.md#compare-context-size-and-actual-history)
 
 **The biggest difference came from how the app divided the dialogue.**
 On the same short prompts, Gemma produced identical translations at every
@@ -137,7 +137,7 @@ A server may need more space to reserve the requested output limit.
   the apparent gender of a speaker or listener changed across drafts.
   We had no independent identification for that exchange.
 
-The [experimental planner](../bench/history-budget.js) sizes the batch
+The [experimental planner](../../bench/history-budget.js) sizes the batch
 without assuming a full history, then estimates the space needed for the
 actual dialogue. In six of seven requests with earlier lines it kept all
 available history. In one it kept just the most recent of 11 rows to
@@ -147,7 +147,7 @@ where an older line determines a name, relationship or pronoun.
 These observations came from comparing labeled drafts after the main
 study. The coverage counts are direct measurements. The wording examples
 are exploratory. Batch boundaries, history and speech changed together.
-The [procedure](../docs/dialogue-benchmark.md#longer-conversations-with-recognized-speech)
+The [procedure](../../docs/dialogue-benchmark.md#longer-conversations-with-recognized-speech)
 does not isolate the contribution of each. Try six history lines if a
 4K setup is splitting dialogue. The experimental planner is only in the
 benchmark.

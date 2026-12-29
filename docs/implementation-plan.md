@@ -40,24 +40,24 @@ live in research/ by topic. Keep summary tables, limitations and direct
 links to [procedures](dialogue-benchmark.md) with every new result.
 At the research checkpoint all 795 tests passed. Studies 28–45 were benchmark experiments.
 
-[Study 45](../research/thinking-and-audio.md#independent-clues-and-direct-comparison)
+[Study 45](../research/archive/thinking-and-audio.md#independent-clues-and-direct-comparison)
 found 9/10 supported choices using direct comparison with low thinking.
 Giving one chosen reading preserved 5/6 fresh control claims at both efforts.
 Low thinking kept no speech on two embedded passages. Next test preserving
 equivalent speech while resolving only concrete conflicts on new passages.
 
-[Study 44](../research/thinking-and-audio.md#screening-speech-before-translation)
+[Study 44](../research/archive/thinking-and-audio.md#screening-speech-before-translation)
 kept 12/12 embedded facts at both efforts but rejected all four supported
 speech corrections at each effort.
-[Study 43](../research/prompts.md#choosing-examples-by-dialogue) found
+[Study 43](../research/archive/prompts.md#choosing-examples-by-dialogue) found
 no gain from keyword examples across six settings on two new passages.
 
-[Study 42](../research/review.md#specificity-and-timing) corrected
+[Study 42](../research/archive/review.md#specificity-and-timing) corrected
 11/16 planted errors but no saved drafts with thinking off. The wider
 editor window did not improve results. See the [comparison of other
-projects](../research/other-projects.md) for source links.
+projects](../research/archive/other-projects.md) for source links.
 
-[Study 41](../research/review.md#factual-review-on-embedded-dialogue)
+[Study 41](../research/archive/review.md#factual-review-on-embedded-dialogue)
 tested two new embedded passages in all six settings. All 13 cues had
 speech. The eight selected facts survived all six conditions. On the
 profile plus speech low drafts, direct meaning comparison caught 8/8
@@ -65,19 +65,19 @@ deliberate changes. Independent low questions caught 4/8 alone and
 5/8 with neighboring English. All missed an added specificity issue.
 Temporary clips removed. Keep questions and direct comparison experimental.
 
-[Study 40](../research/review.md#independent-factual-questions)
+[Study 40](../research/archive/review.md#independent-factual-questions)
 compared separate factual answers. Low-generated questions with low
 grouped answers flagged 16/16 fresh planted errors and 0/16 correct
 paraphrases. Only eight English facts. The isolated real cue was
 skipped. See study 41 for the embedded comparison.
 
-[Study 39](../research/review.md#quantities-and-selective-review)
+[Study 39](../research/archive/review.md#quantities-and-selective-review)
 found 13/16 planted errors with direct review. Both payment reversals
 survived. Adding explanations with thinking off or low missed the same
 errors and sometimes produced wrong numbers despite a correct note.
 Keep corrections experimental.
 
-[Study 38](../research/thinking-and-audio.md#low-thinking-on-the-first-batch)
+[Study 38](../research/archive/thinking-and-audio.md#low-thinking-on-the-first-batch)
 used openingOnly on four fresh embedded passages. All six conditions
 kept 8/8 related meanings. Low opening effort had no clear advantage.
 Withholding a malformed mixed-script glossary term removed the defect
@@ -85,7 +85,7 @@ in four profile outputs. It occurred independently without a glossary.
 Clips removed, transcripts saved privately. Keep the mixed-script
 finding exploratory.
 
-[Study 37](../research/history.md#when-a-glossary-offers-two-translations)
+[Study 37](../research/archive/history.md#when-a-glossary-offers-two-translations)
 compared slash alternatives, omission and review. Low thinking got 24/24
 noun senses on both mentions in invented cases. With thinking off and
 no glossary, translated history repeated six errors. Earlier English
@@ -93,12 +93,12 @@ alone recovered five later mentions while leaving the first errors in
 place. Only one real profile had slash alternatives. Keep automatic
 replacement experimental.
 
-[Study 36](../research/review.md#english-sentences-left-in-a-translation)
+[Study 36](../research/archive/review.md#english-sentences-left-in-a-translation)
 found one known paraphrase among 1,687 saved lines. Thinking off repaired
 the French cue. The intent check still approved a protected title. Keep
 these checks in the benchmark.
 
-[Study 35](../research/thinking-and-audio.md#comparing-speech-priority-on-real-audio)
+[Study 35](../research/archive/thinking-and-audio.md#comparing-speech-priority-on-real-audio)
 tested reconcileSpeech on four repeat and four fresh passages. No
 consistent real gain. Keep defaults unchanged. The glossary follow-up
 exposed a paraphrased English sentence in a French cue after retry.
@@ -107,7 +107,7 @@ Test glossary alternatives separately, protecting meaningful slashes.
 The repeatedQuote benchmark flags one new natural duplicate. Avoid
 deleting a repeated line when another phrase may also have gone missing.
 
-[Study 34](../research/thinking-and-audio.md#when-speech-and-subtitles-disagree)
+[Study 34](../research/archive/thinking-and-audio.md#when-speech-and-subtitles-disagree)
 held profile and history fixed for real speech comparisons. The first
 versus only error did not recur. On balanced original controls,
 bench/speech-conflicts.js reconcile with low thinking scored 27/32
@@ -117,22 +117,22 @@ Japanese with profile and opening fixed as in the
 [method](dialogue-benchmark.md#isolate-speech-disagreements).
 Check ownership, changed facts and omissions before considering defaults.
 
-[Study 33](../research/thinking-and-audio.md#listener-instructions-on-embedded-dialogue)
+[Study 33](../research/archive/thinking-and-audio.md#listener-instructions-on-embedded-dialogue)
 completed 32 matched drafts on embedded tracks with four input and
 thinking combinations. The reminder changed 37/64 paired cues without
 a clear gain. Retain exact opening replies in memory for comparisons.
 Even a fixed seed produced different histories. Keep the reminder out
 of defaults. Study 34 followed up with matched profile-only controls.
 
-[Study 32](../research/history.md#how-far-back-can-gemma-use-a-clue)
+[Study 32](../research/archive/history.md#how-far-back-can-gemma-use-a-clue)
 finished 68 Gemma calls on original controls. Four earlier rows selected
 by hand plus eight recent rows preserved the tested distinctions. A
 listener reminder helped on one scene and tied on another. Study 33
 followed up on unfamiliar episodes. The [procedure](dialogue-benchmark.md#test-whether-gemma-follows-older-evidence)
 includes the exact prompt. Automatic selection still needs testing.
 
-[Study 31](../research/thinking-and-audio.md#longer-conversations-with-history)
-finished all six conditions on 37 fresh cues and the [4K comparison](../research/context-size.md#3-longer-conversations-at-4k).
+[Study 31](../research/archive/thinking-and-audio.md#longer-conversations-with-history)
+finished all six conditions on 37 fresh cues and the [4K comparison](../research/archive/context-size.md#3-longer-conversations-at-4k).
 Context alone passed 16/16 selected meanings with both thinking settings.
 Check errors outside the scorecard. The benchmark planner kept all speech
 but discarded ten history rows in one request. Study 32 tested older
@@ -141,19 +141,19 @@ limits separately. Keep production defaults unchanged.
 
 User wants ordinary translation plus low thinking, generated context with
 audio, and context with audio and low thinking. Keep both context-only
-controls. [Study 29](../research/thinking-and-audio.md) used real English
+controls. [Study 29](../research/archive/thinking-and-audio.md) used real English
 and Japanese audio and six matched conditions. All 24 low requests had
 reasoning. Repeat with new dialogue, varied speaker/listener relationships
 and names. Use bench/thinking-audio.js and bench/continuity.js. Keep
 unmatched ASR names and cue boundaries as challenges. No overall winner.
 
-[Study 30](../research/context-size.md) verified windows through 128K.
+[Study 30](../research/archive/context-size.md) verified windows through 128K.
 On identical short inputs all five actual capacities agreed. The 4K app
 budget with 12 history lines split wrapped cues and lost eight of 24
 speech hints. Six history lines recovered them. Study 31 repeated this
 finding on fresh dialogue with the benchmark-only planner as a third arm.
 
-[Study 28](../research/rendering.md#selective-retries-for-damaged-dialogue)
+[Study 28](../research/archive/rendering.md#selective-retries-for-damaged-dialogue)
 recovered 214 of 216 planted extra lines exactly but did not find a fresh
 natural copy. Retain bench/rendered-controls.js and rendered-dialogue.js.
 Private data/gemma-trial files include cases28, retry28, later28, spill28,
@@ -171,7 +171,7 @@ Preserve study 25 track 2 positions 33–35 and track 3 positions 11–16.
 
 ## Current checkpoint - full episodes and sentence fragments
 
-Based on edf4d29 with earlier work preserved. [Results](../research/history.md#does-conversation-help-over-a-whole-episode)
+Based on edf4d29 with earlier work preserved. [Results](../research/archive/history.md#does-conversation-help-over-a-whole-episode)
 and [reproduction](dialogue-benchmark.md#compare-complete-subtitle-tracks).
 No runtime changes in this round, deployment, settings edits, commit,
 push or library writes. Private extracts and results stay outside Git.
@@ -200,7 +200,7 @@ speaker changes and new scenes. Keep source text and timings intact.
 
 Working tree based on edf4d29. Preserved earlier edits. Added
 [reply benchmark](dialogue-benchmark.md#test-short-answers-across-requests),
-tests and [results](../research/history.md#does-translated-history-help-short-answers).
+tests and [results](../research/archive/history.md#does-translated-history-help-short-answers).
 No runtime, saved settings, deployment, media or library changes in this
 round. No commit or push. Full Node suite passed all 633 tests, none
 skipped. Keep the local inputs, model replies and logs outside Git.
@@ -226,7 +226,7 @@ Use embedded streams for library experiments. Sidecars can be app output.
 Checked queue, retained history and ffprobe streams before testing. No
 deployment, library edits, model setting changes or saved prompt changes.
 
-[Gemma results](../research/prompts.md#how-should-gemma-read-wrapped-dialogue)
+[Gemma results](../research/archive/prompts.md#how-should-gemma-read-wrapped-dialogue)
 cover 408 live English to Russian requests on the local 26B model. Counts
 are 48 plain, 36 numbered controls, 144 embedded layout tests and 108 + 72
 grammar comparisons. The second grammar set used fresh batches from two
@@ -334,7 +334,7 @@ subtitles. Keep private benchmark inputs and outputs out of Git.
 
 ## Previous checkpoint — complete episodes with automatic identification
 
-Local working tree based on edf4d29. See [episode results](../research/prompts.md#what-happened-on-complete-episodes).
+Local working tree based on edf4d29. See [episode results](../research/archive/prompts.md#what-happened-on-complete-episodes).
 Used the live local 26B model and Community-1. Verified queue idle before
 each episode, checked available job history and embedded stream origins.
 Used the saved season profiles and other-season candidates without edits.
@@ -368,7 +368,7 @@ Do not infer listener identity from voice alone. Preserve manual context.
 
 ## Previous checkpoint — targeted correction replay
 
-Local changes based on edf4d29. [Results and limitations](../research/prompts.md#what-helped-when-gemma-got-a-line-wrong)
+Local changes based on edf4d29. [Results and limitations](../research/archive/prompts.md#what-helped-when-gemma-got-a-line-wrong)
 and [private trial instructions](dialogue-benchmark.md#test-corrections-on-saved-drafts).
 Baseline queue idle. Used the local 26B model, private first drafts and
 synthetic controls. All 622 Node tests passed, including the final address
@@ -397,7 +397,7 @@ changes or library writes.
 
 ## Previous checkpoint — translation prompt comparisons
 
-At edf4d29, ran [six-title prompt tests](../research/prompts.md#does-a-professional-translator-prompt-help)
+At edf4d29, ran [six-title prompt tests](../research/archive/prompts.md#does-a-professional-translator-prompt-help)
 on the local 26B profile with an idle queue. 147 first drafts plus 54 listener
 controls, all schema responses with complete numbered outputs. See
 [the runner](dialogue-benchmark.md#compare-translation-prompts-on-private-scenes).

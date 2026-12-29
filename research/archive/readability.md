@@ -1,6 +1,6 @@
 # Line breaks, reading speed and shortening
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 Try moving a line break before asking Gemma to shorten a sentence. Check that the new break keeps a phrase together.
 
@@ -321,7 +321,7 @@ Next test guidance only for dense, single-speaker dialogue. Withhold it
 from speaker labels, multiple speakers, short commands and stylized text.
 Compare with unmodified batches on fresh material, including checks for
 lost names, changes of address and new errors in neighboring cues.
-See the [benchmark procedure](../docs/dialogue-benchmark.md#compare-reading-targets-during-the-first-translation).
+See the [benchmark procedure](../../docs/dialogue-benchmark.md#compare-reading-targets-during-the-first-translation).
 
 ## Quality review of selective reading targets
 
@@ -467,4 +467,4 @@ Keep current defaults. Prioritize preventing omissions of question meaning
 and final clauses, with intact idioms and genuine yes/no questions as
 controls. For layout, evaluate changes only on overflowing cues and
 protect strong grammatical boundaries before considering automatic
-rewrapping. See the [procedure](../docs/dialogue-benchmark.md#compare-explicit-timestamp-groups).
+rewrapping. See the [procedure](../../docs/dialogue-benchmark.md#compare-explicit-timestamp-groups).

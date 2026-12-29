@@ -1,0 +1,42 @@
+[
+  {
+    "target":["Did you hear the news?","They found the mole.","When?"],
+    "meanings":["located a burrowing animal","identified a spy within the group"],
+    "later":["The little animal was still digging under the lawn when the gardener spotted it.","The agent had been passing secrets to the enemy for years.","Yesterday morning, according to the paper."]
+  },
+  {
+    "target":["What did she say?","She saw a bat.","Where?"],
+    "meanings":["saw a flying mammal","saw a piece of sports equipment"],
+    "later":["It was hanging upside down in the cave with its wings folded.","It was a baseball player's wooden one lying beside the gloves.","She didn't tell me where."]
+  },
+  {
+    "target":["I heard the announcement.","The speakers were terrible.","I thought so too."],
+    "meanings":["people giving talks performed poorly","the audio equipment sounded bad"],
+    "later":["None of them had prepared their speeches or knew the topic.","Even the replacement loudspeakers distorted the music at low volume.","That was my first impression as well."]
+  },
+  {
+    "target":["Are you sure?","The seal is broken.","Come and see."],
+    "meanings":["a closure showing tampering has been broken","a component that prevents leakage has failed"],
+    "later":["Someone opened the king's letter and cracked the wax.","Oil is leaking from the engine around the damaged rubber ring.","I just noticed it a few minutes ago."]
+  },
+  {
+    "target":["How did it go?","She made the cut.","That's great."],
+    "meanings":["qualified for the next stage","performed a physical incision"],
+    "later":["She'll play in the final round of the tournament tomorrow.","It was her first operation and she handled the scalpel perfectly.","I'll tell her you said that."]
+  },
+  {
+    "target":["Who told you?","The driver is missing.","I see."],
+    "meanings":["the person operating a vehicle cannot be found","a required piece of device software is absent"],
+    "later":["The bus is still here, but nobody knows where the man went.","The computer can't use the printer until we install it.","That's what I heard this morning."]
+  },
+  {
+    "target":["What happened next?","He drew his gun.","And then?"],
+    "meanings":["took the gun out ready for use","made a picture of the gun"],
+    "later":["He pulled it from his holster and pointed it at the door.","He sketched it in charcoal on the same page as the other weapons.","I missed the rest of the story."]
+  },
+  {
+    "target":["How did it end?","The operation was successful.","Really?"],
+    "meanings":["a surgical procedure succeeded","a tactical mission succeeded"],
+    "later":["The surgeons removed the entire tumor without damaging the nerve.","The soldiers rescued every hostage and returned to base.","That's what I was told."]
+  }
+]

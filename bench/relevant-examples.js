@@ -64,4 +64,4 @@ function sample(targetLang) {
   })) } };
 }
 
-module.exports = { select, illustrate, sample, contrasts };
+module.exports = { select, illustrate, sample, contrasts, bank };

@@ -1,6 +1,6 @@
 # Conversation and glossaries
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 History helped recurring names stay consistent. Check important terms first, since a wrong translation can also persist.
 
@@ -38,7 +38,7 @@ This isolates the effect of history in a subtitle-only setup.
 
 ### Cost of keeping previous translations
 
-The local Gemma 26B settings in the [setup guide](../docs/translation-results.md#try-the-tested-settings) were fixed. Each row covers both
+The local Gemma 26B settings in the [setup guide](../../docs/translation-results.md#try-the-tested-settings) were fixed. Each row covers both
 episodes once. We checked the batch boundaries within each pair. Times
 include writing a temporary SRT and exclude extraction, queue time and
 verification. Extra calls include retries and requests split into smaller
@@ -92,7 +92,7 @@ nine nearby mentions, then switched after a long gap.
 
 The short-answer results below used controlled examples. The full
 episodes show why those gains cannot predict the overall translation
-quality of another title. [Repeat the full-track comparison](../docs/dialogue-benchmark.md#compare-complete-subtitle-tracks).
+quality of another title. [Repeat the full-track comparison](../../docs/dialogue-benchmark.md#compare-complete-subtitle-tracks).
 
 ### Why did a statement become a command?
 
@@ -191,13 +191,13 @@ and 96 with generated French history. The supplied translation was a
 control. In that comparison every history reply chose the expected noun
 or pronoun form, although one dropped a preposition.
 
-We used the model and sampling settings in the [setup guide](../docs/translation-results.md#try-the-tested-settings) and rotated comparison
+We used the model and sampling settings in the [setup guide](../../docs/translation-results.md#try-the-tested-settings) and rotated comparison
 order. The generated-history runs used the app's translation client with
 fixed batches and no cast, audio or speaker labels. They did not run full
 episodes. The app skips history on single-line requests. By default,
 Conversation also starts new batches at scene gaps, which can increase
 total runtime. The timings above do not measure that cost.
-[Repeat the short-answer tests](../docs/dialogue-benchmark.md#test-short-answers-across-requests).
+[Repeat the short-answer tests](../../docs/dialogue-benchmark.md#test-short-answers-across-requests).
 
 ## Generated glossary and translated history
 
@@ -346,7 +346,7 @@ of improvement.
 
 Next compare legitimate paraphrases with true shifts that duplicate
 earlier text. Test preserving history on supported paraphrases without
-weakening detection of lost dialogue. See the [procedure](../docs/dialogue-benchmark.md#test-history-against-examples-and-factual-contradictions).
+weakening detection of lost dialogue. See the [procedure](../../docs/dialogue-benchmark.md#test-history-against-examples-and-factual-contradictions).
 
 ## Valid paraphrases and misplaced duplicates
 
@@ -405,7 +405,7 @@ involve debatable nuance. No broad estimate of false-positive rates is
 possible. Next test retaining relevant context during retries without
 accepting the flagged draft. Verify that a genuinely shifted batch still
 recovers missing dialogue and that context does not reintroduce earlier
-errors. See the [procedure](../docs/dialogue-benchmark.md#compare-paraphrases-with-misplaced-duplicates).
+errors. See the [procedure](../../docs/dialogue-benchmark.md#compare-paraphrases-with-misplaced-duplicates).
 
 ## Address during single-line retries
 
@@ -473,7 +473,7 @@ detectShift when replayed as complete joined cues with empty history.
 A change confined to duplicate retries would miss these examples.
 Next test whether Gemma can map each translated clause back to its
 English source cue without seeing its assigned timestamp. Include natural
-fragments and short answers. See the [procedure](../docs/dialogue-benchmark.md#test-address-during-single-line-retries).
+fragments and short answers. See the [procedure](../../docs/dialogue-benchmark.md#test-address-during-single-line-retries).
 
 ## How far back can Gemma use a clue?
 
@@ -513,7 +513,7 @@ gap. It does not establish recall near 128K, automatic selection quality,
 or safety when old translations contain mistakes. The client was called
 directly to isolate history clipping from [app batch planning](context-size.md).
 Some drafts still shifted “early” toward “earlier” or “now” toward
-“already”. See the [procedure](../docs/dialogue-benchmark.md#test-whether-gemma-follows-older-evidence).
+“already”. See the [procedure](../../docs/dialogue-benchmark.md#test-whether-gemma-follows-older-evidence).
 
 
 ### Can the speaker change without changing the listener?
@@ -525,7 +525,7 @@ the two map questions informal. Low thinking preserved formal address
 in that example. Neither result establishes a general gender effect.
 
 We repeated the two formal versions with thinking off across seven
-seeds. A short [instruction](../docs/dialogue-benchmark.md#test-whether-gemma-follows-older-evidence)
+seeds. A short [instruction](../../docs/dialogue-benchmark.md#test-whether-gemma-follows-older-evidence)
 asked Gemma to track the speaker and listener separately, preserve
 established address and follow explicit audience changes.
 
@@ -557,7 +557,7 @@ with thinking off and no glossary. Six of those meanings were wrong.
 For instance, both languages used the flying animal for a baseball bat,
 then repeated the animal when the speaker recalled it.
 
-[Repeat study 37](../docs/dialogue-benchmark.md#glossary-alternatives-and-repeated-meanings)
+[Repeat study 37](../../docs/dialogue-benchmark.md#glossary-alternatives-and-repeated-meanings)
 
 ### Can Gemma choose between two suggestions?
 

@@ -13,14 +13,14 @@ async function measure({ text, format, subtitle, glossary = [], join = false, co
   targetLang = 'RU', reading = null, examples = false, observeReply = null, grouping = false,
   intent = false, profile = null, transcript = null, observeRequest = null,
   adaptive = false, listenerTrial, openingReplies, reconcileSpeech = false, sourceHistory = false,
-  openingOnly = false, exampleMode = 'none' }, mode, backend) {
+  openingOnly = false, exampleMode = 'none', transformMessages, fetchImpl }, mode, backend) {
   if (!['system', 'continuous', 'reset', 'split'].includes(mode)) throw Error('Unknown mode');
   const source = subtitle ?? sub.parse(text, format);
   const units = sub.toUnits(source);
   const reset = mode === 'reset' || mode === 'split';
   const contextProfile = { glossary, ...profile,
     window: { ...profile?.window, resetContinuityAtScene: reset, sceneGapSeconds: 3 } };
-  const client = buildClient({ ...backend, contextMode: mode === 'system' ? 'system' : 'window' });
+  const client = buildClient({ ...backend, contextMode: mode === 'system' ? 'system' : 'window' }, {fetchImpl});
   if (observeRequest) require('./thinking-audio').observe(client, observeRequest);
   // Diagnostic control only. Keep scene packing but withhold history.
   if (mode === 'split') client.historyLines = 0;
@@ -62,6 +62,7 @@ async function measure({ text, format, subtitle, glossary = [], join = false, co
       }
     }
     if (intent && data?.lines?.length) messages = require('./question-intent').instruct(messages);
+    if (transformMessages && data?.lines?.length) messages = transformMessages(messages, data);
     if (examples && data?.lines?.length) {
       messages = require('./history-address').demonstrate(messages, targetLang, examples === true ? 'informal' : examples);
     }

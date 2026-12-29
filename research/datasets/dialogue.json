@@ -1,0 +1,22 @@
+[
+  {
+    "id": "S1", "targetLang": "RU",
+    "lines": ["My sister lent me her pass.", "Was it the blue one?", "No, the blue one was mine.", "She never got hers back.", "Did you ask the guard", "to check both lockers?", "Only the second was locked.", "And the fee?", "I paid 17 euros more than she did.", "She paid 30."],
+    "facts": [[3,"blue belongs to narrator"],[4,"sister never recovered hers"],[7,"only second locked"],[9,"narrator paid 17 euros more"]]
+  },
+  {
+    "id": "S2", "targetLang": "FR",
+    "lines": ["The pilot is my aunt.", "She left at dawn.", "Did the engineer call?", "Not until noon.", "He said, \"Don't open", "the gate before 16:00.\"", "Which gate?", "The one below the bridge.", "Did she agree?", "She refused twice."],
+    "facts": [[1,"pilot is aunt"],[4,"no call before noon"],[6,"gate restricted until 16:00"],[10,"two refusals by her"]]
+  },
+  {
+    "id": "S3", "targetLang": "RU",
+    "lines": ["Doctor, could you wait?", "I still need your signature.", "It's for the crane.", "The bird?", "No, the machine", "near the loading bay.", "My daughter runs it.", "Has she finished?", "She hasn't moved the crane yet.", "Please don't tell her why."],
+    "facts": [[2,"signature still needed"],[5,"machine not bird"],[9,"she has not moved machine yet"],[10,"request to withhold reason from her"]]
+  },
+  {
+    "id": "S4", "targetLang": "FR",
+    "lines": ["There were 42 boxes.", "Three were empty.", "Who counted the rest?", "My brother did.", "Can you check the list", "and bring me the receipt?", "What about the boxes?", "Leave them here.", "All but the empty ones.", "Take those downstairs."],
+    "facts": [[1,"42 boxes"],[4,"brother counted"],[6,"second request for receipt"],[9,"empties excepted"]]
+  }
+]

@@ -1,6 +1,6 @@
 # Does low thinking or recognized speech improve dialogue?
 
-[Research overview](README.md) · [Context size](context-size.md) · [How to repeat the comparison](../docs/dialogue-benchmark.md#compare-thinking-with-context-and-speech)
+[Research overview](README.md) · [Context size](context-size.md) · [How to repeat the comparison](../../docs/dialogue-benchmark.md#compare-thinking-with-context-and-speech)
 
 **Low thinking helped with one difficult line but also introduced an error.**
 The clearest improvement came from giving Gemma the sense of an ambiguous
@@ -152,7 +152,7 @@ A full score covers only the chosen meanings. It can coexist with a
 broken name, unnatural grammar or an omitted detail elsewhere. The
 small differences depend on individual judgments and cannot settle
 which configuration is best across libraries. See the
-[procedure](../docs/dialogue-benchmark.md#longer-conversations-with-recognized-speech)
+[procedure](../../docs/dialogue-benchmark.md#longer-conversations-with-recognized-speech)
 and [smaller budget comparison](context-size.md#3-longer-conversations-at-4k).
 
 ## Listener instructions on embedded dialogue
@@ -180,7 +180,7 @@ One reviewer read shuffled continuations against the embedded English
 and speech evidence. These are single samples from four selected scenes.
 Changing an instruction can change wording by chance. We compared
 address and meaning separately. No voice identification was supplied.
-See the [procedure](../docs/dialogue-benchmark.md#compare-listener-prompts-on-embedded-dialogue).
+See the [procedure](../../docs/dialogue-benchmark.md#compare-listener-prompts-on-embedded-dialogue).
 
 ### Observations
 
@@ -331,8 +331,8 @@ correction rate. This test supplied the exact disputed lines and
 a clean following cue. An application would first have to identify
 real disagreements, often across languages and timestamps.
 
-The [procedure](../docs/dialogue-benchmark.md#isolate-speech-disagreements)
-and [original controls](../bench/speech-conflicts.js) are available
+The [procedure](../../docs/dialogue-benchmark.md#isolate-speech-disagreements)
+and [original controls](../../bench/speech-conflicts.js) are available
 for replication. **Keep production settings unchanged.** The modified
 instruction still needs a comparison on actual recognized speech,
 including clean dialogue where an unnecessary correction could hurt.
@@ -346,7 +346,7 @@ conflicts and keep the subtitle if the evidence is inconclusive.
 We tested both with thinking off and low. Within each passage the same
 translated opening, profile and transcript went to all four conditions.
 A reviewer read shuffled continuations before revealing the settings.
-See the [procedure](../docs/dialogue-benchmark.md#compare-speech-priority-on-actual-transcripts).
+See the [procedure](../../docs/dialogue-benchmark.md#compare-speech-priority-on-actual-transcripts).
 
 ### Repeat passages
 
@@ -365,7 +365,7 @@ from the opening. A single duplicate cannot establish a prompt effect.
 The repeated title appeared at the end of one printed line and occupied
 the entire next line. The existing benchmark looks for an extra newline
 inside a single returned value, so it missed this pattern. We added
-a [review flag](../bench/rendered-dialogue.js) and checked 989 saved cue
+a [review flag](../../bench/rendered-dialogue.js) and checked 989 saved cue
 versions from studies 31, 33, 34 and the repeat portion of 35. It flagged
 just this instance among 402 two-line versions. The sample includes
 the case that motivated the rule and many translations of the same
@@ -444,7 +444,7 @@ checks. It does not justify dropping every entry containing a slash.
 
 ## Low thinking on the first batch
 
-[Repeat study 38](../docs/dialogue-benchmark.md#low-thinking-on-the-first-batch)
+[Repeat study 38](../../docs/dialogue-benchmark.md#low-thinking-on-the-first-batch)
 
 The previous [word meaning test](history.md#when-a-glossary-offers-two-translations)
 found that later lines could repeat an early mistake. We tried low thinking
@@ -596,7 +596,7 @@ language changed with the order. They cannot estimate everyday error rates.
 The first attempt at a bare list failed parsing. We switched to a JSON
 object with validated cue numbers for all scored runs. All 12 selection
 calls and 28 new translations finished normally after that change.
-[Repeat the trial](../docs/dialogue-benchmark.md#choosing-examples-and-screening-speech).
+[Repeat the trial](../../docs/dialogue-benchmark.md#choosing-examples-and-screening-speech).
 
 ## Independent clues and direct comparison
 
@@ -679,4 +679,4 @@ dialogue rarely supplied evidence this clear in our small sample. A
 useful follow-up would preserve equivalent speech and seek evidence
 only for identified conflicts. Test that separately on unfamiliar
 embedded passages with independently verified audio before changing
-defaults. [Repeat study 45](../docs/dialogue-benchmark.md#comparing-evidence-without-source-labels).
+defaults. [Repeat study 45](../../docs/dialogue-benchmark.md#comparing-evidence-without-source-labels).

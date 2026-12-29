@@ -1,6 +1,6 @@
 # Quotation marks, repeated lines and broken output
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 Check the actual text after translation. A valid response can still put formatting characters or another speaker’s words on screen.
 
@@ -92,7 +92,7 @@ duplicated speaker turns against proactively joining quoted lines.
 Measure whether a targeted retry preserves names, neighboring dialogue
 and intentional repetitions. Keep valid quotations, measurements and
 ordinary punctuation as negative controls.
-See the [procedure](../docs/dialogue-benchmark.md#compare-quoted-lines).
+See the [procedure](../../docs/dialogue-benchmark.md#compare-quoted-lines).
 
 ## Selective retries for damaged dialogue
 
@@ -170,4 +170,4 @@ Both methods guessed a male Russian speaker where the missing wording
 in the control was feminine. The source alone did not establish gender.
 Fresh translation also changed forms of address and added a group in
 one French example. These tests favor cautious handling of cross-cue
-errors. See the [procedure](../docs/dialogue-benchmark.md#test-repairs-after-rendering).
+errors. See the [procedure](../../docs/dialogue-benchmark.md#test-repairs-after-rendering).

@@ -1,6 +1,6 @@
 # Second opinions and targeted corrections
 
-[Research overview](README.md) · [Test settings](../docs/translation-results.md#try-the-tested-settings) · [Methods](../docs/dialogue-benchmark.md)
+[Research overview](README.md) · [Test settings](../../docs/translation-results.md#try-the-tested-settings) · [Methods](../../docs/dialogue-benchmark.md)
 
 Check whether a mistake is real before replacing dialogue. A correct warning can still lead to an inaccurate edit.
 
@@ -111,7 +111,7 @@ The separate review and contextual regeneration prompts used temperature
 zero. Request format, context and sampling differed across approaches.
 Keep all variants in research. Test naturally occurring errors on more
 unseen material and address whole-batch shifts before adopting retries.
-See the [repair study procedure](../docs/dialogue-benchmark.md#review-targeted-repairs).
+See the [repair study procedure](../../docs/dialogue-benchmark.md#review-targeted-repairs).
 
 ## Recovering misplaced dialogue across a batch
 
@@ -193,7 +193,7 @@ history. The older failures were already known and all six were Russian.
 Before enabling recovery, compare selective replacement of only confirmed
 bad spans against full regeneration on new held-out passages. Check
 speaker identity, names, negation, numbers, idioms and unaffected neighbors.
-See the [benchmark procedure](../docs/dialogue-benchmark.md#test-batch-recovery).
+See the [benchmark procedure](../../docs/dialogue-benchmark.md#test-batch-recovery).
 
 ## Selective repair and isolated cue review
 
@@ -278,7 +278,7 @@ Next test whether showing just the surrounding English to the isolated
 reviewer preserves valid short replies. Use independent samples with
 natural ellipsis, speaker changes, numbers and subtle omissions. Check both
 sides of suspected moves before accepting changes. Keep automatic edits
-disabled pending stronger evidence. See the [procedure](../docs/dialogue-benchmark.md#compare-selective-repair-and-isolated-review).
+disabled pending stronger evidence. See the [procedure](../../docs/dialogue-benchmark.md#compare-selective-repair-and-isolated-review).
 
 ## Matching drafts without showing their timestamps
 
@@ -362,7 +362,7 @@ Next test whether asking Gemma for the exact missing source phrase can
 distinguish an omission from a valid idiom or implicit detail. Evaluate
 only supported corrections against untouched examples, with separate
 checks for new meaning, register and cue placement. See the
-[procedure](../docs/dialogue-benchmark.md#match-drafts-without-showing-their-timestamps).
+[procedure](../../docs/dialogue-benchmark.md#match-drafts-without-showing-their-timestamps).
 
 ## Exact omission evidence and proposed repairs
 
@@ -439,7 +439,7 @@ benefit. The embedded omissions were deliberately introduced, and unchanged
 drafts were not guaranteed correct. No automatic edits were enabled.
 Next compare context-aware repair of connected fragments against single-cue
 repair, scoring cross-cue grammar and movement of dialogue. See the
-[procedure](../docs/dialogue-benchmark.md#check-exact-omission-evidence-and-proposed-repairs).
+[procedure](../../docs/dialogue-benchmark.md#check-exact-omission-evidence-and-proposed-repairs).
 
 ## Reviewing connected fragments
 
@@ -522,7 +522,7 @@ The embedded examples supplied very few genuine agreement failures.
 Further tests should include longer intervening phrases, changes of
 speaker, wrong preceding translations and naturally occurring errors.
 Compare full sentences across the join before accepting any proposed
-change. See the [procedure](../docs/dialogue-benchmark.md#review-connected-fragments).
+change. See the [procedure](../../docs/dialogue-benchmark.md#review-connected-fragments).
 
 ## Longer sentences and unreliable history
 
@@ -581,7 +581,7 @@ the entire connected span with checking each source cue against its timed
 translation, including adjacent cues for detecting displaced text. Score
 both meaning and placement. These small constructed tests and selected
 windows cannot estimate how often errors occur in a typical library.
-See the [procedure](../docs/dialogue-benchmark.md#stress-test-grammar-review).
+See the [procedure](../../docs/dialogue-benchmark.md#stress-test-grammar-review).
 
 ## English sentences left in a translation
 
@@ -641,12 +641,12 @@ examples. Even combining both checks left the show title exposed.
 
 These are invented contrasts, including instructions to keep selected
 signs and titles in English. A user's actual preferences can differ.
-No blanket replacement rule is justified. The [procedure](../docs/dialogue-benchmark.md#review-english-left-in-a-translated-cue)
-and [filter](../bench/wrong-language.js) are for local research only.
+No blanket replacement rule is justified. The [procedure](../../docs/dialogue-benchmark.md#review-english-left-in-a-translated-cue)
+and [filter](../../bench/wrong-language.js) are for local research only.
 
 ## Quantities and selective review
 
-[Repeat study 39](../docs/dialogue-benchmark.md#quantities-and-selective-review)
+[Repeat study 39](../../docs/dialogue-benchmark.md#quantities-and-selective-review)
 
 We tested whether Gemma could preserve a quantity when the important
 detail was a relationship. For example, a price falling **by** a third
@@ -741,7 +741,7 @@ then check disagreements on unseen dialogue before suggesting edits.
 
 ## Independent factual questions
 
-[Repeat study 40](../docs/dialogue-benchmark.md#independent-factual-questions)
+[Repeat study 40](../../docs/dialogue-benchmark.md#independent-factual-questions)
 
 **Asking about one fact helped find reversals, but the answers were
 too unreliable for automatic edits.** For example, if someone finished
@@ -861,7 +861,7 @@ Keep the original translation when the check has no answer.
 
 ## Factual review on embedded dialogue
 
-[Repeat study 41](../docs/dialogue-benchmark.md#factual-review-on-embedded-dialogue)
+[Repeat study 41](../../docs/dialogue-benchmark.md#factual-review-on-embedded-dialogue)
 
 We took two unused passages from embedded English subtitles. One had
 Japanese audio and French output, the other English audio and Russian
@@ -935,7 +935,7 @@ before considering any automatic replacement.
 
 ## Specificity and timing
 
-[Repeat study 42](../docs/dialogue-benchmark.md#specificity-and-timing) · [Other projects](other-projects.md)
+[Repeat study 42](../../docs/dialogue-benchmark.md#specificity-and-timing) · [Other projects](other-projects.md)
 
 **A second pass helped most on clear timing errors in invented dialogue.**
 With thinking off it corrected seven of eight time changes and four
